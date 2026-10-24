@@ -1,0 +1,51 @@
+Core logic [Backend]
+optimize required splices/pieces/cuttings as per standard industry/supplier sizes to reduce material waste
+
+linear => rebar, wood work, ....
+area-based => glass, 
+	==> parts cutting (I supply big part and want to break it down into smaller sizes)
+	==> having tiles and want to cover it 
+
+
+integration/ client-side
+-Revit Addin
+-AutoCad Addin
+-Website
+-Mobile Application
+
+
+-Tricky user entry point
+
+3D => three.js
+
+
+-GitHub repo
+-issues => Product management => features or bugs 
+-Initial deployment
+	=> free for MVP [for ex vercel]
+	=> reliable cloud storage
+
+
+
+Business side =>
+	Far Vision => model checker/Audit and BOQ optimizer (online/offline), then get a full model >>>>VALUE ENGINEERING<<<< report
+	Some stage => Design options for optimization
+	Fala7y level => implement suggested changes
+	Market research
+
+MVP =>
+Backend 
+	Specs:
+	Language	C# / .NET 10
+	DB		SQLLite / PostgreSQL / MySQL
+	Archi		Domain Driven Design
+	Testing		Unit testing => ready but not implemented
+			Integration testing => implmented [end to end] to have regression testing
+	Reporting module => open pdf library
+
+Frontend
+	Specs:
+		HTML/CSS/JS
+		Blazor
+		Three.js
+		PDF viewer
