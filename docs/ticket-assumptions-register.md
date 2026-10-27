@@ -88,7 +88,7 @@ Approval/verification statuses remain unchanged by issue creation.
 
 | ID | Owner / affected plan tickets | Statement or unresolved choice | Status | Required resolution/evidence |
 | --- | --- | --- | --- | --- |
-| TA-001 | [P1-00 / #7](https://github.com/AhmedAbdElbary/saveIt/issues/7); all downstream tickets | Local revised documents can be read by independent GitHub agents before they are published. | Invalid assumption | They are uncommitted local drafts. Obtain publication/guide-update confirmation and record an accessible revision; inline essential context until then. |
+| TA-001 | [P1-00 / #7](https://github.com/AhmedAbdElbary/saveIt/issues/7); all downstream tickets | Local revised documents can be read by independent GitHub agents before they are published. | Invalid assumption | The later explicit merge/push instruction published the initial source on develop in merge 41da746. Source availability is now verified; P1-00 still needs confirmation for remaining guide/spec reconciliation. The original pre-publication assumption remains invalid. |
 | TA-002 | [P1-00 / #7](https://github.com/AhmedAbdElbary/saveIt/issues/7); all downstream tickets | Synchronizing only PostgreSQL/files-only wording is sufficient to reconcile the old specifications. | Invalid assumption | Synchronize all approved decisions, including units, budgets, interruption precedence, heuristic, API, Carbon, PDF, and deployment. Older open-decision lists must not reopen settled choices. |
 | TA-003 | [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14) | The complete permitted project-reference matrix is already specified by the high-level dependency direction. | Pending approval | Approve the exact reference matrix and boundary assertions before relying on additional edges such as Application-to-Shared. |
 | TA-004 | [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3); [P1-11 / #13](https://github.com/AhmedAbdElbary/saveIt/issues/13), [P1-22 / #23](https://github.com/AhmedAbdElbary/saveIt/issues/23), [P1-27 / #32](https://github.com/AhmedAbdElbary/saveIt/issues/32) | Exact selected SDK/package/native-asset versions are compatible with the approved toolchain. | Pending verification | Inspect primary compatibility/license data, pin stable versions, and verify restore/build on target platforms. Do not silently substitute a different library or framework. |
@@ -137,6 +137,12 @@ committed result metadata, PDF UI ownership and stage-specific verification.
 These are planning corrections, not proof the implementation exists. Pending
 choices still require their owning ticket's approval/verification.
 
+The initial source publication was subsequently completed by the user-authorized
+[develop merge 41da746](https://github.com/AhmedAbdElbary/saveIt/commit/41da746a301b5664701696518b4e71cdcc7e0e98).
+This resolves source availability, not all of P1-00's documentation reconciliation
+or any application's implementation. Earlier session records retain their
+accurate pre-publication state.
+
 ## Approved rules that must not become assumptions again
 
 The [implementation plan's approved baseline](phase-1-implementation-plan.md)
@@ -151,8 +157,10 @@ records the latest user decisions. In particular:
 - The user approved the baseline stack, Carbon/native Blazor direction,
   SkiaSharp reporting direction, initial ceilings, and restricted deployment
   target. Remaining details belong to the owning tickets.
-- Local publication permission was skipped, not granted. No agent may turn that
-  omission into approval to commit, push, merge, or open a pull request.
+- The earlier publication prompt was skipped, not granted. The user later
+  explicitly authorized merging the current branch into develop and pushing it.
+  That instruction authorized this operation, not arbitrary future publication,
+  guide changes, product decisions, or pull requests.
 
 Where old documents still conflict, the baseline synchronization ticket must
 reconcile them with the required confirmation. Do not silently choose the older

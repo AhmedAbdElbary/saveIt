@@ -18,13 +18,18 @@ tests, and deployment**. It supersedes earlier SQLite/dual-provider requirements
 Reusable settings are **files only**, not a database settings-profile feature.
 The portable JSON schema remains deliberately deferred.
 
-The earlier revised specifications and `AGENTS.md` are local, uncommitted drafts.
-Publishing them was not approved during planning; no commit, push, merge, or pull
-request is authorized by this plan. P1-00 obtains confirmation, synchronizes the
-approved baseline, and makes its exact revision available before implementation.
-Until then, agents must use the approved context in their issue/tracker, not
-assume unpublished paths exist on GitHub. Historical session records remain
-historical; do not rewrite them to hide later decisions.
+The user subsequently authorized merging the current planning branch into
+`develop` and pushing it. The initial source publication is available in
+[merge 41da746](https://github.com/AhmedAbdElbary/saveIt/commit/41da746a301b5664701696518b4e71cdcc7e0e98).
+Earlier skipped publication permission was not approval; this later explicit
+instruction supplied the authorization for this merge/push.
+
+P1-00 still owns confirmation and reconciliation of older technical sections in
+`AGENTS.md` and the companion specifications with all approved decisions here.
+Publishing their current contents does not mean that reconciliation or application
+implementation is complete. Read the accessible source and approved tracker
+context; verify prerequisites before coding. Historical session records remain
+historical, including their earlier uncommitted/pending-publication state.
 
 Each ticket is independently understandable **after its prerequisites are
 integrated**, not necessarily executable from the current `main`. Closing a
@@ -294,7 +299,8 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
 
 ### P1-00 - Publish and synchronize the approved planning baseline
 
-- Depends on: none. This is the initial publication/approval gate.
+- Depends on: none. Initial source publication is complete; this remains the
+  guide/specification reconciliation and confirmation gate.
 - Deliverable/scope: confirmed, accessible revision of this plan, AGENTS.md,
   current architecture/logic/UI specs, and save-session workflow.
 - Chunks: inventory local drafts and approval needs; obtain confirmation and
@@ -305,8 +311,10 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   records are labeled historical; all settled units/limits/solver/lifecycle/API/
   Carbon/PDF/deployment choices replace stale "open" bullets; this plan, grouping
   guide and assumption register are in the authority index; no application code.
-- Review: publishing is not yet authorized; do not silently commit/push/merge.
-  Do not overwrite local drafts or reinterpret the user's skipped prompt as yes.
+- Review: the current source was published by the later explicit merge/push
+  instruction, not by interpreting the skipped prompt as yes. Obtain confirmation
+  for remaining guide/spec changes and future publication; preserve historical
+  records and do not claim reconciliation is already implemented.
 - Scoped decisions: publication route and any AGENTS.md synchronization approval.
 
 ### P1-01 - Scaffold the solution, dependency boundaries, and base CI
@@ -970,4 +978,4 @@ All 37 work packages are created. Scope labels organize ownership; actual blocki
 | P1-35 | [#38](https://github.com/AhmedAbdElbary/saveIt/issues/38) | api | #11 |
 | P1-36 | [#39](https://github.com/AhmedAbdElbary/saveIt/issues/39) | db | #11, #12, #14 |
 
-Existing administrative issue #1 remains unchanged. P1-00 is ready for publication investigation, not unapproved publishing; P1-19 requires separate portable-format approval. Other packages become implementable only after their prerequisite artifacts and scoped approvals are available.
+Existing administrative issue #1 remains unchanged. P1-00 still owns the remaining guide/specification reconciliation after initial source publication; P1-19 requires separate portable-format approval. Other packages become implementable only after their prerequisite artifacts and scoped approvals are available.
