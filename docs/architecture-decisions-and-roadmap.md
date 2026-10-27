@@ -1,10 +1,17 @@
 # Architecture decisions and revised roadmap
 
-Agreed on 2026-10-26 through an architecture review and user decisions.
+Initially agreed on 2026-10-26; amended through the plan review on 2026-10-27.
 
 This document updates the initial project brief. It records agreed requirements,
 not implemented functionality. Where the initial brief conflicts with these
 decisions, this document takes precedence.
+
+Detailed companion specifications:
+
+- [1D cutting logic](1d-cutting-logic.md): feasibility, kerf policies, configuration
+  examples, accounting, and hand-worked examples.
+- [UI design and settings preview](ui-design-and-settings-preview.md): Carbon
+  Design System references and the configuration screen's indicative cutting view.
 
 ## 1. Revised Phase 1 scope
 
@@ -12,10 +19,12 @@ Phase 1 is an internal, single-owner application, not a public service. It inclu
 
 - A deterministic 1D cutting heuristic.
 - Durable background jobs, persisted status/results, and an API for status polling.
-- Billing-grade usage records and audited execution attempts.
+- Billing-grade usage records and audited execution attempts, using the explicit
+  eligibility boundary in section 6.
 - Portable, reusable user configuration.
 - PDF cut sheets generated from saved results.
-- A minimal internal Web UI.
+- A minimal internal Web UI using Carbon Design System, including an indicative
+  live 1D preview on the configuration settings screen.
 - Domain-invariant tests, hand-worked examples, and integration tests.
 
 The baseline stack remains C# / .NET 10, Clean Architecture and DDD, EF Core,
@@ -33,14 +42,28 @@ Web project. All optimization executes on the server.
 | Input precision | Inputs declare their units. Reject unsupported precision explicitly instead of silently rounding. |
 | Kerf input | Configurable blade width per job, allowing zero. |
 | Kerf accounting | User-selectable actual-cut accounting or conservative kerf-per-piece accounting. |
+| Actual-cut boundary policy | Configurable `RequireFullKerf` or `AllowPartialKerfAtStockEnd`, defaulting to `RequireFullKerf`. Applies only to actual-cut accounting. |
 | End trimming | Independently configurable start/end trim allowances, defaulting to zero. Each allowance includes any trimming kerf. |
 | Remnants | A configurable minimum reusable length distinguishes reusable remnants from scrap. |
 | Remnant inventory | Report reusable remnants, but do not manage inventory or reuse across jobs in Phase 1. |
 
 Actual-cut accounting does not charge an extra cut when a piece exactly matches
-the remaining usable stock. Conservative accounting charges kerf for every
-produced piece, including exact fits. The selected mode must affect validation,
-optimization, material accounting, and reports consistently.
+the remaining usable stock. Otherwise, `RequireFullKerf` requires enough stock for
+the piece and the full blade width. `AllowPartialKerfAtStockEnd` permits the blade
+to extend beyond the stock end and counts only the stock material actually
+removed there.
+
+Conservative accounting reserves the full kerf for every produced piece: piece
+length plus full kerf must fit within the remaining usable length. With positive
+kerf, a piece equal to the entire remainder is infeasible; only actual-cut
+accounting has the no-additional-cut exact-fit exemption. Pairing conservative
+accounting with `AllowPartialKerfAtStockEnd` is invalid and must be rejected
+explicitly, not silently ignored.
+
+The selected accounting mode and boundary policy must affect validation,
+optimization, material accounting, configuration previews, saved results, and
+reports consistently. See the [logic specification](1d-cutting-logic.md) for
+formulas and boundary examples.
 
 Deduct trim allowances before allocating demand, without charging trimming kerf
 again. A feasible result must satisfy the entire requested demand and all stock,
@@ -62,6 +85,13 @@ Phase 1 delivers a deterministic heuristic behind a replaceable optimizer
 interface. The objectives describe what the heuristic seeks to improve, not a
 guarantee of globally optimal results.
 
+For runs that finish without external interruption, the same normalized input,
+effective settings, algorithm version, and deterministic search budget must
+produce the same cutting plan and objective values. Wall-clock timeout or
+cancellation can interrupt runs at different search points, so retained feasible
+incumbents are not covered by that reproducibility guarantee. Timestamps, IDs,
+and measured durations are not part of plan determinism.
+
 Results identify the algorithm and its version, the termination reason, and
 whether optimality was proven. Do not equate a deeper search or successful
 execution with proof of optimality. Exact and deeper production solvers are
@@ -70,12 +100,13 @@ deferred.
 ## 4. Portable user configuration
 
 Use a separate, versioned JSON file for export/import of reusable settings:
-units, stock defaults, kerf options, trimming, remnant thresholds, and solver
-preferences.
+units, stock defaults, kerf options including the actual-cut boundary policy,
+trimming, remnant thresholds, and solver preferences.
 
 Do not include job demand or optimization results in the exported configuration.
-Keep those as separate job data. Persist the effective settings used by each job
-so subsequent configuration changes do not alter historical results or reports.
+Keep those as separate job data. Persist the effective settings used by each job,
+including the accounting mode and boundary policy, so subsequent configuration
+changes do not alter historical results or reports.
 
 Isolate serialization and file-format handling behind a narrow application
 boundary, with JSON as the initial implementation. Domain logic and use cases
@@ -83,7 +114,10 @@ must not depend on JSON-specific APIs. Another format should not require a
 rewrite of either.
 
 Validate imported settings and format versions explicitly. Unsupported or
-invalid configuration must not be silently replaced by defaults.
+invalid configuration must not be silently replaced by defaults. Reject unknown
+boundary policies and the incompatible conservative/partial-kerf combination.
+The [logic specification](1d-cutting-logic.md) includes an explanatory code
+comment and an illustrative configuration fragment.
 
 Server configuration is separate from portable user configuration. Imported
 settings cannot change trusted ownership, database selection, or server resource
@@ -101,42 +135,83 @@ concurrency. Expanded piece count includes quantities, not merely input rows.
 Users may request stricter limits but cannot exceed server ceilings, including
 through configuration imports.
 
+Phase 1 uses cooperative solver deadlines, not a hard process-termination
+guarantee. The in-house heuristic must check deadlines and cancellation
+throughout its search, including long loops, and stop starting new search work
+when its budget expires. Validation and durable finalization use a separate
+bounded budget. An uncooperative or hung solver is not guaranteed to stop through
+a cancellation token; hard process isolation is not included in this decision.
+
 Use bounded retries for transient infrastructure failures and process crashes.
 Retain the same logical job ID, audit individual attempts, and prevent concurrent
 attempts from committing conflicting results. Do not automatically retry
 validation errors or deterministic solver failures.
 
-Support cancellation and distinguish it from failure and timeout. After timeout
-or cancellation, retain a validated result if it satisfies the entire demand,
-but preserve the interrupted terminal status and do not claim optimality.
-Never relabel an incomplete allocation as a feasible plan.
+Worker claims must survive process failure through durable ownership/lease
+records. A stale attempt must not be able to commit after ownership passes to
+another attempt; validate the current claim/fencing token when committing.
+Provider-specific claiming and renewal primitives remain an implementation-design
+task, not permission to rely on an in-memory queue as the source of truth.
+
+Every attempt claim, including a retry, must atomically honor accepted
+cancellation and valid ownership. The computation-start transaction must also
+check cancellation and current ownership atomically with the start record.
+Order cancellation and initial computation start by their durable commits: if
+cancellation commits first, do not start computation or create initial usage
+eligibility. If start commits first, later cancellation does not remove that
+eligibility. An accepted cancellation must also prevent a subsequent retry claim.
+
+Support cancellation and distinguish it from failure and timeout. A durably
+accepted cancellation takes precedence over success until the terminal result
+transaction commits. Check cancellation and current attempt ownership atomically
+with that terminal write. Once the terminal transaction commits, a later
+cancellation cannot rewrite the outcome.
+
+After timeout or cancellation, retain a validated result if it satisfies the
+entire demand, but preserve the interrupted terminal status and do not claim
+optimality. Never relabel an incomplete allocation as a feasible plan.
 
 ## 6. Usage durability and future billing
 
 Billing-grade records are in Phase 1, not deferred to Phase 3. Pricing, charging,
 payment collection, and invoicing are not implied by this decision.
 
-Every logical job that begins computation is billable, even if it later fails,
-is cancelled, or times out. Jobs rejected or cancelled before computation do not
-meet that eligibility rule.
+The committed computation-start record defines the official start for usage
+eligibility. Every logical optimization job whose start record commits is
+eligible, even if it later fails, is cancelled, or times out. Jobs rejected or
+cancelled before that boundary are not eligible.
+
+This explicitly includes the crash window after the start record commits but
+before the optimizer is invoked: the job is eligible, although solver execution
+is not proven. The database commit and optimizer invocation are not atomic.
+Preserve that uncertainty in the attempt audit; do not assert that solver
+instructions executed or invent an execution duration.
 
 Required durability boundaries:
 
 - Persist computation-start evidence before invoking the optimizer. If that
   evidence cannot be persisted, do not begin unmetered computation.
-- Preserve one billable logical-job record across bounded retries, with separate
+- Preserve one eligible logical-job record across bounded retries, with separate
   attempt records for auditing.
-- Commit completed results, terminal job state, and the corresponding usage
-  update in one database transaction before exposing completed success.
+- For every terminal outcome (success, failure, cancellation, or timeout),
+  commit terminal job state, any applicable attempt closure, the corresponding
+  usage update, and any retained validated plan in one database transaction.
+  Cancellation before start does not create eligibility; do not invent an
+  attempt closure when no attempt exists.
+- Expose a terminal outcome or retained plan only after that finalization
+  transaction commits. On failure, leave the job recoverable and surface the
+  persistence failure rather than exposing partial finalization.
 - Use job/idempotency keys to prevent duplicate jobs or usage on retried requests.
   Reusing a key for different input must not silently return an unrelated result.
 - Surface persistence failures explicitly. Do not return success-shaped results
-  when the required result/usage transaction failed.
+  or claim a durably finalized failure/cancellation/timeout when the required
+  finalization transaction failed.
 
 Record algorithm/version, expanded item count, duration, outcome, ownership, and
 attempt information. Reconcile interrupted attempts during recovery rather than
-assuming a missing completion record means no computation occurred. Do not
-invent exact execution durations after a crash.
+assuming a missing completion record means no computation occurred. Distinguish
+the official start boundary from confirmed invocation/completion evidence when
+that evidence is available.
 
 Operational diagnostics are separate from authoritative usage records.
 Secondary diagnostic failures must not mask the original solver error. The
@@ -144,8 +219,11 @@ initial brief's `finally`-only telemetry sketch is not sufficient for the chosen
 durability requirements.
 
 Phase 1 uses a trusted internal owner, not client-controlled billing attribution.
-Metering units, pricing, retention, and precise crash-boundary accounting still
-require detailed design before real customer charging.
+Metering units, pricing, retention, and any additional customer-charging policy
+still require detailed design before real customer charging.
+
+The illustrative settings preview does not invoke the optimizer or submit an
+optimization job and does not create job-usage eligibility.
 
 ## 7. Architecture and project boundaries
 
@@ -174,6 +252,18 @@ Future stock-supply policies, solver strategies, serializers, and report
 renderers should extend these boundaries without rewriting core use cases.
 SOLID is an extension constraint, not a reason to implement unused frameworks.
 
+### UI design reference
+
+Use [Carbon Design System](https://www.carbondesignsystem.com/) for the Web UI.
+All contributors and AI agents implementing UI must consult the
+[UI design and settings preview specification](ui-design-and-settings-preview.md)
+and its official Carbon references. Retain Blazor; choosing Carbon as the design
+system does not authorize replacing the frontend with React.
+
+The configuration screen must include a shared live annotated 1D stock-bar
+preview, with contextual highlighting and an explanation of each setting's
+effect. It is an illustration of cutting rules, not an optimization result.
+
 ## 8. Persistence
 
 Use SQLite for local development and fast tests. Use PostgreSQL in production
@@ -187,6 +277,11 @@ SQLite-only coverage does not establish PostgreSQL compatibility. Job claiming,
 concurrency, recovery, and atomic result/usage persistence must also work with
 the production provider.
 
+EF Core supports [atomic database transactions](https://learn.microsoft.com/en-us/ef/core/saving/transactions),
+but a transaction does not make optimizer invocation atomic with the start
+record. Account for [SQLite provider limitations](https://learn.microsoft.com/en-us/ef/core/providers/sqlite/limitations),
+including the absence of database-generated concurrency tokens.
+
 ## 9. PDF cut sheets
 
 Include PDF cut sheets in Phase 1. Render persisted, versioned optimization
@@ -194,7 +289,13 @@ results and their effective settings, rather than rerunning the optimizer with
 current defaults.
 
 Reports must distinguish cutting patterns, stock usage, kerf, trims, scrap,
-reusable remnants, and termination/optimality metadata.
+reusable remnants, and termination/optimality metadata. Identify the kerf
+accounting mode and actual-cut boundary policy, including partial kerf consumption
+when the selected policy permits blade overhang.
+
+The API, UI, and reports may expose terminal outcomes and retained interrupted
+plans only after their atomic finalization commits. Preserve interrupted status;
+do not render a cancelled/timed-out plan as a successfully completed job.
 
 Keep rendering behind a reporting interface. Select the C# PDF library during
 implementation after reviewing license eligibility and deployment requirements;
@@ -208,27 +309,55 @@ implement an exhaustive reference solver, including as test-only tooling.
 Coverage must address:
 
 - Exact demand fulfillment, material isolation, and usable stock capacity.
-- Both kerf modes, zero kerf, exact fits, trimming, precision, and infeasible input.
+- Both kerf modes, both actual-cut boundary policies, zero kerf, exact and
+  near-exact fits, trimming, precision, and infeasible input.
+- Rejection of partial-kerf policy under conservative accounting.
 - Material accounting and remnant threshold boundaries.
-- Both objective priorities and deterministic heuristic behavior.
+- Both objective priorities and completed-plan reproducibility.
 - Configuration validation, version handling, and export/import round trips.
-- Durable acceptance, polling, cancellation, timeouts, crash recovery, and retries.
-- Idempotency, single-job billability across attempts, and atomic result/usage
-  persistence, including failure paths.
+- Durable acceptance, polling, cancellation, timeouts, crash recovery, retries,
+  and rejection of stale-worker commits.
+- Cancellation before and after the computation-start commit, including initial
+  eligibility ordering, and cancellation preventing retry claims.
+- Cancellation-versus-success races at the terminal transaction boundary.
+- Idempotency, single-job eligibility across attempts, the crash immediately
+  after durable start but before invocation, and atomic state/attempt/usage/plan
+  finalization for every terminal outcome, including persistence/crash failures.
 - SQLite and PostgreSQL behavior and migrations.
 - PDF generation from saved results without rerunning optimization.
+- Carbon-aligned settings UI, per-setting preview feedback, keyboard access,
+  text alternatives, invalid states, and preview/job separation.
 
 Heuristic tests must distinguish feasibility requirements from quality
 expectations; they must not imply a universal optimality guarantee.
+Cancellation-versus-timeout precedence remains an open design decision; obtain
+approval before assigning expected outcomes to that race.
 
 ## 11. Revised roadmap and authentication plan
 
 | Phase | Agreed scope |
 | --- | --- |
-| Phase 1: Internal foundation and workflow | 1D heuristic, single-owner attribution, durable background API jobs with polling, usage records, resource ceilings, portable settings, PDF cut sheets, minimal internal Web UI, and the agreed tests. |
+| Phase 1: Internal foundation and workflow | 1D heuristic, single-owner attribution, durable background API jobs with polling, usage records, resource ceilings, portable settings, PDF cut sheets, minimal Carbon-based internal Web UI with a live settings preview, and the agreed tests. |
 | Phase 2: Public Web MVP | Public authentication and authorization, trusted user ownership attribution, user-scoped access to jobs/results/usage/reports, and expanded Web workflows including manual/CSV entry as needed. |
 | Phase 3: Advanced optimization and commercial tiering | Exact/deeper solvers, pricing and commercial billing policy, quotas/tiering, and payment/invoice integration as separately designed. Usage durability already exists from Phase 1. |
 | Phase 4: Enterprise and broader dimensions | Multi-tenancy, organization/team roles, enterprise invoicing, 2D/3D capabilities, CAD/BIM integrations, and value-engineering workflows. |
+
+### Phase 1 dependency-ordered acceptance gates
+
+These gates sequence the agreed scope; they do not remove features from Phase 1.
+Settle each gate's outstanding design contracts before implementing that gate.
+
+| Gate | Deliverable | Acceptance evidence |
+| --- | --- | --- |
+| 1. Domain contracts and examples | Dimension-specific models, exact unit conversion, kerf policies, trims, remnants, objectives, and effective-settings contract. | Hand-worked cases in the logic specification agree with invariant tests; invalid precision, overflow, and incompatible settings are rejected. |
+| 2. Deterministic heuristic | Replaceable 1D optimizer, fixed ordering/tie-breaks, bounded search, and truthful result metadata. | Entire demand is fulfilled for feasible results; objective examples behave as specified; completed plans reproduce for identical inputs/settings/version/budget. |
+| 3. Durable jobs and usage | Persisted jobs/results/settings, attempts, claims/leases, fenced commits, eligibility, recovery, and cancellation/deadline finalization. | SQLite and PostgreSQL migrations apply; integration cases cover cancellation/start ordering, cancellation blocking retries, crashes, duplicate starts, stale workers, and atomic state/attempt/usage/plan finalization for every terminal outcome. |
+| 4. Background-job API | Durable submission, idempotency, polling, result retrieval, and cancellation contracts. | API coverage proves durable acceptance, conflicting-key rejection, cancellation before/after start, cancellation-versus-success ordering, and visibility of terminal outcomes/retained plans only after finalization commits. |
+| 5. Portable configuration | Versioned JSON import/export behind the application boundary and validated effective settings. | Round trips preserve settings; invalid versions, incompatible policies, and server-ceiling violations fail explicitly; historical snapshots do not change. |
+| 6. Internal UI and saved-result reports | Carbon-based Blazor workflow, live settings preview, and PDF cut sheets. | Each setting has indicative feedback; preview evaluation creates no optimization job; PDFs use saved settings/results without invoking the optimizer; accessibility and interrupted-result labeling are covered. |
+
+Failure paths and production-provider coverage belong to the relevant gate, not
+to a deferred cleanup phase.
 
 Public authentication is explicitly planned for Phase 2 and is a prerequisite
 for public launch, not an optional post-launch enhancement. Phase 1 must remain
@@ -243,17 +372,22 @@ authentication technology and flows remain to be selected in Phase 2.
 ## 12. Details intentionally left for implementation design
 
 The walkthrough settled architecture and scope, not every operational default.
-The following remain explicit implementation-design tasks:
+The following remain explicit implementation-design tasks, to be resolved before
+their dependent acceptance gate:
 
-- Exact heuristic and tie-breaking rules for each objective.
-- Supported input unit names, request/result schemas, and error contracts.
-- Detailed kerf boundary examples, including near-exact fits, for both modes.
-- Numeric size/time/concurrency limits, retry budgets, and polling defaults,
-  informed by benchmarks and deployment capacity.
-- Durable worker claiming, leases, crash reconciliation, and cancellation races.
-- Precise metering units, crash-boundary accounting, and audit retention.
+- Exact heuristic, normalization, deterministic search budget, and tie-breaking
+  rules for each objective.
+- Supported input unit names, request/result schemas, numeric ranges, and error
+  contracts.
+- Numeric size/time/concurrency limits, retry budgets, polling defaults, and the
+  separate validation/finalization budget, informed by benchmarks and capacity.
+- Durable worker claiming, lease renewal, fencing, crash reconciliation, and
+  detailed cancellation-versus-timeout precedence.
+- Precise metering units, audit evidence schema, and audit retention. The official
+  usage-eligibility start boundary is already settled in section 6.
 - Configuration schema/version migration policy and PDF library selection.
-- The smallest UI workflow needed to exercise the Phase 1 capabilities.
+- Blazor-compatible Carbon integration and the smallest complete internal UI
+  workflow, following the agreed preview specification.
 
 These are not permission to silently change the agreed behaviors. Bring back
 material behavioral or scope tradeoffs for a decision.
