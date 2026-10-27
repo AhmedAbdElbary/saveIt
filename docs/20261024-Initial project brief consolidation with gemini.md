@@ -1,5 +1,7 @@
 # ARCHITECTURAL & BUSINESS SPECIFICATION: CUTTING STOCK OPTIMIZATION PLATFORM
 
+> Historical initial brief. The [architecture decisions and revised roadmap](architecture-decisions-and-roadmap.md), agreed on 2026-10-26, supersede conflicting scope, metering, persistence, and extensibility details below. The code sketches below are illustrative, not production implementations.
+
 ## 1. Executive Summary & Vision
 The **Cutting Stock Optimization Platform** is an enterprise-grade backend and web system designed to minimize material waste across 1D (rebar, wood, piping), 2D (sheet metal, glass, tiling), and 3D (spatial bin-packing) applications. 
 
