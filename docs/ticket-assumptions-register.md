@@ -7,6 +7,12 @@ it or permit an agent to implement it.
 Use this register with the [ticket planning and grouping guide](ticket-planning-and-grouping.md)
 and the approval rules in [AGENTS.md](../AGENTS.md).
 
+The [question and user-decision log](#question-and-user-decision-log) preserves
+the agent's questions, the user's actual answers, and changes of direction.
+Use it as approval evidence alongside the `TA-NNN` records; do not treat an
+unanswered proposal as approved or reopen a settled choice merely because
+its implementation details are still pending.
+
 ## What must be recorded
 
 Record every assumption a ticket relies on, including an inferred requirement,
@@ -125,6 +131,19 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-035 | [P1-33 / #37](https://github.com/AhmedAbdElbary/saveIt/issues/37) | Closed tickets or a written acceptance matrix prove all Phase 1 behavior works. | Invalid assumption | Require actual requirement-to-artifact/test evidence and explicit acceptance of residual limitations; approval is not implementation completion. |
 | TA-036 | [P1-35 / #38](https://github.com/AhmedAbdElbary/saveIt/issues/38); [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27) | Shared HTTP binding, error, size-limit and registration infrastructure already has an implementation owner. | Invalid assumption | P1-35 now explicitly owns this plumbing and dependent endpoint tickets consume it; verify implementation before relying on it. |
 | TA-037 | [P1-36 / #39](https://github.com/AhmedAbdElbary/saveIt/issues/39); [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-28 / #33](https://github.com/AhmedAbdElbary/saveIt/issues/33) | Read/query services exist merely because schema and mutation adapters were implemented. | Invalid assumption | P1-09 defines the query ports and P1-36 implements them; HTTP mapping consumes accepted adapters rather than inventing missing services. |
+| TA-038 | [Phase 1 tracker / #2](https://github.com/AhmedAbdElbary/saveIt/issues/2); all execution groups in the [published batch plan](https://github.com/AhmedAbdElbary/saveIt/issues/2#issuecomment-6445110153) | Assigning batch labels makes unfinished prerequisite work available or removes real integration dependencies. | Invalid assumption | The user approved 8 shared-foundation tickets, two parallel batches of 13 and 8, and 7 final-integration tickets, preserving existing criteria/blockers. Verify the live graph and real foundation artifacts before handoff; do not infer implementation completion from labels or issue closure. |
+
+### Execution-group approval and evidence
+
+The user rejected rescoping tickets to contract-isolated/test-double acceptance
+and selected **"Use the 8-ticket foundation and larger parallel batches
+(Recommended)"** after requesting two batches. The
+[published execution map](https://github.com/AhmedAbdElbary/saveIt/issues/2#issuecomment-6445110153) records the resulting membership
+and the real cross-component work reserved for final integration.
+
+No engineering requirement, previous scoped approval, or native blocker is
+changed by this grouping. TA-038 records the invalid label-equals-readiness
+assumption; it does not assert that the eight foundation tickets are implemented.
 
 ### Review correction follow-through
 
@@ -199,3 +218,183 @@ Ask before changing approved behavior.
 At handoff, include the assumption IDs and any unresolved approval in the session
 summary. Before a ticket is declared complete, confirm that no acceptance claim
 depends on a pending, invalid, rejected, or superseded assumption.
+
+## Question and user-decision log
+
+Recorded on 2026-10-29 from the conversation visible to this agent and the
+linked session summaries. The exchanges below took place on 2026-10-27 unless
+another date is stated. Individual question timestamps are not available and
+are not reconstructed.
+
+Questions are concise summaries, not a verbatim transcript. Quoted user answers
+are the actual selected choices or short free-text responses. `QD-NNN` identifies
+a question/answer record; `UD-NNN` identifies a direct user instruction without
+a preceding decision question. Neither is a GitHub issue number or a replacement
+for an assumption's `TA-NNN` identifier.
+
+**Disposition rules:** Approved means the stated choice was authorized, not
+implemented. Rejected means the proposed option was not chosen. Deferred remains
+open. Skipped means no approval was given. Superseded preserves an earlier choice
+while pointing to the later instruction that replaced it. Recording this log
+does not change any pending technical detail's approval/verification status.
+
+### Architecture, cutting rules, and settings preview
+
+Context: [initial architecture/session summary](sessions/20261027T092323Z-001-copilot-app-session-saving.md).
+
+| ID | Agent question, summarized | User answer / evidence | Disposition and effective decision | Affected tickets / assumptions |
+| --- | --- | --- | --- | --- |
+| QD-001 | Should the computation-start commit define eligibility even if the worker crashes before invoking the optimizer? | "Yes - the durable start record defines eligibility (Recommended)" (dash normalized). | Approved. The commit is the auditable boundary; actual execution and duration can remain unknown. No customer-charging policy was implied. | [#12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [#17](https://github.com/AhmedAbdElbary/saveIt/issues/17), [#15](https://github.com/AhmedAbdElbary/saveIt/issues/15); TA-012, TA-019. |
+| QD-002 | Should every non-exact cut always require the full kerf, ruling out blade overhang? | "make it into configuration and add comment to explain and add it into logic documentation" | Fixed-only proposal rejected. Make the boundary configurable and explain it in the logic documentation; QD-003 through QD-004 settle applicability/default. | [#9](https://github.com/AhmedAbdElbary/saveIt/issues/9), [#6](https://github.com/AhmedAbdElbary/saveIt/issues/6), [#26](https://github.com/AhmedAbdElbary/saveIt/issues/26). |
+| QD-003 | Should the two boundary options apply only to actual-cut accounting, leaving conservative accounting unchanged? | Selected actual-cut-only configuration; conservative stays unchanged. | Approved. `RequireFullKerf` and `AllowPartialKerfAtStockEnd` apply to actual-cut accounting; partial policy permits overhang and counts only removed stock material. | [#9](https://github.com/AhmedAbdElbary/saveIt/issues/9), [#6](https://github.com/AhmedAbdElbary/saveIt/issues/6). |
+| QD-004 | Should `RequireFullKerf` be the default boundary policy and both choices travel with settings/job history? | Selected default `RequireFullKerf`. | Approved. Partial kerf is explicit opt-in; preserve the effective policy in portable settings and job snapshots. The file's exact schema was not decided. | [#6](https://github.com/AhmedAbdElbary/saveIt/issues/6), [#21](https://github.com/AhmedAbdElbary/saveIt/issues/21), [#14](https://github.com/AhmedAbdElbary/saveIt/issues/14); TA-020. |
+| QD-005 | Should durably accepted cancellation beat success until the terminal result transaction commits? | Selected cancellation wins until terminal commit. | Approved. Check cancellation/ownership atomically with finalization; later cancellation cannot rewrite a committed outcome. Cancellation-versus-timeout was settled separately in QD-027. | [#20](https://github.com/AhmedAbdElbary/saveIt/issues/20), [#24](https://github.com/AhmedAbdElbary/saveIt/issues/24). |
+| QD-006 | Should Phase 1 use cooperative deadlines rather than a separate killable solver process? | "Yes - cooperative deadlines with explicit limits (Recommended)" (dash normalized). | Approved. Check deadlines/cancellation throughout search, with a separate bounded validation/finalization budget. No hard-stop guarantee against uncooperative code. | [#5](https://github.com/AhmedAbdElbary/saveIt/issues/5), [#16](https://github.com/AhmedAbdElbary/saveIt/issues/16); TA-009, TA-017. |
+| QD-007 | Should determinism cover completed plans, not identical wall-clock-interrupted incumbents or timestamps? | Selected completed-plan reproducibility. | Approved for identical normalized input, effective settings, algorithm/version and deterministic work budget. Interrupted incumbent choice and measured durations are excluded. | [#10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [#5](https://github.com/AhmedAbdElbary/saveIt/issues/5); TA-009. |
+| QD-008 | Should the full Phase 1 scope remain, delivered through dependency-ordered acceptance gates? | "Yes - keep scope and add gated delivery order (Recommended)" (dash normalized). | Approved. Domain, solver, durability, API, portable configuration, then internal UI/reports; failure/provider evidence belongs to the affected gate. Later PostgreSQL-only decision QD-034 supersedes dual-provider work. | [Tracker #2](https://github.com/AhmedAbdElbary/saveIt/issues/2), [#37](https://github.com/AhmedAbdElbary/saveIt/issues/37); TA-002. |
+| QD-009 | Should conservative accounting plus `AllowPartialKerfAtStockEnd` fail validation instead of being silently ignored? | Selected explicit rejection of the incompatible combination. | Approved across imports, requests and UI. Do not silently reset either option. | [#6](https://github.com/AhmedAbdElbary/saveIt/issues/6), [#22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [#26](https://github.com/AhmedAbdElbary/saveIt/issues/26). |
+| QD-010 | Did the architecture resolutions capture the shared understanding, allowing the proposed documentation updates? | "Yes - update the documentation (Recommended)" (dash normalized). | Approved to save the revised plan, add logic formulas/examples/commented illustration, and mark the historical brief superseded. No application implementation was authorized by that confirmation. | [#7](https://github.com/AhmedAbdElbary/saveIt/issues/7). |
+| QD-011 | Should the settings screen use one shared live annotated stock preview with focus/change highlights and explanations for every setting? | "Yes - shared live preview with per-setting highlights and explanations (Recommended)" (dash normalized). | Approved. Label sample demand; distinguish geometric effects from objective/search explanations; use Carbon and retain Blazor; show invalid states, not fictitious optimization results. | [#27](https://github.com/AhmedAbdElbary/saveIt/issues/27), [#25](https://github.com/AhmedAbdElbary/saveIt/issues/25); TA-023, TA-026. |
+
+### Review resolutions
+
+These are explicit answers to the three resolution questions, not approval of
+every suggestion made by either reviewing model.
+
+| ID | Agent question, summarized | User answer / evidence | Disposition and effective decision | Affected tickets / assumptions |
+| --- | --- | --- | --- | --- |
+| QD-012 | Should claim/start transactions atomically order cancellation against initial start, including retries? | "Approve this rule and the documentation updates (Recommended)" | Approved. Cancel commit first prevents initial start/eligibility; start first preserves eligibility. Cancellation blocks retry claims; valid ownership is checked atomically. | [#17](https://github.com/AhmedAbdElbary/saveIt/issues/17), [#20](https://github.com/AhmedAbdElbary/saveIt/issues/20), [#15](https://github.com/AhmedAbdElbary/saveIt/issues/15); TA-012, TA-016, TA-019. |
+| QD-013 | Should atomic state/attempt/usage/retained-plan finalization apply to success, failure, cancellation and timeout? | "Approve atomic finalization for all outcomes and update the docs (Recommended)" | Approved. Expose terminal data only after commit; failed persistence remains recoverable and explicit. Close only applicable real attempts; never fabricate evidence. | [#20](https://github.com/AhmedAbdElbary/saveIt/issues/20), [#16](https://github.com/AhmedAbdElbary/saveIt/issues/16), [#35](https://github.com/AhmedAbdElbary/saveIt/issues/35); TA-017. |
+| QD-014 | Should conservative exact-fit wording explicitly require `P + K <= R`, with no positive-kerf exemption? | "Approve the wording correction across the docs (Recommended)" | Approved wording correction, not new behavior. With positive kerf, `P == R` is infeasible in conservative mode. Actual-cut alone has the no-extra-cut exemption. | [#9](https://github.com/AhmedAbdElbary/saveIt/issues/9), [#4](https://github.com/AhmedAbdElbary/saveIt/issues/4). |
+
+### Session-saving policy
+
+These answers record the original clarification about saving context. The
+content choice in QD-016 was subsequently superseded by the
+[2026-10-29 policy update](sessions/20261029T155005Z-001-copilot-app-conversation-policy-update.md):
+current session files contain only user prompts and agent questions/user answers,
+not agent actions, work history or other agent responses. Trigger/naming rules
+remain; no shutdown recovery guarantee was selected.
+
+| ID | Agent question, summarized | User answer / evidence | Disposition and effective decision | Reference |
+| --- | --- | --- | --- | --- |
+| QD-015 | Did the user mean a note inside `AGENTS.md` plus a `/save-session` command? | Selected "Yes - add the AGENTS.md note and /save-session command (Recommended)" (dash normalized). | Approved. Put instructions in the guide and supply the repository skill/prompt. | [AGENTS.md](../AGENTS.md), [save-session skill](../.github/skills/save-session/SKILL.md), [#7](https://github.com/AhmedAbdElbary/saveIt/issues/7). |
+| QD-016 | Should saved context be a structured summary rather than a transcript? | "Structured context summary (Recommended)" | Historically approved, then superseded as to content by the 2026-10-29 policy update. Current files save user prompts and agent questions/user answers only; do not include agent work/actions/checks or other agent responses. Preserve this earlier answer as history, not the current content policy. | [Policy-update record](sessions/20261029T155005Z-001-copilot-app-conversation-policy-update.md), [save-session skill](../.github/skills/save-session/SKILL.md), [#7](https://github.com/AhmedAbdElbary/saveIt/issues/7). |
+| QD-017 | Should agents save after completed tasks and before visible handoffs/resets, plus manual `/save-session`? | "Automatic task/handoff saves plus /save-session (Recommended)" | Approved. Not every clarification; no recursive save of the save task and no promise after abrupt closure/unannounced context loss. | [AGENTS.md](../AGENTS.md), [#7](https://github.com/AhmedAbdElbary/saveIt/issues/7). |
+| QD-018 | Should filenames use UTC `YYYYMMDDTHHMMSSZ-NNN-harness-slug-subject-slug.md` with a checkout-local daily sequence? | "Approve this filename convention (Recommended)" | Approved. Start at `001` each UTC day, increment across subjects/harnesses, use safe lowercase kebab-case, and create new files without overwriting. | [save-session skill](../.github/skills/save-session/SKILL.md), [#7](https://github.com/AhmedAbdElbary/saveIt/issues/7). |
+
+### Phase 1 planning and engineering choices
+
+Context: [Phase 1 planning summary](sessions/20261027T110745Z-003-copilot-app-phase-1-ticket-plan.md)
+and the [implementation plan](phase-1-implementation-plan.md). Pending `TA-NNN`
+entries cover details not settled by these answers, not a license to reopen the
+approved high-level choices.
+
+| ID | Agent question, summarized | User answer / evidence | Disposition and effective decision | Affected tickets / assumptions |
+| --- | --- | --- | --- | --- |
+| QD-019 | Should unresolved designs become approval tickets, or be settled in this conversation before implementation tickets? | "Resolve all open design choices here before creating implementation tickets" | Superseded in part by UD-006 after the portable-format deferral: remaining decisions belong in ticket scope and must not stop unrelated planning. Preserve decisions actually answered below. | [Tracker #2](https://github.com/AhmedAbdElbary/saveIt/issues/2), [#21](https://github.com/AhmedAbdElbary/saveIt/issues/21). |
+| QD-020 | Should Phase 1 support exact mm/cm/m only, checked Int64 canonical lengths, and separately preserved display units? | "Approve exact metric units and canonical integer storage (Recommended)" | Approved. Display-unit changes preserve physical length. Reject unrepresentable precision; no Phase 1 imperial units or rounding. | [#8](https://github.com/AhmedAbdElbary/saveIt/issues/8), [#11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [#26](https://github.com/AhmedAbdElbary/saveIt/issues/26); TA-005. |
+| QD-021 | Should engineering settings without an approved default be required inputs? | "Require explicit values where no default is approved (Recommended)" | Approved. Require units, stock length, blade width, kerf mode and reusable threshold. Only zero trims, full-kerf boundary and stock-first objective default. Explicit zero kerf/threshold remains valid. | [#6](https://github.com/AhmedAbdElbary/saveIt/issues/6), [#26](https://github.com/AhmedAbdElbary/saveIt/issues/26). |
+| QD-022 | Should the owner have one database-persisted settings profile with revision checks? | "Keep reusable settings in import/export files only" | Database-profile proposal rejected. Reusable settings use files; per-job immutable effective snapshots still persist. No database settings-profile management. | [#14](https://github.com/AhmedAbdElbary/saveIt/issues/14), [#22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [#26](https://github.com/AhmedAbdElbary/saveIt/issues/26), [#36](https://github.com/AhmedAbdElbary/saveIt/issues/36); TA-002. |
+| QD-023 | Should known request/configuration validation occur before durable acceptance and eligibility? | "Approve pre-acceptance validation for known input errors (Recommended)" | Approved. Reject precision, settings/policy, resource/expanded-demand and fresh-bar fit errors before creating runnable work. Post-start result/invariant failures remain eligible. | [#18](https://github.com/AhmedAbdElbary/saveIt/issues/18), [#9](https://github.com/AhmedAbdElbary/saveIt/issues/9); TA-015. |
+| QD-024 | Approve initial ceilings of 1,000 rows, 10,000 expanded pieces, 1 MiB request/configuration, and 1,000,000 mm per individual length? | "Approve this initial input-capacity profile (Recommended)" | Approved starting safety ceilings, not measured throughput. Validate before expansion with checked arithmetic; changes require approval. | [#6](https://github.com/AhmedAbdElbary/saveIt/issues/6), [#18](https://github.com/AhmedAbdElbary/saveIt/issues/18), [#34](https://github.com/AhmedAbdElbary/saveIt/issues/34); TA-033. |
+| QD-025 | Use deterministic one-piece/bar and best-fit-decreasing seeds, then bounded improving relocation/split moves? | "Approve this deterministic portfolio heuristic (Recommended)" | Approved direction. Sort by descending length, ordinal line ID, instance index; bar ties by creation order. Fully valid strictly improving candidates, both ordered objectives, all evaluations budgeted; no exact solver/proof claim. | [#10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [#5](https://github.com/AhmedAbdElbary/saveIt/issues/5); TA-008, TA-009. |
+| QD-026 | Approve one active solver, 1,000,000 evaluations/10 seconds per attempt, separate 5-second validation/finalization, and at most three attempts with 1s/5s backoffs? | "Approve this initial execution profile (Recommended)" | Approved initial limits. Users may request smaller budgets only; retry infrastructure interruptions, not deterministic failures. Precise work/checkpoint and budget-exhaustion handling still need scoped decisions. | [#5](https://github.com/AhmedAbdElbary/saveIt/issues/5), [#16](https://github.com/AhmedAbdElbary/saveIt/issues/16), [#15](https://github.com/AhmedAbdElbary/saveIt/issues/15), [#34](https://github.com/AhmedAbdElbary/saveIt/issues/34); TA-009, TA-017, TA-018. |
+| QD-027 | In a cancellation/timeout race, should the first durably recorded interruption win? | "Approve first durably recorded interruption wins (Recommended)" | Approved. Record atomically, preserve that reason, and do not replace it with a later interruption. Older "precedence unresolved" wording is superseded. | [#12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [#20](https://github.com/AhmedAbdElbary/saveIt/issues/20), [#24](https://github.com/AhmedAbdElbary/saveIt/issues/24); TA-002, TA-012. |
+| QD-028 | Use one Web/worker replica with durable CAS claims, increasing fences, 30s leases/5s renewals/1s polling and UTC application-managed concurrency? | "Approve this single-replica durable worker design (Recommended)" | Approved direction/intervals. Host shutdown/crash is infrastructure interruption, not user cancellation. SQL predicates/reconciliation details remain in their owning tickets; multi-replica scheduling is excluded. | [#17](https://github.com/AhmedAbdElbary/saveIt/issues/17), [#16](https://github.com/AhmedAbdElbary/saveIt/issues/16), [#15](https://github.com/AhmedAbdElbary/saveIt/issues/15); TA-012, TA-016, TA-018. |
+| QD-029 | Use native accessible Blazor/HTML controls with official Carbon styles/tokens/icons and locally bundled Sass instead of React or third-party components? | "Approve native Blazor controls with official Carbon styles (Recommended)" | Approved integration direction. Build only required wrappers and verify accessibility. Exact theme, versions and controls still need their scoped approval/verification. | [#23](https://github.com/AhmedAbdElbary/saveIt/issues/23); TA-004, TA-024, TA-031. |
+| QD-030 | Approve interactive-server Blazor manual rows, file settings, preview, submit/poll/cancel, results/PDF, excluding CSV and multiple profiles? | "Approve this bounded Phase 1 UI workflow (Recommended)" | Approved. Settings are an in-memory draft until exported or snapshotted with a job; refresh need not preserve an unexported draft. CSV remains Phase 2. | [#26](https://github.com/AhmedAbdElbary/saveIt/issues/26), [#31](https://github.com/AhmedAbdElbary/saveIt/issues/31), [#29](https://github.com/AhmedAbdElbary/saveIt/issues/29), [#36](https://github.com/AhmedAbdElbary/saveIt/issues/36); TA-025, TA-027. |
+| QD-031 | Use MIT-licensed SkiaSharp for PDFs with bundled Linux native assets and an explicitly licensed bundled font? | "Approve SkiaSharp for Phase 1 PDF rendering (Recommended)" | Approved library direction. Saved-result-only vector reports and pagination; exact package/font licensing, glyph coverage and Linux loading require evidence. PDFsharp was not selected. | [#32](https://github.com/AhmedAbdElbary/saveIt/issues/32), [#33](https://github.com/AhmedAbdElbary/saveIt/issues/33); TA-004, TA-029, TA-030. |
+| QD-032 | Approve one Linux Docker Compose Web/worker plus PostgreSQL 18 deployment, loopback/private access and no public DB port? | "Approve this restricted single-host deployment target (Recommended)" | Approved packaging/runbook target, not host provisioning. No public ingress or authentication claim; bundle assets/fonts locally. Secret, health and backup details remain scoped. | [#30](https://github.com/AhmedAbdElbary/saveIt/issues/30); TA-034. |
+| QD-033 | Approve xUnit, ASP.NET hosting, PostgreSQL 18 Testcontainers, Playwright Chromium/a11y, pinned dependencies and Linux GitHub Actions? | "Approve this verification and dependency baseline (Recommended)" | Approved. Keep six production/two test projects, browser tests in IntegrationTests, explicit missing-prerequisite failures. The proposed SQLite fixture was superseded by QD-034. | [#3](https://github.com/AhmedAbdElbary/saveIt/issues/3), [#13](https://github.com/AhmedAbdElbary/saveIt/issues/13), [#23](https://github.com/AhmedAbdElbary/saveIt/issues/23), [#28](https://github.com/AhmedAbdElbary/saveIt/issues/28); TA-004, TA-014, TA-031. |
+| QD-034 | Should SQLite and PostgreSQL use separate DbContext/migration sets in Persistence? | "use PostgreSQL for both local and server" | Dual-provider proposal rejected; older local SQLite requirements superseded. PostgreSQL everywhere with one migration stream; the already selected PostgreSQL 18 target remains. | [#14](https://github.com/AhmedAbdElbary/saveIt/issues/14), [#13](https://github.com/AhmedAbdElbary/saveIt/issues/13), [#30](https://github.com/AhmedAbdElbary/saveIt/issues/30); TA-002, TA-013, TA-014. |
+| QD-035 | Record one logical eligibility event, expanded piece count and per-attempt evidence, with no automatic purge? | "Approve these metering fields and no automatic purge (Recommended)" | Approved. Preserve known versus unknown timing; store algorithm/version, limits, outcomes and trusted attribution. No charges/invoices or estimated crash execution. Retention changes need approval. | [#12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [#14](https://github.com/AhmedAbdElbary/saveIt/issues/14), [#39](https://github.com/AhmedAbdElbary/saveIt/issues/39), [#29](https://github.com/AhmedAbdElbary/saveIt/issues/29). |
+| QD-036 | Approve a strict portable `schemaVersion: 1` file with canonical integer lengths, display unit and no silent migration? | "decide later" | Deferred, not approved. Neither canonical file field names, exact representation, portable version nor migration/unknown-property policy was selected by this proposal. API decisions below do not resolve it. | [#21](https://github.com/AhmedAbdElbary/saveIt/issues/21), [#22](https://github.com/AhmedAbdElbary/saveIt/issues/22); TA-020. |
+| QD-037 | Put that deferred file-format decision behind an explicit approval gate while continuing unrelated planning? | "Yes - defer the format behind an explicit approval gate (Recommended)" (dash normalized). | Approved gate strategy, not the format. Only truly file-dependent implementation waits on that choice. | [#21](https://github.com/AhmedAbdElbary/saveIt/issues/21), [#22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [#36](https://github.com/AhmedAbdElbary/saveIt/issues/36); TA-020, TA-025. |
+| QD-038 | Defer portable files plus all API/result/error/idempotency contracts together? | "Defer portable settings only and settle API/result contracts now" | Unified deferral rejected. Keep portable format open; settle API contracts in the following questions. | [#11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [#21](https://github.com/AhmedAbdElbary/saveIt/issues/21); TA-010, TA-020. |
+| QD-039 | Approve the `/api/v1` job/list/status/result/report/cancel/usage/preview resources, lifecycle states and Problem Details behavior? | "Approve this versioned REST and lifecycle contract (Recommended)" | Approved: durable 202+Location for submission, idempotency/replay and changed-key 409; result/report 409 unfinished and 404 terminal without plan; idempotent cancel; bounded listing; preview has no job effects. States are Queued/Running/Succeeded/Failed/Cancelled/TimedOut; errors include 400/413/409/503 without stack leaks. | [#11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [#19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [#24](https://github.com/AhmedAbdElbary/saveIt/issues/24), [#27](https://github.com/AhmedAbdElbary/saveIt/issues/27), [#33](https://github.com/AhmedAbdElbary/saveIt/issues/33), [#38](https://github.com/AhmedAbdElbary/saveIt/issues/38); TA-010. |
+| QD-040 | Approve exact-decimal-string request lengths, one unit, explicit group/settings/demand and normalized idempotency with immutable historical results? | "Approve this request/result and idempotency payload contract (Recommended)" | Approved. Normalize numeric spelling/row order, include display unit and explicitly requested limits, replay the accepted snapshot rather than new defaults. Results use canonical lengths, full allocation/accounting and truthful algorithm/termination metadata. | [#11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [#18](https://github.com/AhmedAbdElbary/saveIt/issues/18), [#39](https://github.com/AhmedAbdElbary/saveIt/issues/39); TA-010. |
+| QD-041 | Is work-budget exhaustion successful only with a complete validated feasible plan, with no optimality claim? | "Approve this termination and retry classification (Recommended)" | Approved. Complete plan: Succeeded/WorkBudgetExhausted; no plan: Failed with that reason and no automatic retry. Wall timeout/cancel retain interrupted statuses even with a plan. | [#5](https://github.com/AhmedAbdElbary/saveIt/issues/5), [#16](https://github.com/AhmedAbdElbary/saveIt/issues/16), [#15](https://github.com/AhmedAbdElbary/saveIt/issues/15); TA-007, TA-009. |
+| QD-042 | May the agent update the guide/specs, write the plan, and commit/push the planning baseline now? | User skipped the question. | Skipped: no consent at that point. Later UD-012 explicitly authorized the particular develop merge/push, not arbitrary future publication or unrelated guide edits. | [#7](https://github.com/AhmedAbdElbary/saveIt/issues/7); TA-001, TA-002. |
+| QD-043 | Approve exact API field/enum names, UUID IDs, maximum identifier lengths and result content? | "Approve this API contract baseline (Recommended)" | Approved request: `schemaVersion=1`, `unit`, `material`, `profile`, `settings`, `demand`; settings fields and enums below. Unique ordinal line IDs max 64; material/profile max 128; stable error codes/field errors. Remaining envelopes/paging stay scoped. Portable format still open. | [#11](https://github.com/AhmedAbdElbary/saveIt/issues/11); TA-006, TA-007, TA-010, TA-020. |
+
+For QD-043, the approved settings names are `stockLength`, `bladeWidth`,
+`kerfAccountingMode` (`ActualCut` / `ConservativePerPiece`),
+`actualCutBoundaryPolicy`, `startTrim`, `endTrim`, `minReusableRemnant`,
+`objective` (`BarsThenWaste` / `WasteThenBars`), and optional `requestedLimits`.
+Demand rows have `lineId`, `length`, `quantity`. Result content includes
+`schemaVersion`, `jobId`, algorithm/version, termination reason,
+`optimalityProven`, immutable effective settings/limits, canonical demand,
+per-bar allocations/cuts/kerf/classified remainders and totals.
+
+The review subsequently identified the need to distinguish committed terminal
+outcome from raw solver termination. The plan assigns that refinement to the
+contract/finalization owners (TA-007); the original QD-043 answer must not be
+misquoted as approval of every later field-level refinement.
+
+### Independent developer batches
+
+Context: [published two-developer batch plan](https://github.com/AhmedAbdElbary/saveIt/issues/2#issuecomment-6445110153).
+The intermediate four-batch option was not the final approved split.
+
+| ID | Agent question, summarized | User answer / evidence | Disposition and effective decision | Affected tickets / assumptions |
+| --- | --- | --- | --- | --- |
+| QD-044 | Given the connected live backlog, use shared foundation, then four parallel batches, then integration rather than removing real blockers? | "Shared foundation first, then four parallel batches and final integration (Recommended)" | Staged strategy approved. The number of batches was later superseded by UD-015 and QD-047; preserve the shared-foundation/real-integration principle. | [Tracker #2](https://github.com/AhmedAbdElbary/saveIt/issues/2); TA-038. |
+| QD-045 | Re-scope tickets to frozen-interface/test-double acceptance and add two gate tickets, or preserve existing end-to-end criteria with a larger foundation? | "Keep existing end-to-end ticket criteria and complete a larger foundation first" | Re-scoping proposal rejected. Do not weaken existing ticket criteria, introduce production mocks, or add gate tickets under that rejected proposal. | [Tracker #2](https://github.com/AhmedAbdElbary/saveIt/issues/2), [published batch plan](https://github.com/AhmedAbdElbary/saveIt/issues/2#issuecomment-6445110153); TA-038. |
+| QD-046 | Apply the proposed four-batch split with 22 foundation, 3/2/2/4 batch tickets and 3 final-integration tickets? | "make it only two batches and reassess the shared foundation tickets" | Four-batch membership not approved. The user redirected the plan to two batches; QD-047 settles the replacement. | [Tracker #2](https://github.com/AhmedAbdElbary/saveIt/issues/2); TA-038. |
+| QD-047 | Choose 8 foundation + parallel batches of 13 and 8 + 7 integration, or 21 foundation + batches of 7 and 5 + 3 verification? | "Use the 8-ticket foundation and larger parallel batches (Recommended)" | Approved current execution grouping. Real shared artifacts must be accepted/integrated first; final integration includes feature work, not only verification. No existing blocker/criterion is removed. | [Tracker #2](https://github.com/AhmedAbdElbary/saveIt/issues/2), [published batch plan](https://github.com/AhmedAbdElbary/saveIt/issues/2#issuecomment-6445110153); TA-038. |
+
+### Direct user instructions and authorization boundaries
+
+These instructions were not answers to an agent question, but are included so
+the register does not omit decisions communicated directly by the user.
+
+| ID | User instruction / short evidence | Recorded decision and boundary | Relevant tickets / records |
+| --- | --- | --- | --- |
+| UD-001 | "use https://www.carbondesignsystem.com/ for ui design as a design system" and request an indicative element showing each setting's effect on cutting. | Approved Carbon reference and indicative settings feedback; QD-011 and QD-029 refine preview/integration choices. | [#23](https://github.com/AhmedAbdElbary/saveIt/issues/23), [#25](https://github.com/AhmedAbdElbary/saveIt/issues/25); TA-024, TA-026. |
+| UD-002 | Add all required information to AGENTS.md, keep it synchronized "after confirmation with user", and require user approval for assumptions. | Approved repository-local guide maintenance/approval policy. Do not interpret it as standing permission to silently rewrite the guide or approve open designs. | [#7](https://github.com/AhmedAbdElbary/saveIt/issues/7), [AGENTS.md](../AGENTS.md). |
+| UD-003 | Cross-check all docs with "two independant models from different companies with max effort". | Authorized two independent maximum-effort documentation reviews, not automatic acceptance of every review suggestion. QD-012 through QD-014 record separately approved resolutions. | [#7](https://github.com/AhmedAbdElbary/saveIt/issues/7), [initial session summary](sessions/20261027T092323Z-001-copilot-app-session-saving.md). |
+| UD-004 | Create a Phase 1 implementation plan and GitHub tickets with bounded execution, testable deliverables, independent-agent context, acceptance/review guidance and dependencies. | Approved planning/issue-creation scope; not application implementation or implicit permission to merge repository files. | [Tracker #2](https://github.com/AhmedAbdElbary/saveIt/issues/2), [implementation plan](phase-1-implementation-plan.md). |
+| UD-005 | "cross check implmenetation plan with two indepenent models opos 5.5 and argon" | Authorized independent Claude Opus 5.5 and Gemini 4 Argon draft-plan reviews. Review-generated product choices still require scoped approval. | [Tracker #2](https://github.com/AhmedAbdElbary/saveIt/issues/2), TA-007 through TA-037 where relevant. |
+| UD-006 | "let other design decisions be given with each ticket scope, skkip not for tickets planning" | Supersedes QD-019's blanket up-front resolution workflow. Keep unresolved choices inside affected tickets; continue unrelated planning but obtain approval before depending on an assumption. | All work tickets; [grouping guide](ticket-planning-and-grouping.md). |
+| UD-007 | Group issues by change scope, "such as but not limited to UI, db, domain, logic". | Approved scope grouping in addition to the dependency view; grouping is not execution order or proof of independence. | [Tracker #2](https://github.com/AhmedAbdElbary/saveIt/issues/2), [grouping guide](ticket-planning-and-grouping.md). |
+| UD-008 | Put grouping definitions in a separate file and refer to it in AGENTS.md for later planning. | Authorized the reusable guide and its agent-entry-point reference, not unrelated technical guide rewrites. | [grouping guide](ticket-planning-and-grouping.md), [AGENTS.md](../AGENTS.md). |
+| UD-009 | Create a descriptively named assumptions file with every ticket assumption, ticket number, readable format, and AGENTS.md instructions. | Authorized this register and references. Use actual issue links, explicit statuses/evidence, no invented numbers and no assumption-as-approval shortcut. | [This register](ticket-assumptions-register.md), [AGENTS.md](../AGENTS.md), TA-001 through TA-038. |
+| UD-010 | "I want all tickets to be ai-agent-ready" | Required self-contained relevant context, bounded chunks, scope exclusions, testable acceptance, reviewer checks, assumptions and actual dependencies. Agent-ready does not mean prerequisites are already complete. | All work tickets, [Tracker #2](https://github.com/AhmedAbdElbary/saveIt/issues/2). |
+| UD-011 | Save context under docs/sessions with timestamp/sequence/harness/subject names and a manual command. | Authorized the saving feature; QD-015 through QD-018 settle placement, summary content, triggers and naming. | [save-session skill](../.github/skills/save-session/SKILL.md), [session records](sessions/). |
+| UD-012 | "merge current branch into develop branch then push" | Later explicit authorization for that operation, replacing the absence of consent at QD-042. Not standing permission for future commits/pushes/merges/PRs. The actual operation is recorded separately in the linked handoff. | [publication handoff](sessions/20261027T124251Z-004-copilot-app-develop-merge-and-milestones.md), TA-001, TA-002. |
+| UD-013 | Add repository milestones with Phase 1 first, a proper description, and all Phase 1 tickets linked. | Authorized milestone creation/assignment, not feature completion or new delivery dates. The earlier handoff records four milestones and 38 assignments as execution evidence, not a new approval claim. | [Phase 1 milestone](https://github.com/AhmedAbdElbary/saveIt/milestone/1), [publication handoff](sessions/20261027T124251Z-004-copilot-app-develop-merge-and-milestones.md). |
+| UD-014 | Split current open tickets into four batches so separate developers have no external dependencies. | Initial goal, later superseded as to batch count. The agent reported the connected dependency graph rather than claiming relabeling could remove blockers; QD-044 onward records the choices. | [Tracker #2](https://github.com/AhmedAbdElbary/saveIt/issues/2), TA-038. |
+| UD-015 | "make it only two batches and reassess the shared foundation tickets" | Supersedes the four-batch count; QD-047 approves the final 8/(13+8)/7 arrangement. No developer assignment or implementation completion is implied. | [published batch plan](https://github.com/AhmedAbdElbary/saveIt/issues/2#issuecomment-6445110153), TA-038. |
+| UD-016 | On 2026-10-29: "save your questions and user decisions into assumption regeser.md" | Authorized adding this question/decision evidence to the existing descriptive register, not creating a second misspelled file, approving deferred choices, or committing/publishing changes. | This question/decision log and its task-completion session summary. |
+| UD-017 | On 2026-10-29: "create pr to merge these assumpotions register changes into develop" | Authorizes committing/pushing the assumptions-register change and opening a PR targeting develop, not merging that PR or including unrelated local planning edits. | This register and the resulting assumptions-register PR. |
+
+### Current decision summary and unresolved follow-through
+
+- **Approved, do not reopen without cause:** durable-start eligibility, configurable
+  actual-cut boundaries, conservative feasibility, all-terminal atomic
+  finalization, exact metric units, required inputs, files-only reusable settings,
+  PostgreSQL everywhere, approved initial ceilings, solver direction, first-recorded
+  interruption, native Carbon/Blazor, SkiaSharp direction, restricted deployment,
+  API baseline, session-saving triggers/naming, and the two-batch execution model.
+  For current saved-file content, follow the 2026-10-29 user-prompts/questions/
+  answers-only policy rather than the historical QD-016 summary-content choice.
+- **Still deferred:** portable JSON representation, complete field/version and
+  migration policy (QD-036 through QD-038, TA-020, issue #21).
+- **Still scoped:** exact dependency/reference matrix, decimal lexical rules,
+  identifier grammar, search work/checkpoint details, remaining lifecycle/evidence
+  representation, SQL predicates, validation/finalization exhaustion behavior,
+  paging/error envelopes, upload handoff, visual details, fonts/native assets,
+  report resource policy, operational procedures and measurable test thresholds.
+  Their existing `TA-NNN` statuses are not changed by this retrospective log.
+- **Authorization history:** QD-042 was skipped; UD-012 later authorized the
+  recorded develop merge/push only. UD-017 now authorizes an assumptions-register
+  PR into develop, not its merge. Unrelated batch-planning edits remain local.
+- **Follow-through:** this task records evidence only. It does not rewrite older
+  specifications/AGENTS.md, change GitHub issue states/assignees/dependencies,
+  implement the application, or claim the foundation is complete.
+
+For future decision entries, record the summarized question or direct instruction,
+the actual answer/evidence, affected tickets/assumptions, current disposition,
+and any superseding record. Link the answer from the affected assumption rather
+than treating a generic approval of a different decision as consent.
