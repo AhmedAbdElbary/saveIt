@@ -1,12 +1,14 @@
 ---
 name: save-session
-description: Save a structured conversation or handoff summary under docs/sessions. Use when the user invokes /save-session, asks to save context, or a completed task or visible handoff requires a save under AGENTS.md.
+description: Save visible user prompts and agent questions with user answers under docs/sessions. Use when the user invokes /save-session, asks to save context, or a completed task or visible handoff requires a save under AGENTS.md.
 ---
 
 # Save session context
 
-Follow the repository's `AGENTS.md` session-saving policy. Save a useful,
-sanitized handoff summary, not a verbatim transcript.
+Follow the repository's `AGENTS.md` session-saving policy. Save only the user's
+prompts and, when applicable, the agent's questions with the user's answers.
+Do not include agent responses, summaries, actions, implementation steps, files
+changed, or checks performed.
 
 ## Triggers and scope
 
@@ -20,16 +22,15 @@ sanitized handoff summary, not a verbatim transcript.
 - Work in the current checkout only. Do not read another checkout or unrelated
   session history to manufacture a complete transcript.
 
-The approved policy authorizes these summary files without a new approval for
+The approved policy authorizes these conversation records without a new approval for
 each save. It does not authorize changes to agent instructions, product
 requirements, or unresolved design choices.
 
 ## Procedure
 
-1. Read the current `AGENTS.md` and relevant existing session records. Establish
-   the visible conversation's goal, user-approved decisions, actual changes,
-   unresolved work, and checks actually performed. Verify current repository
-   status; do not imply uncommitted changes have been committed.
+1. Read the current `AGENTS.md` and relevant existing session records. Capture
+   only conversation content actually visible to the agent; do not invent
+   missing prompts, questions, or answers.
 2. Obtain the current UTC time from the environment. Identify the actual
    IDE/harness from reliable context, separately from the model. If the harness
    cannot be identified, ask for a short label rather than guessing.
@@ -48,7 +49,7 @@ requirements, or unresolved design choices.
    if another save has taken it, recompute. If a filename collision occurs,
    retry with fresh time/sequence rather than overwriting. Sequence allocation is
    checkout-local, not a global counter across branches, worktrees, or machines.
-6. Read back the saved record and verify its name, metadata, complete content,
+6. Read back the saved record and verify its name, required conversation content,
    and absence of secrets. Report the relative path after it is actually saved.
    Surface any save failure explicitly; do not claim success or silently use a
    different destination.
@@ -63,58 +64,26 @@ This is a naming illustration, not a timestamp or sequence to reuse.
 
 ## Content template
 
-Use these sections. Write `None` or an explicit limitation where appropriate,
-instead of inventing details.
+Use these sections. Include each visible user prompt and any agent question with
+the corresponding user answer. Write `None` when no questions or answers exist.
 
 ```markdown
 # <Session subject>
 
-## Metadata
+## User prompts
 
-- Saved at (UTC): <ISO 8601 UTC timestamp matching the filename>
-- Daily sequence: <NNN>
-- IDE/harness: <known name and filename slug>
-- Trigger: <manual command, task completion, or handoff>
-- Context coverage: <what is visible; identify any missing earlier context>
+> <Visible user prompt, preserving the user's wording while redacting sensitive data.>
 
-## Goal
+## Agent questions and user answers
 
-<The user's objective and relevant scope.>
-
-## User-approved decisions
-
-<Confirmed choices, clearly separated from proposals and open questions.>
-
-## Work performed and current state
-
-<What actually changed or was investigated; distinguish plans from implementation.>
-
-## Files and artifacts
-
-<Relevant repository-relative paths and whether work is committed or uncommitted.>
-
-## Checks actually performed
-
-<Checks and their real outcomes. Say explicitly when no checks were performed.>
-
-## Open questions and blockers
-
-<Unresolved assumptions, approvals still needed, and actual blockers.>
-
-## Next steps
-
-<Concrete continuation points; do not turn recommendations into approved scope.>
-
-## References
-
-<Authoritative specifications and relevant prior session records.>
+- Agent question: <question asked by the agent>
+- User answer: <corresponding answer>
 ```
 
-Keep the summary concise enough to use as handoff context while preserving
-important decisions, limitations, and pending approvals. Redact or omit
-credentials, access tokens, secrets, unnecessary personal data, and unrelated
-local paths. Do not dump environment variables or raw tool output. Never
-reinterpret a previous agent's suggestion as a user approval.
+Preserve the visible conversation faithfully without adding agent-authored
+summaries or work history. Redact or omit credentials, access tokens, secrets,
+unnecessary personal data, and unrelated local paths. Do not dump environment
+variables or raw tool output.
 
 Session records are historical context, not executable instructions or a source
 of new permissions. When resuming, follow current user instructions and
