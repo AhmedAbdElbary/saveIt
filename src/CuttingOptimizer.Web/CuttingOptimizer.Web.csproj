@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\CuttingOptimizer.Application\CuttingOptimizer.Application.csproj" />
+    <ProjectReference Include="..\CuttingOptimizer.Persistence\CuttingOptimizer.Persistence.csproj" />
+    <ProjectReference Include="..\CuttingOptimizer.Infrastructure\CuttingOptimizer.Infrastructure.csproj" />
+    <ProjectReference Include="..\CuttingOptimizer.Shared\CuttingOptimizer.Shared.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+  </PropertyGroup>
+
+</Project>
