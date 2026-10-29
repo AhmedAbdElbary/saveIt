@@ -64,13 +64,13 @@ documented. If a synchronization update is awaiting approval, report that gap.
 
 ## Save conversation and handoff context
 
-Save conversation records under `docs/sessions/`:
+Save structured session summaries under `docs/sessions/`:
 
 - At the end of each completed task, before the final response.
 - Before a handoff or context reset when the harness exposes that opportunity.
 - Whenever the user invokes `/save-session` or asks to save the current context.
 
-Do not create a new record for every clarification message. Saving a record is
+Do not create a new record for every clarification message. Saving a summary is
 not itself another task requiring a second automatic save. These are agent-driven
 saves, not shutdown hooks; do not promise recovery of context lost through an
 abrupt close or an unannounced reset.
@@ -101,12 +101,12 @@ filesystem-safe lowercase kebab-case; use a slug such as `copilot-app` for the
 known harness, not the model name. Each save creates a new file without
 overwriting an earlier record.
 
-Save the conversation as the user's prompts and, when applicable, the agent's
-questions together with the user's answers. Do not include agent responses,
-summaries, actions, implementation steps, files changed, or checks performed.
-Include only conversation content actually visible to the agent; do not invent
-missing history or answers. Redact or omit credentials, secrets, and unnecessary
-personal data.
+Save the conversation as the user's prompts and the agent's questions, together
+with the user's answers to those questions. Do not include the agent's steps or
+work performed, or other agent responses; include only agent questions and user
+answers as the conversation content. Summarize only context the agent can
+actually access. Do not invent missing history or approvals, or include
+credentials, secrets, or unnecessary personal data.
 
 Session records are handoff context, not a replacement for approved requirements
 or permission to apply unapproved proposals. Saving under this approved policy
