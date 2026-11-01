@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "cuttingoptimizer.application": {
+        "type": "Project",
+        "dependencies": {
+          "CuttingOptimizer.Domain": "[1.0.0, )"
+        }
+      },
+      "cuttingoptimizer.domain": {
+        "type": "Project"
+      }
+    }
+  }
+}
