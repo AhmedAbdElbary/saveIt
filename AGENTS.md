@@ -125,6 +125,7 @@ statement after implementation only with the confirmation process above.
 | Document | Responsibility |
 | --- | --- |
 | [Architecture decisions and roadmap](docs/architecture-decisions-and-roadmap.md) | Authoritative approved scope, architecture, lifecycle, usage policy, and delivery gates. |
+| [Repository branch and review policy](docs/repository-branch-and-review-policy.md) | Long-lived branches, per-issue branch naming and merge flow, and pull-request review expectations. |
 | [1D cutting logic](docs/1d-cutting-logic.md) | Exact feasibility/accounting rules, configuration illustration, and worked examples. |
 | [UI design and settings preview](docs/ui-design-and-settings-preview.md) | Carbon references, configuration-screen behavior, accessibility, and UI acceptance criteria. |
 | [Ticket planning and scope grouping](docs/ticket-planning-and-grouping.md) | Reusable scope definitions, labels, ticket structure, dependency and parallel-work conventions for future planning. |
