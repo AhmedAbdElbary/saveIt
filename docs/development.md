@@ -105,3 +105,25 @@ dotnet test tests/CuttingOptimizer.UnitTests/CuttingOptimizer.UnitTests.csproj -
 The full solution commands above also cover reference boundaries and the real
 Web host smoke test. These tests do not establish optimizer, JSON, persistence,
 UI, or aggregate-length behavior.
+
+### P1-02 verification record (2026-11-03, Linux, SDK 10.0.403)
+
+Commands executed from the repository root:
+
+| Command | Result |
+| --- | --- |
+| `dotnet restore CuttingOptimizer.sln --locked-mode` | Succeeded for all eight projects |
+| `dotnet test tests/CuttingOptimizer.UnitTests/CuttingOptimizer.UnitTests.csproj --configuration Release --no-restore --filter FullyQualifiedName~LengthTests` | 79 passed, 0 failed, 0 skipped |
+| `dotnet restore CuttingOptimizer.sln --locked-mode --force` | Succeeded; refreshed missing packages after the security scan |
+| `dotnet build CuttingOptimizer.sln --configuration Release --no-restore` | Succeeded, 0 warnings, 0 errors |
+| `dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore` | 82 unit tests and 1 integration test passed; 0 failed or skipped |
+
+The first post-scan build failed with `NETSDK1064` for missing cached
+`xunit.analyzers` and `Microsoft.Extensions.Configuration.Binder` packages.
+Forced locked restore resolved this without changing packages or lockfiles.
+Read-only review reported no significant issues, secret scanning found no
+secrets, and CodeQL completed actions, JavaScript and C# with 0 alerts.
+
+Hosted CI run [41622679051](https://github.com/AhmedAbdElbary/saveIt/actions/runs/41622679051)
+reported `action_required`, with 0 jobs started; this is not a hosted test pass.
+Local results above do not substitute for the repository's review/CI gate.
