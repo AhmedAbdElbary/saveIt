@@ -214,9 +214,14 @@ frameworks in the name of SOLID.
 - One compatible material/profile group and one standard stock length per job,
   with unlimited stock supply. Multiple lengths, limited supply, and cross-job
   remnant inventory are not Phase 1 features.
-- Use scaled integer lengths: 100 internal units equal 1 mm, for 0.01 mm
-  resolution. Inputs declare units. Reject unsupported precision, numeric
-  overflow, out-of-range values, and invalid quantities instead of rounding.
+- Use exact scaled integer lengths: 1,600 internal values equal 1 mm, and the
+  individual `Length` range is 0–10 km. Inputs declare units. Reject unsupported
+  precision, numeric overflow, out-of-range values, and invalid quantities
+  instead of rounding.
+- `Length.InternalValue` is the stored physical value; `Length.DisplayUnit` is
+  presentation metadata and does not affect equality. `LengthUnit` derives from
+  `MeasurementUnit`, whose shared metadata is a name and symbol. Do not add
+  area/volume value models or unit types as part of this length contract.
 - Deduct independent start/end trim allowances before allocating pieces.
   Each defaults to zero and already includes its trimming kerf.
 - Blade width is configurable and may be zero. Apply the chosen accounting and
