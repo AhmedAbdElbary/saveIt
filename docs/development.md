@@ -39,3 +39,69 @@ PostgreSQL-backed integration fixtures belong to their owning follow-up ticket.
 The approved direct-reference graph is also enforced by
 `CuttingOptimizer.UnitTests`. Do not add a reference to make a local change
 convenient; update the approved contract first.
+
+## Exact metric length contract (P1-02)
+
+`CuttingOptimizer.Domain.Length` is an immutable value with checked `Int64`
+`InternalUnits` at 100 units/mm. `LengthUnit` supports only `Millimeter`
+(100 units), `Centimeter` (1,000), and `Meter` (100,000).
+This is an individual length, bounded inclusively by 1,000,000 mm
+(`MaxInternalUnits = 100_000_000`), not an aggregate accounting accumulator.
+There are no stock, blade, or other engineering defaults.
+
+Public entry points:
+
+- `FromInternalUnits(long internalUnits, bool allowZero)` validates canonical values.
+- `Parse(string text, LengthUnit unit, bool allowZero)` reads exact decimal text.
+  The caller must explicitly supply the zero policy and unit; positive pieces
+  and stock use `allowZero: false`, while zero-capable settings can use `true`.
+- `Format(LengthUnit unit)` converts to exact text in the selected unit without
+  changing the value. Display units remain separate from value equality.
+
+The approved [TA-005](ticket-assumptions-register.md#ta-005-contract-and-approval-evidence)
+grammar is `[0-9]+(\.[0-9]+)?`, with at most 2/3/5 fractional digits for mm/cm/m,
+respectively, **including trailing zeros**. Leading zeros are accepted. Signs,
+whitespace, grouping separators, non-ASCII digits, exponents, and unit suffixes
+are rejected. There is no floating-point or decimal numeric parsing step that
+could round very long input. Integer digit accumulation, scaling, and addition
+are explicitly checked.
+
+Formatting uses integer quotient/remainder and invariant ASCII decimal text:
+no suffix, unnecessary leading/trailing zeros, or rounding. Zero formats as `0`.
+`Parse(value.Format(unit), unit, allowZero: true)` preserves physical length
+and equality for every supported unit. As with other structs, `default(Length)`
+is zero; callers must still validate positive-only fields at their boundary.
+Use `Format(unit)` for length presentation rather than the generated record
+diagnostic `ToString()`.
+
+Failure categories (not an API error-envelope contract):
+
+| Failure | Exception |
+| --- | --- |
+| Null text | `ArgumentNullException` |
+| Invalid lexical form or excess fractional digits (including `0.001` mm) | `FormatException` |
+| Checked `Int64` digit accumulation, scaling, or addition overflow | `OverflowException` |
+| Negative/out-of-range canonical value, disallowed zero, unsupported unit | `ArgumentOutOfRangeException` |
+
+Malformed input that violates more than one condition has no promised error
+precedence. No invalid input is rounded or replaced by a default.
+
+Verification mapping in `tests/CuttingOptimizer.UnitTests/LengthTests.cs`:
+
+| Acceptance | Evidence |
+| --- | --- |
+| Exact mm/cm/m scaling and maximum individual value | `Parse_preserves_exact_internal_units`, canonical boundary tests |
+| Syntax, signs, caller zero policy, precision, range, arithmetic overflow | Invalid syntax, fractional digit, zero-policy, range and overflow tests |
+| Long decimals cannot silently round | `Very_long_decimal_tails_cannot_round_to_a_valid_value` |
+| Equivalent units and exact formatting round trips | Format/equality examples, culture tests, `Deterministic_grid_samples_round_trip_in_all_units` |
+| No infrastructure dependencies | Existing `ProjectReferenceBoundaryTests` |
+
+Focused invocation, after locked restore:
+
+```text
+dotnet test tests/CuttingOptimizer.UnitTests/CuttingOptimizer.UnitTests.csproj --configuration Release --no-restore --filter FullyQualifiedName~LengthTests
+```
+
+The full solution commands above also cover reference boundaries and the real
+Web host smoke test. These tests do not establish optimizer, JSON, persistence,
+UI, or aggregate-length behavior.

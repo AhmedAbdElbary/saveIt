@@ -82,6 +82,29 @@ Keep pending choices within their affected ticket scopes. Independent work may
 continue; do not turn one unresolved file format or library detail into an
 unnecessary blocker for unrelated tickets.
 
+## TA-005 contract and approval evidence
+
+Owner: [P1-02 / #8](https://github.com/AhmedAbdElbary/saveIt/issues/8),
+implemented through [PR #49](https://github.com/AhmedAbdElbary/saveIt/pull/49).
+
+- Grammar question: "Do you approve this input grammar?" followed by ASCII
+  digits, an optional decimal point followed by digits; no signs, whitespace,
+  separators, exponents, or embedded unit suffixes; maximum fractional digits
+  mm: 2, cm: 3, m: 5, including trailing zeros; zero accepted only when the caller
+  permits it. User answer: "proceed" (2026-11-03, 10:39 UTC).
+- Formatting question: "For formatting, do you approve invariant decimal text
+  with no unit suffix, no unnecessary leading/trailing zeros, and no rounding?"
+  Zero formats as `0`, the selected unit remains separate, and every formatted
+  value parses back to the exact original length. The question was repeated
+  when the user asked if the PR was ready. User answer: "yes" (2026-11-03,
+  10:47 UTC).
+- Impact: defines accepted Domain length text and lossless presentation, not
+  portable JSON, API error envelopes, material/profile identifier grammar,
+  engineering defaults, or resource ceilings for aggregate lengths.
+- Follow-through: `Length` / `LengthUnit` implement this contract with focused
+  `LengthTests`; see [the Domain contract](development.md#exact-metric-length-contract-p1-02)
+  for interfaces, failure categories, and verification mapping.
+
 ## Current ticket reference state
 
 All 37 Phase 1 work issues have been created and are indexed in the
@@ -98,7 +121,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-002 | [P1-00 / #7](https://github.com/AhmedAbdElbary/saveIt/issues/7); all downstream tickets | Synchronizing only PostgreSQL/files-only wording is sufficient to reconcile the old specifications. | Invalid assumption | Synchronize all approved decisions, including units, budgets, interruption precedence, heuristic, API, Carbon, PDF, and deployment. Older open-decision lists must not reopen settled choices. |
 | TA-003 | [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14) | The complete permitted project-reference matrix is already specified by the high-level dependency direction. | Approved | The user approved the exact P1-01 matrix in this implementation session: Domain→none; Application→Domain; Persistence→Application+Domain; Infrastructure→Application+Domain; Web→Application+Persistence+Infrastructure+Shared; Shared→none; UnitTests→Domain+Application; IntegrationTests→Web+Persistence+Infrastructure+Shared. Executable boundary assertions enforce it. |
 | TA-004 | [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3); [P1-11 / #13](https://github.com/AhmedAbdElbary/saveIt/issues/13), [P1-22 / #23](https://github.com/AhmedAbdElbary/saveIt/issues/23), [P1-27 / #32](https://github.com/AhmedAbdElbary/saveIt/issues/32) | Exact selected SDK/package/native-asset versions are compatible with the approved toolchain. | Pending verification | P1-01 pins SDK 10.0.403 (verified against official .NET 10 release metadata) and test packages Microsoft.AspNetCore.Mvc.Testing 10.0.14, Microsoft.NET.Test.Sdk 18.11.0, xunit 2.9.3, and xunit.runner.visualstudio 4.0.1 (verified against official NuGet version feeds); locked restore, Release build, and all scaffold tests passed on Windows and in hosted Linux CI on `ubuntu-24.04` ([run 40910259556](https://github.com/AhmedAbdElbary/saveIt/actions/runs/40910259556)). P1-11 container/native assets and other downstream ticket packages still require their own verification. |
-| TA-005 | [P1-02 / #8](https://github.com/AhmedAbdElbary/saveIt/issues/8); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26) | Accepted decimal syntax and formatting details beyond exact mm/cm/m conversion are settled. | Pending approval | Confirm lexical grammar and presentation without rounding or changing physical lengths; test long decimal inputs and invalid syntax. |
+| TA-005 | [P1-02 / #8](https://github.com/AhmedAbdElbary/saveIt/issues/8); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26) | Accepted decimal syntax and formatting details beyond exact mm/cm/m conversion are settled. | Approved | User approved the strict grammar with "proceed" on 2026-11-03 at 10:39 UTC and the exact formatting contract with "yes" at 10:47 UTC in the #8 / PR #49 conversation. See [TA-005 contract and evidence](#ta-005-contract-and-approval-evidence); verification results belong in the PR handoff. |
 | TA-006 | [P1-03 / #6](https://github.com/AhmedAbdElbary/saveIt/issues/6); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11) | Identifier/text grammar, casing/whitespace handling, and permitted label characters are fully defined by their maximum lengths. | Pending approval | Approve remaining validation/normalization rules and preserve ordinal line identity in tests. |
 | TA-007 | [P1-05 / #4](https://github.com/AhmedAbdElbary/saveIt/issues/4); [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5), [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20) | Solver termination vocabulary, committed job outcome, and result metadata can be defined independently. | Pending approval | Assign a single vocabulary/contract owner; distinguish solver stop evidence from the winning durable outcome and test cancellation overriding solver completion. |
 | TA-008 | [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10); [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3) | The optimizer adapter's project placement is already fixed. | Pending approval | Record the placement while preserving the approved six-project structure and dependency direction; no Domain-to-Application dependency. |
