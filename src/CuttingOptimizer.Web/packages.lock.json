@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "Microsoft.AspNetCore.App.Internal.Assets": {
+        "type": "Direct",
+        "requested": "[10.0.14, )",
+        "resolved": "10.0.14",
+        "contentHash": "T1IOYbID1msKjQEh684HebnN+Xnq/pocMXDukOMZtzzPTf9c4/30+/JndM/1txrqwuSYqWvLiAQWzu4U93cshw=="
+      },
+      "cuttingoptimizer.application": {
+        "type": "Project",
+        "dependencies": {
+          "CuttingOptimizer.Domain": "[1.0.0, )"
+        }
+      },
+      "cuttingoptimizer.domain": {
+        "type": "Project"
+      },
+      "cuttingoptimizer.infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "CuttingOptimizer.Application": "[1.0.0, )",
+          "CuttingOptimizer.Domain": "[1.0.0, )"
+        }
+      },
+      "cuttingoptimizer.persistence": {
+        "type": "Project",
+        "dependencies": {
+          "CuttingOptimizer.Application": "[1.0.0, )",
+          "CuttingOptimizer.Domain": "[1.0.0, )"
+        }
+      },
+      "cuttingoptimizer.shared": {
+        "type": "Project"
+      }
+    }
+  }
+}
