@@ -151,3 +151,80 @@ Commands executed from the repository root:
 Hosted CI run [41622679051](https://github.com/AhmedAbdElbary/saveIt/actions/runs/41622679051)
 reported `action_required`, with 0 jobs started; this is not a hosted test pass.
 Local results above do not substitute for the repository's review/CI gate.
+
+## Settings and structural demand contract (P1-03 / #6)
+
+Public interfaces:
+
+- `Domain.Settings.CuttingSettings` requires explicit `LengthUnit`, stock,
+  blade width, `KerfAccountingMode`, and minimum reusable length constructor
+  arguments. Only trims (zero), `RequireFullKerf`, and `BarsThenWaste` default.
+  Settings and `Domain.Cutting.RequiredPiece(lineId, length, quantity)` are
+  immutable intermediate inputs; construction alone does not validate them.
+- `Domain.Cutting.CuttingProblemFactory.Create(material, profile, settings, pieces)`
+  returns `CreationResult<CuttingProblem>`. Only this structural boundary creates
+  a problem through its non-public constructor. It validates required/nonblank
+  fields, positive stock/pieces/quantities, individual length ranges, enums,
+  compatible kerf policies, combined trims, unique ordinal line IDs, and caps.
+  Its output snapshots the demand without expanding quantities.
+- `Domain.Validation.TextValidator.Validate(value, field)` shares required,
+  strict Unicode decoding, and scalar-count checks. `NameValidator` trims edges
+  and allows valid Unicode names up to 128 scalars; `IdentifierValidator` accepts
+  1–64 ASCII `[A-Za-z0-9._-]` characters without trimming. Names retain case,
+  internal spacing, and original Unicode composition. See [TA-006](ticket-assumptions-register.md#ta-006-contract-and-approval-evidence).
+- `CreationResult<T>` contains either a non-null value and no errors or a null
+  value and a nonempty immutable error snapshot. `ValidationError(Field, Reason)`
+  is notification data, not an approved public API machine-code/envelope schema.
+- `Application.Execution.EffectiveExecutionLimits.Create(requestedLimits)`
+  accepts immutable `RequestedExecutionLimits` or missing limits. Missing limits
+  use 1,000,000 candidate evaluations and 10 seconds per attempt; explicit values
+  must be positive and at or below those ceilings, with no clamping.
+
+Demand is required and nonempty. The factory checks at most 1,001 supplied rows
+to enforce the 1,000-row cap, even for an infinite enumerable, and validates the
+10,000 expanded-piece cap before any expansion. Quantity sums and trim checks
+use stored integers safely; display-unit metadata cannot change constraints.
+An enumerable that blocks or throws is not converted into a successful result.
+
+**Structural success is not feasibility.** A 99-length piece on 100 stock with
+3 blade width/full kerf, or a conservative 100-on-100 piece, passes this boundary.
+P1-04 owns fresh-bar accounting; P1-12 must compose it before acceptance (TA-015).
+No cutting/solver logic, JSON, persistence, jobs, or usage side effects are added.
+Execution limits are values, not candidate-counting or deadline scheduling logic.
+
+Acceptance evidence:
+
+| Issue #6 criterion | Focused evidence |
+| --- | --- |
+| Explicit inputs and only approved defaults | `SettingsTests.Required_physical_inputs_cannot_be_omitted_while_only_approved_defaults_exist`, missing-settings/unit tests |
+| Positive stock/pieces/quantities; nonnegative settings and combined trims | `SettingsTests` range and trim-boundary cases; `CuttingProblemFactoryTests.Invalid_or_excessive_quantities_are_rejected_without_expansion` |
+| 1,000 rows and 10,000 expanded pieces, safe before expansion | Factory row/count boundary tests, extreme quantities, and bounded infinite-enumeration tests |
+| Incompatible policies and excessive requested budgets rejected | `SettingsTests.Policy_combinations_are_explicit`; `ExecutionLimitsTests` ceiling and invalid-limit cases |
+| No job/usage side effects; no feasibility claim | Factory depends only on immutable Domain inputs and text validators; `Structural_success_is_not_a_fresh_bar_feasibility_guarantee` exercises repeatable pure validation |
+| Unique ordinal identities and immutable snapshots | Factory identity/snapshot tests and `TextValidationTests` Unicode, grammar, normalization, and notification-snapshot cases |
+
+`AGENTS.md` was reviewed and left unchanged: documenting the new Settings,
+Cutting, Validation, and Application Execution surfaces there requires separate
+user confirmation. Public API error codes/envelopes remain outside this ticket.
+
+Focused invocation, after locked restore:
+
+```text
+dotnet test /home/runner/work/saveIt/saveIt/tests/CuttingOptimizer.UnitTests/CuttingOptimizer.UnitTests.csproj --configuration Release --no-restore --filter 'FullyQualifiedName~SettingsTests|FullyQualifiedName~CuttingProblemFactoryTests|FullyQualifiedName~TextValidationTests|FullyQualifiedName~ExecutionLimitsTests'
+```
+
+### P1-03 verification (2026-11-04, Linux, SDK 10.0.403)
+
+| Command | Result |
+| --- | --- |
+| Focused invocation above, after restore | 86 passed, 0 failed, 0 skipped |
+| `dotnet restore /home/runner/work/saveIt/saveIt/CuttingOptimizer.sln --locked-mode` | Succeeded for all eight projects |
+| `dotnet build /home/runner/work/saveIt/saveIt/CuttingOptimizer.sln --configuration Release --no-restore` | Succeeded, 0 warnings, 0 errors |
+| `dotnet test /home/runner/work/saveIt/saveIt/CuttingOptimizer.sln --configuration Release --no-build --no-restore` | 177 unit tests and 1 integration test passed; 0 failed or skipped |
+| `git -C /home/runner/work/saveIt/saveIt diff --check` | Passed |
+
+The first focused `--no-restore` invocation exited successfully but discovered
+no tests because restore assets were absent; it is not counted as test evidence.
+Locked restore supplied the assets, and the focused invocation then executed
+all 86 selected tests. No dependencies or lockfiles changed. These local checks
+do not establish hosted CI, PostgreSQL, or optimizer behavior.
