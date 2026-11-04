@@ -6,11 +6,17 @@ It specifies intended behavior, not an implemented solver or final API schema.
 
 ## Quantities and usable stock
 
-Convert declared input units exactly into scaled integers: 100 internal units
-equal 1 mm. Reject unsupported precision, out-of-range values, and arithmetic
-overflow; do not silently round. Piece lengths are positive, quantities are
-positive integers, and kerf/trim/remnant-threshold values are non-negative.
-Supported unit names and numeric bounds remain implementation-design tasks.
+Convert declared mm/cm/m input units exactly into checked signed 64-bit
+integers: 1,600 internal values equal 1 mm (one value is 0.000625 mm). An
+individual length is bounded inclusively at 10 km. Reject values that do not
+map exactly to this grid, values outside the range, and arithmetic overflow;
+do not silently round. Piece lengths are positive, quantities are positive
+integers, and kerf/trim/remnant-threshold values are non-negative.
+
+`Length.InternalValue` is the stored physical value. `Length.DisplayUnit`
+records its presentation unit and is excluded from physical equality.
+`LengthUnit` derives from `MeasurementUnit`, which carries shared name and symbol
+metadata. This does not introduce area/volume value types or unit catalogs.
 
 For each stock bar, let:
 

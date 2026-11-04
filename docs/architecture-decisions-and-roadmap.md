@@ -40,8 +40,9 @@ the server.
 | Stock supply | One standard stock length per job, with unlimited supply. |
 | Future supply models | Support adding multiple stock lengths and limited quantities through SOLID boundaries, without implementing those models in Phase 1. |
 | Material compatibility | One material/profile group per job. Incompatible materials or profiles cannot share stock. |
-| Length representation | Scaled integers at 0.01 mm resolution: 100 internal units equal 1 mm. |
-| Input precision | Inputs declare their units. Reject unsupported precision explicitly instead of silently rounding. |
+| Length representation | Checked `Int64` stored values: 1,600 internal values equal 1 mm (0.000625 mm per value), with an inclusive individual-value range through 10 km. |
+| Length display units | `LengthUnit` provides millimeter, centimeter, and meter presentations and derives from shared `MeasurementUnit` metadata. Display units do not affect physical equality; area/volume quantity models and unit catalogs are not part of this scope. |
+| Input precision | Inputs declare mm/cm/m units. Accept exact on-grid decimal values up to the unit-specific digit limits; reject unsupported precision explicitly instead of silently rounding. |
 | Kerf input | Configurable blade width per job, allowing zero. |
 | Kerf accounting | User-selectable actual-cut accounting or conservative kerf-per-piece accounting. |
 | Actual-cut boundary policy | Configurable `RequireFullKerf` or `AllowPartialKerfAtStockEnd`, defaulting to `RequireFullKerf`. Applies only to actual-cut accounting. |
