@@ -1,0 +1,8 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\CuttingOptimizer.Application\CuttingOptimizer.Application.csproj" />
+    <ProjectReference Include="..\CuttingOptimizer.Domain\CuttingOptimizer.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

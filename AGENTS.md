@@ -117,13 +117,14 @@ If saving fails, report the failure explicitly.
 
 ## Documentation authority and current project state
 
-The repository currently contains planning documentation and a session-saving
-agent skill, not an implemented .NET solution, application, or test suite.
-Recheck the checkout before making claims about its capabilities; update this
-statement after implementation only with the confirmation process above.
+The repository contains the .NET 10 solution and its six production projects and
+two test projects. The cutting optimizer, persistence behavior, and product
+workflows are not yet implemented. Recheck the checkout before making claims
+about capabilities; update this statement as later work is accepted.
 
 | Document | Responsibility |
 | --- | --- |
+| [Developer setup and verification](docs/development.md) | Pinned SDK, verified restore/build/test commands, and project registration ownership. |
 | [Architecture decisions and roadmap](docs/architecture-decisions-and-roadmap.md) | Authoritative approved scope, architecture, lifecycle, usage policy, and delivery gates. |
 | [Repository branch and review policy](docs/repository-branch-and-review-policy.md) | Long-lived branches, per-issue branch naming and merge flow, and pull-request review expectations. |
 | [1D cutting logic](docs/1d-cutting-logic.md) | Exact feasibility/accounting rules, configuration illustration, and worked examples. |
@@ -171,9 +172,10 @@ It includes a deterministic heuristic, durable background jobs and polling,
 audited usage, portable settings, saved-result PDF cut sheets, a minimal Web UI
 with a live settings preview, and domain/integration coverage.
 
-Use C# / .NET 10, Clean Architecture and DDD, EF Core, SQLite for local development
-and fast tests, PostgreSQL for production and production-provider CI coverage,
-and a dedicated Blazor Web project. All optimization runs on the server.
+Use C# / .NET 10, Clean Architecture and DDD, EF Core, PostgreSQL 18 for local
+development, tests, production, and CI, and a dedicated Blazor Web project. All
+optimization runs on the server. PostgreSQL 18 is the only supported database;
+do not add SQLite or another provider.
 
 Retain these six production projects and two test projects when scaffolding:
 
@@ -188,6 +190,19 @@ Retain these six production projects and two test projects when scaffolding:
 | `CuttingOptimizer.UnitTests` | Domain invariants, heuristic behavior, and hand-worked examples. |
 | `CuttingOptimizer.IntegrationTests` | API, persistence, jobs, and cross-component behavior. |
 
+The approved project-reference matrix is exact:
+
+| Project | Direct project references |
+| --- | --- |
+| `CuttingOptimizer.Domain` | None |
+| `CuttingOptimizer.Application` | `CuttingOptimizer.Domain` |
+| `CuttingOptimizer.Persistence` | `CuttingOptimizer.Application`, `CuttingOptimizer.Domain` |
+| `CuttingOptimizer.Infrastructure` | `CuttingOptimizer.Application`, `CuttingOptimizer.Domain` |
+| `CuttingOptimizer.Web` | `CuttingOptimizer.Application`, `CuttingOptimizer.Persistence`, `CuttingOptimizer.Infrastructure`, `CuttingOptimizer.Shared` |
+| `CuttingOptimizer.Shared` | None |
+| `CuttingOptimizer.UnitTests` | `CuttingOptimizer.Domain`, `CuttingOptimizer.Application` |
+| `CuttingOptimizer.IntegrationTests` | `CuttingOptimizer.Web`, `CuttingOptimizer.Persistence`, `CuttingOptimizer.Infrastructure`, `CuttingOptimizer.Shared` |
+
 Adapters implement Application interfaces; Web composes them. Keep optimizer
 interfaces small with dimension-specific input/results. Preserve extension
 boundaries for future supply policies, solvers, serializers, and renderers.
@@ -199,9 +214,14 @@ frameworks in the name of SOLID.
 - One compatible material/profile group and one standard stock length per job,
   with unlimited stock supply. Multiple lengths, limited supply, and cross-job
   remnant inventory are not Phase 1 features.
-- Use scaled integer lengths: 100 internal units equal 1 mm, for 0.01 mm
-  resolution. Inputs declare units. Reject unsupported precision, numeric
-  overflow, out-of-range values, and invalid quantities instead of rounding.
+- Use exact scaled integer lengths: 1,600 internal values equal 1 mm, and the
+  individual `Length` range is 0–10 km. Inputs declare units. Reject unsupported
+  precision, numeric overflow, out-of-range values, and invalid quantities
+  instead of rounding.
+- `Length.InternalValue` is the stored physical value; `Length.DisplayUnit` is
+  presentation metadata and does not affect equality. `LengthUnit` derives from
+  `MeasurementUnit`, whose shared metadata is a name and symbol. Do not add
+  area/volume value models or unit types as part of this length contract.
 - Deduct independent start/end trim allowances before allocating pieces.
   Each defaults to zero and already includes its trimming kerf.
 - Blade width is configurable and may be zero. Apply the chosen accounting and
@@ -331,10 +351,10 @@ Usage durability is required in Phase 1; pricing, payments, and invoicing are no
 
 ## Persistence and PDF reports
 
-Select SQLite/PostgreSQL explicitly through server configuration, not an
-environment boolean. Maintain separate provider migrations and exercise both.
-SQLite-only tests do not establish PostgreSQL compatibility. Account for provider
-differences in claims, concurrency tokens, recovery, and transactions.
+Use PostgreSQL 18 for local development, tests, and deployment. Keep its
+migrations in `CuttingOptimizer.Persistence` and exercise them in integration
+coverage. Do not add a second database provider or provider-selection branch.
+Tests must use PostgreSQL 18 rather than an in-memory or SQLite substitute.
 
 Render PDFs through a reporting interface from persisted versioned results and
 their effective settings, without rerunning optimization. Show cutting patterns,
@@ -408,7 +428,7 @@ reproducibility. Also cover:
 - Claims, retries, crash recovery, and rejection of stale-worker commits.
 - Atomic state/attempt/usage/retained-plan finalization for every terminal outcome,
   including persistence failure and crash paths.
-- Both database providers and migrations, saved-result PDFs, and accessible
+- PostgreSQL 18 behavior and migrations, saved-result PDFs, and accessible
   preview/job separation.
 
 Cancellation-versus-timeout precedence remains unresolved; obtain approval

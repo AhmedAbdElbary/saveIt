@@ -86,8 +86,9 @@ credentials or unnecessary personal data. A save is not itself another task.
   CI uses Linux/GitHub Actions. Pin compatible stable dependencies and lockfiles;
   verify exact versions during the owning ticket, not from stale examples.
 - One compatible material/profile group, one unlimited stock length per job.
-  Lengths are checked signed 64-bit integers at 0.01 mm resolution internally.
-  Support exact mm/cm/m input/conversion; no imperial units or silent rounding.
+  Lengths use checked signed 64-bit `InternalValue`s: 1,600 values per mm, up to
+  10 km per individual value. Support exact on-grid mm/cm/m input/conversion;
+  no imperial units or silent rounding. Display units are presentation metadata.
 - Users must explicitly supply units, stock length, blade width, kerf mode, and
   minimum reusable remnant length. Approved defaults only: zero start/end trims,
   `RequireFullKerf`, and stock-first objective. Zero kerf/threshold are valid.
@@ -95,7 +96,7 @@ credentials or unnecessary personal data. A save is not itself another task.
   capacity/precision violations, and pieces that cannot fit a fresh usable bar.
   Never expand quantities before validating the expanded-count ceiling.
 - Initial ceilings: 1,000 demand rows, 10,000 expanded pieces, 1 MiB request or
-  imported configuration, and 1,000,000 mm per individual length value.
+  imported configuration, and 10,000,000 mm per individual length value.
 - One active solver; 1,000,000 candidate evaluations and 10 seconds per attempt.
   Users may request smaller positive budgets only. Validation/finalization has
   a separate 5-second budget. These are starting safety limits, not proven
@@ -142,8 +143,9 @@ Required fixtures, expressed in mm:
 - `S=100,K=0,trims=0,threshold=10; [60,35]`: one bar discards 5;
   two bars discard zero with 40/65 reusable remnants. Stock-first ranks the first
   candidate higher; waste-first ranks the second higher.
-- Exact representation: `1 mm = 100`, `1 cm = 1000`, `1 m = 100000`
-  internal units; reject `0.001 mm`. Test overflow and combined trims above stock.
+- Exact representation: `1 mm = 1,600`, `1 cm = 16,000`, `1 m = 1,600,000`
+  internal values; reject off-grid `0.001 mm`. Test overflow and combined trims
+  above stock.
 
 ### Heuristic contract
 
@@ -339,8 +341,9 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
 - Deliverable/scope: Domain length/unit value objects and exact parser/converter;
   UnitTests only. No JSON, EF, UI, solver, or default engineering values.
 - Chunks: document parser grammar; implement checked conversion; boundary tests.
-- Acceptance: mm/cm/m equivalence, 0.01 mm grid, maximum length, signs/invalid
-  syntax, overflow, and excessive precision are explicit. No binary-float math.
+- Acceptance: mm/cm/m equivalence, 1,600 values/mm (0.000625 mm) grid, maximum
+  length, signs/invalid syntax, overflow, and excessive precision are explicit.
+  No binary-float math.
 - Review: very long decimal inputs must not silently round into a valid value.
 - Scoped decisions: lexical grammar and formatting details; approve material
   behavior not already fixed before encoding it in tests.
@@ -384,7 +387,8 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   opposite order for the two objectives.
 - Review: tests distinguish ranking from solver-quality promises; no exhaustive
   solver, transport dependency, or assumed proof of optimality.
-- Scoped decisions: canonical representation/tie handling not already specified.
+- Scoped decisions: stored-value representation/tie handling not already
+  specified.
 
 ### P1-06 - Implement deterministic feasible solver seeds
 
@@ -596,8 +600,8 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
 - Depends on: P1-00.
 - Deliverable/scope: user-approved portable JSON schema/version policy, examples,
   error cases, and written approval evidence. This is not a coding ticket.
-- Chunks: compare exact canonical versus declared-unit representations; present
-  complete version/field/unknown-property policy; obtain approval and record
+- Chunks: compare exact stored-value versus declared-unit representations;
+  present complete version/field/unknown-property policy; obtain approval and record
   export/import golden cases.
 - Acceptance: field names, exact length representation/display unit, optional
   stricter limits, supported version, future-version behavior, validation and

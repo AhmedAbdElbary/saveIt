@@ -27,9 +27,11 @@ Phase 1 is an internal, single-owner application, not a public service. It inclu
   live 1D preview on the configuration settings screen.
 - Domain-invariant tests, hand-worked examples, and integration tests.
 
-The baseline stack remains C# / .NET 10, Clean Architecture and DDD, EF Core,
-SQLite for local development, PostgreSQL for production, and a dedicated Blazor
-Web project. All optimization executes on the server.
+The baseline stack is C# / .NET 10, Clean Architecture and DDD, EF Core,
+PostgreSQL 18 for local development, tests, production, and CI, and a dedicated
+Blazor Web project. PostgreSQL 18 is the only supported database; older
+SQLite/dual-provider requirements are superseded. All optimization executes on
+the server.
 
 ## 2. The 1D problem contract
 
@@ -38,8 +40,9 @@ Web project. All optimization executes on the server.
 | Stock supply | One standard stock length per job, with unlimited supply. |
 | Future supply models | Support adding multiple stock lengths and limited quantities through SOLID boundaries, without implementing those models in Phase 1. |
 | Material compatibility | One material/profile group per job. Incompatible materials or profiles cannot share stock. |
-| Length representation | Scaled integers at 0.01 mm resolution: 100 internal units equal 1 mm. |
-| Input precision | Inputs declare their units. Reject unsupported precision explicitly instead of silently rounding. |
+| Length representation | Checked `Int64` stored values: 1,600 internal values equal 1 mm (0.000625 mm per value), with an inclusive individual-value range through 10 km. |
+| Length display units | `LengthUnit` provides millimeter, centimeter, and meter presentations and derives from shared `MeasurementUnit` metadata. Display units do not affect physical equality; area/volume quantity models and unit catalogs are not part of this scope. |
+| Input precision | Inputs declare mm/cm/m units. Accept exact on-grid decimal values up to the unit-specific digit limits; reject unsupported precision explicitly instead of silently rounding. |
 | Kerf input | Configurable blade width per job, allowing zero. |
 | Kerf accounting | User-selectable actual-cut accounting or conservative kerf-per-piece accounting. |
 | Actual-cut boundary policy | Configurable `RequireFullKerf` or `AllowPartialKerfAtStockEnd`, defaulting to `RequireFullKerf`. Applies only to actual-cut accounting. |
@@ -266,21 +269,14 @@ effect. It is an illustration of cutting rules, not an optimization result.
 
 ## 8. Persistence
 
-Use SQLite for local development and fast tests. Use PostgreSQL in production
-and for PostgreSQL-backed integration tests in CI.
-
-Select the database provider explicitly through server configuration, not a
-development-environment boolean. Maintain provider-specific migrations and
-exercise their application in integration coverage.
-
-SQLite-only coverage does not establish PostgreSQL compatibility. Job claiming,
-concurrency, recovery, and atomic result/usage persistence must also work with
-the production provider.
+Use PostgreSQL 18 for local development, tests, production, and CI. Keep its
+migrations in `CuttingOptimizer.Persistence` and exercise their application in
+integration coverage. Do not add a second database provider or provider-
+selection branch.
 
 EF Core supports [atomic database transactions](https://learn.microsoft.com/en-us/ef/core/saving/transactions),
 but a transaction does not make optimizer invocation atomic with the start
-record. Account for [SQLite provider limitations](https://learn.microsoft.com/en-us/ef/core/providers/sqlite/limitations),
-including the absence of database-generated concurrency tokens.
+record.
 
 ## 9. PDF cut sheets
 
@@ -323,7 +319,7 @@ Coverage must address:
 - Idempotency, single-job eligibility across attempts, the crash immediately
   after durable start but before invocation, and atomic state/attempt/usage/plan
   finalization for every terminal outcome, including persistence/crash failures.
-- SQLite and PostgreSQL behavior and migrations.
+- PostgreSQL 18 behavior and migrations.
 - PDF generation from saved results without rerunning optimization.
 - Carbon-aligned settings UI, per-setting preview feedback, keyboard access,
   text alternatives, invalid states, and preview/job separation.
@@ -351,7 +347,7 @@ Settle each gate's outstanding design contracts before implementing that gate.
 | --- | --- | --- |
 | 1. Domain contracts and examples | Dimension-specific models, exact unit conversion, kerf policies, trims, remnants, objectives, and effective-settings contract. | Hand-worked cases in the logic specification agree with invariant tests; invalid precision, overflow, and incompatible settings are rejected. |
 | 2. Deterministic heuristic | Replaceable 1D optimizer, fixed ordering/tie-breaks, bounded search, and truthful result metadata. | Entire demand is fulfilled for feasible results; objective examples behave as specified; completed plans reproduce for identical inputs/settings/version/budget. |
-| 3. Durable jobs and usage | Persisted jobs/results/settings, attempts, claims/leases, fenced commits, eligibility, recovery, and cancellation/deadline finalization. | SQLite and PostgreSQL migrations apply; integration cases cover cancellation/start ordering, cancellation blocking retries, crashes, duplicate starts, stale workers, and atomic state/attempt/usage/plan finalization for every terminal outcome. |
+| 3. Durable jobs and usage | Persisted jobs/results/settings, attempts, claims/leases, fenced commits, eligibility, recovery, and cancellation/deadline finalization. | PostgreSQL 18 migrations apply; integration cases cover cancellation/start ordering, cancellation blocking retries, crashes, duplicate starts, stale workers, and atomic state/attempt/usage/plan finalization for every terminal outcome. |
 | 4. Background-job API | Durable submission, idempotency, polling, result retrieval, and cancellation contracts. | API coverage proves durable acceptance, conflicting-key rejection, cancellation before/after start, cancellation-versus-success ordering, and visibility of terminal outcomes/retained plans only after finalization commits. |
 | 5. Portable configuration | Versioned JSON import/export behind the application boundary and validated effective settings. | Round trips preserve settings; invalid versions, incompatible policies, and server-ceiling violations fail explicitly; historical snapshots do not change. |
 | 6. Internal UI and saved-result reports | Carbon-based Blazor workflow, live settings preview, and PDF cut sheets. | Each setting has indicative feedback; preview evaluation creates no optimization job; PDFs use saved settings/results without invoking the optimizer; accessibility and interrupted-result labeling are covered. |
