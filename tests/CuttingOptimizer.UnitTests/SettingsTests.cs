@@ -125,17 +125,24 @@ public class SettingsTests
         }
     }
 
-    internal static Length Units(long value) => LengthOperations.FromInternalUnits(value, LengthUnit.Millimeter, allowZero: true);
+    internal static Length Units(long value)
+    {
+        return LengthOperations.FromInternalUnits(value, LengthUnit.Millimeter, allowZero: true);
+    }
 
     internal static CuttingSettings Settings(
         Length blade = default, Length minimum = default, Length start = default, Length end = default,
         KerfAccountingMode mode = KerfAccountingMode.ActualCut,
         ActualCutBoundaryPolicy policy = ActualCutBoundaryPolicy.RequireFullKerf,
-        OptimizationObjective objective = OptimizationObjective.BarsThenWaste) =>
-        new(LengthUnit.Millimeter, Units(100), blade, mode, minimum, start, end, policy, objective);
+        OptimizationObjective objective = OptimizationObjective.BarsThenWaste)
+    {
+        return new(LengthUnit.Millimeter, Units(100), blade, mode, minimum, start, end, policy, objective);
+    }
 
-    private static Domain.Validation.CreationResult<CuttingProblem> Create(CuttingSettings? settings) =>
-        CuttingProblemFactory.Create("material", "profile", settings, [new("id", Units(1), 1)]);
+    private static Domain.Validation.CreationResult<CuttingProblem> Create(CuttingSettings? settings)
+    {
+        return CuttingProblemFactory.Create("material", "profile", settings, [new("id", Units(1), 1)]);
+    }
 
     private static Length UncheckedLength(long value)
     {

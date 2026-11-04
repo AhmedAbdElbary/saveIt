@@ -124,8 +124,10 @@ public class OptimizationLimitsConfigurationTests
         Assert.ThrowsAny<Exception>(() => _ = factory.Services);
     }
 
-    private static WebApplicationFactory<Program> Host(Dictionary<string, string?>? values = null) =>
-        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+    private static WebApplicationFactory<Program> Host(Dictionary<string, string?>? values = null)
+    {
+        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             builder.ConfigureAppConfiguration((_, configuration) =>
                 configuration.AddInMemoryCollection(values ?? [])));
+    }
 }

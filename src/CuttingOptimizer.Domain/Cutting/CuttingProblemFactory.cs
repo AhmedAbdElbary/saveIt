@@ -3,8 +3,10 @@ using CuttingOptimizer.Domain.Validation;
 
 namespace CuttingOptimizer.Domain.Cutting;
 
+/// <summary>Validates structural input without running optimization or creating jobs or usage records.</summary>
 public static class CuttingProblemFactory
 {
+    /// <summary>Normalizes names and snapshots bounded demand; success does not guarantee any piece fits stock.</summary>
     public static CreationResult<CuttingProblem> Create(
         string? material,
         string? profile,
@@ -57,6 +59,7 @@ public static class CuttingProblemFactory
                 }
 
                 ValidateLength(piece.Length, $"{field}.length", positive: true, errors);
+                // Compare against remaining capacity before adding, so even extreme quantities cannot overflow.
                 if (piece.Quantity <= 0)
                 {
                     errors.Add(new($"{field}.quantity", "Quantity must be positive."));
@@ -101,6 +104,7 @@ public static class CuttingProblemFactory
         ValidateLength(settings.MinimumReusableLength, "settings.minimumReusableLength", positive: false, errors);
         var validStart = ValidateLength(settings.StartTrim, "settings.startTrim", positive: false, errors);
         var validEnd = ValidateLength(settings.EndTrim, "settings.endTrim", positive: false, errors);
+        // Only add validated individual lengths; their combined maximum fits Int64.
         if (validStock && validStart && validEnd &&
             checked(settings.StartTrim.InternalValue + settings.EndTrim.InternalValue) > settings.StockLength.InternalValue)
         {

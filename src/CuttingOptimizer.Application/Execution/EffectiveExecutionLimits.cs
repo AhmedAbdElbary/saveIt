@@ -2,6 +2,7 @@ using CuttingOptimizer.Domain.Validation;
 
 namespace CuttingOptimizer.Application.Execution;
 
+/// <summary>Immutable validated budgets; does not count candidates or schedule execution deadlines.</summary>
 public sealed class EffectiveExecutionLimits
 {
     private EffectiveExecutionLimits(long candidateEvaluations, TimeSpan executionTime)
@@ -16,6 +17,7 @@ public sealed class EffectiveExecutionLimits
     /// <summary>Validated cooperative duration, not a hard process-termination guarantee.</summary>
     public TimeSpan ExecutionTime { get; }
 
+    /// <summary>Resolves missing requests to server ceilings and rejects explicit violations without clamping.</summary>
     public static CreationResult<EffectiveExecutionLimits> Create(
         RequestedExecutionLimits? requestedLimits = null,
         ServerLimits? serverLimits = null)

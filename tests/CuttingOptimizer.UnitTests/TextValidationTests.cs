@@ -123,8 +123,22 @@ public class TextValidationTests
 
     private sealed class ExampleValidator : TextValidator
     {
-        protected override int MaximumScalarCount => 1;
-        protected override string Normalize(string value) => value.Trim();
-        protected override bool IsAllowed(Rune scalar) => scalar.Value == 0x1F600;
+        protected override int MaximumScalarCount
+        {
+            get
+            {
+                return 1;
+            }
+        }
+
+        protected override string Normalize(string value)
+        {
+            return value.Trim();
+        }
+
+        protected override bool IsAllowed(Rune scalar)
+        {
+            return scalar.Value == 0x1F600;
+        }
     }
 }
