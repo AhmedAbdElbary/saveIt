@@ -5,15 +5,14 @@ namespace CuttingOptimizer.Domain.Cutting;
 
 public static class CuttingProblemFactory
 {
-    public const int MaximumDemandRows = 1_000;
-    public const int MaximumExpandedPieces = 10_000;
-
     public static CreationResult<CuttingProblem> Create(
         string? material,
         string? profile,
         CuttingSettings? settings,
-        IEnumerable<RequiredPiece?>? pieces)
+        IEnumerable<RequiredPiece?>? pieces,
+        DemandLimits? limits = null)
     {
+        limits ??= DemandLimits.Default;
         var errors = new List<ValidationError>();
         var names = new NameValidator();
         var materialResult = names.Validate(material, "material");
@@ -35,12 +34,13 @@ public static class CuttingProblemFactory
             var rowCount = 0;
             foreach (var piece in pieces)
             {
-                if (++rowCount > MaximumDemandRows)
+                if (rowCount == limits.MaximumDemandRows)
                 {
-                    errors.Add(new("demand", $"Demand must not exceed {MaximumDemandRows} rows."));
+                    errors.Add(new("demand", $"Demand must not exceed {limits.MaximumDemandRows} rows."));
                     break;
                 }
 
+                rowCount++;
                 var field = $"demand[{rowCount - 1}]";
                 if (piece is null)
                 {
@@ -61,9 +61,9 @@ public static class CuttingProblemFactory
                 {
                     errors.Add(new($"{field}.quantity", "Quantity must be positive."));
                 }
-                else if (piece.Quantity > MaximumExpandedPieces - expandedCount)
+                else if (piece.Quantity > limits.MaximumExpandedPieces - expandedCount)
                 {
-                    errors.Add(new($"{field}.quantity", $"Expanded demand must not exceed {MaximumExpandedPieces} pieces."));
+                    errors.Add(new($"{field}.quantity", $"Expanded demand must not exceed {limits.MaximumExpandedPieces} pieces."));
                 }
                 else
                 {

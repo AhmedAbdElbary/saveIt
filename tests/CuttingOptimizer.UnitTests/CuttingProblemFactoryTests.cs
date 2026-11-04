@@ -152,4 +152,74 @@ public class CuttingProblemFactoryTests
             Assert.True(CuttingProblemFactory.Create("m", "p", settings, [new("a", Units(piece), 1)]).IsSuccess);
         }
     }
+
+    [Theory]
+    [InlineData(2, 3, 2, 3, true)]
+    [InlineData(2, 3, 3, 3, false)]
+    [InlineData(2, 3, 2, 4, false)]
+    [InlineData(1_001, 10_001, 1_001, 10_001, true)]
+    public void Configured_lower_and_higher_demand_caps_are_enforced(
+        int rowCap, long pieceCap, int rows, long pieces, bool valid)
+    {
+        var demand = Enumerable.Range(0, rows)
+            .Select(i => new RequiredPiece(i.ToString(), Units(1), i == 0 ? pieces - rows + 1 : 1));
+        Assert.Equal(valid, CuttingProblemFactory.Create("m", "p", Settings(), demand,
+            new DemandLimits(rowCap, pieceCap)).IsSuccess);
+    }
+
+    [Fact]
+    public void Configured_long_maximum_sums_safely_and_int_maximum_rows_do_not_preallocate()
+    {
+        var limits = new DemandLimits(int.MaxValue, long.MaxValue);
+        Assert.True(CuttingProblemFactory.Create("m", "p", Settings(),
+            [new("a", Units(1), long.MaxValue - 1), new("b", Units(1), 1)], limits).IsSuccess);
+        Assert.False(CuttingProblemFactory.Create("m", "p", Settings(),
+            [new("a", Units(1), long.MaxValue), new("b", Units(1), 1)], limits).IsSuccess);
+    }
+
+    [Fact]
+    public void Custom_row_limit_bounds_enumeration_and_preserves_immutable_snapshot()
+    {
+        var consumed = 0;
+        var disposed = false;
+        IEnumerable<RequiredPiece> Rows()
+        {
+            try
+            {
+                while (true)
+                {
+                    consumed++;
+                    if (consumed > 3) throw new InvalidOperationException("Unbounded enumeration.");
+                    yield return new(consumed.ToString(), Units(1), 1);
+                }
+            }
+            finally
+            {
+                disposed = true;
+            }
+        }
+
+        var limits = new DemandLimits(2, 5);
+        Assert.False(CuttingProblemFactory.Create("m", "p", Settings(), Rows(), limits).IsSuccess);
+        Assert.Equal(3, consumed);
+        Assert.True(disposed);
+        var rows = new List<RequiredPiece?> { new("a", Units(1), 5) };
+        var result = CuttingProblemFactory.Create("m", "p", Settings(), rows, limits);
+        rows.Clear();
+        Assert.Equal(5, Assert.Single(result.Value!.Pieces).Quantity);
+        Assert.All(typeof(DemandLimits).GetProperties(),
+            property => Assert.False(property.SetMethod?.IsPublic ?? false));
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(-1, 1)]
+    [InlineData(int.MinValue, 1)]
+    [InlineData(1, 0)]
+    [InlineData(1, -1)]
+    [InlineData(1, long.MinValue)]
+    public void Nonpositive_demand_configuration_is_rejected(int rows, long pieces)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new DemandLimits(rows, pieces));
+    }
 }

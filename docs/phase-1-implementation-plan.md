@@ -95,12 +95,17 @@ credentials or unnecessary personal data. A save is not itself another task.
 - Pre-acceptance validation rejects known input errors, incompatible settings,
   capacity/precision violations, and pieces that cannot fit a fresh usable bar.
   Never expand quantities before validating the expanded-count ceiling.
-- Initial ceilings: 1,000 demand rows, 10,000 expanded pieces, 1 MiB request or
-  imported configuration, and 10,000,000 mm per individual length value.
-- One active solver; 1,000,000 candidate evaluations and 10 seconds per attempt.
-  Users may request smaller positive budgets only. Validation/finalization has
-  a separate 5-second budget. These are starting safety limits, not proven
-  throughput; benchmark them and request approval before changing them.
+- Configurable operational ceilings default to 1,000 demand rows, 10,000 expanded
+  pieces, 1,000,000 candidate evaluations and 10 seconds per attempt. Trusted
+  server configuration can raise or lower these four controls; user budgets
+  cannot exceed the configured ceilings. See [limits and business impact](limits-and-business-impact.md)
+  and [the #6 approval](ticket-assumptions-register.md#operational-limit-configuration-approval-for-p1-03--6).
+  The individual length maximum remains fixed at 10,000,000 mm.
+- Other planned controls remain unchanged: 1 MiB request/imported configuration,
+  one active solver, and a separate 5-second validation/finalization budget.
+  These are starting safety limits, not proven throughput; benchmark them.
+  This P1-03 update implements configuration for only the four controls above,
+  not these future worker/request/import controls.
 - At most three attempts total; retry delays 1 second then 5 seconds. Retry
   infrastructure failures/crashes only, not validation or deterministic solver
   failures. Host shutdown is infrastructure interruption, not user cancellation.
@@ -356,10 +361,13 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   group and caps. Fresh-bar cutting feasibility is supplied by P1-04.
 - Chunks: define immutable typed contracts and shared text validators; validate
   structure before any expansion; boundary fixtures.
-- Acceptance: required inputs/defaults, unique IDs, 1,000 rows/10,000 pieces,
+- Acceptance: required inputs/defaults, unique IDs, configured row/piece caps
+  (defaults 1,000 rows/10,000 pieces),
   combined trims, and invalid conservative/partial policy are checked before
-  expansion. Missing requested execution limits select the approved 1,000,000
-  evaluations/10-second ceilings; explicit limits must be positive and no larger.
+  expansion. Missing requested execution limits select configured ceilings
+  (defaults 1,000,000 evaluations/10 seconds); explicit limits must be positive
+  and no larger. Strict trusted configuration fails at startup if invalid;
+  immutable snapshots change only after restart.
   Validation is pure and creates no accepted job or eligibility. Factory success
   is not a feasibility guarantee: P1-04 owns fresh-bar accounting and P1-12
   composes it with structural validation before durable acceptance (TA-015).

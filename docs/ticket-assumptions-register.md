@@ -155,6 +155,37 @@ These decisions were approved in the visible 2026-11-04 conversation, saved in
   or fresh-bar feasibility. TA-015 remains invalid; P1-04 supplies accounting and
   P1-12 later composes pre-acceptance validation.
 
+## Operational-limit configuration approval for P1-03 / #6
+
+Owner: [P1-03 / #6](https://github.com/AhmedAbdElbary/saveIt/issues/6).
+Status: **Approved requirement**, not a new unresolved assumption.
+
+- User request (2026-11-04): "for all limits, i want them to be configurations
+  based, with default values such as but not limited to MaximumCandidateEvaluations
+  , MaximumExecutionTime MaximumDemandRows ,... also add comments showing the
+  purpose and impact of each limit Intorduce an md file for developer explaining
+  these limits as business logic and what is the physical impact of each of these
+  settings".
+- Agent clarification: "Does “yes” approve my recommendation: configure
+  operational limits only, while keeping the 10 km length maximum and
+  64/128-character text limits fixed?" User answer: "yes" (2026-11-04,
+  13:14 UTC).
+- Impact: all four currently implemented operational limits become trusted server
+  configuration with their existing values as defaults: 1,000 rows, 10,000
+  expanded pieces, 1,000,000 evaluations, 10 seconds. User-requested budgets may
+  not exceed configured server ceilings. Fixed physical/text contracts remain
+  unchanged. This is not approval to implement future solver/retry/request-body
+  machinery or change physical accounting.
+- Follow-through: immutable Domain `DemandLimits`, Application `ServerLimits`,
+  strict Web binding/startup validation and singleton snapshots; restart applies
+  new configuration. These class/section names are implementation choices, not
+  quoted user decisions. [Developer guidance](limits-and-business-impact.md)
+  explains defaults, tradeoffs, physical effects and unchanged contracts.
+  Focused unit/host tests verify default/custom/invalid settings and DI mapping.
+- Assumptions: None newly identified for this approved change. Existing TA-006
+  text/identity approval and invalid TA-015 feasibility assumption remain intact.
+  `AGENTS.md` synchronization remains pending explicit user confirmation.
+
 ## Current ticket reference state
 
 All 37 Phase 1 work issues have been created and are indexed in the

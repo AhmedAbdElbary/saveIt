@@ -161,12 +161,13 @@ Public interfaces:
   arguments. Only trims (zero), `RequireFullKerf`, and `BarsThenWaste` default.
   Settings and `Domain.Cutting.RequiredPiece(lineId, length, quantity)` are
   immutable intermediate inputs; construction alone does not validate them.
-- `Domain.Cutting.CuttingProblemFactory.Create(material, profile, settings, pieces)`
+- `Domain.Cutting.CuttingProblemFactory.Create(material, profile, settings, pieces, limits)`
   returns `CreationResult<CuttingProblem>`. Only this structural boundary creates
   a problem through its non-public constructor. It validates required/nonblank
   fields, positive stock/pieces/quantities, individual length ranges, enums,
   compatible kerf policies, combined trims, unique ordinal line IDs, and caps.
-  Its output snapshots the demand without expanding quantities.
+  Its output snapshots the demand without expanding quantities. The optional
+  immutable `DemandLimits` supplies configured caps; omission uses named defaults.
 - `Domain.Validation.TextValidator.Validate(value, field)` shares required,
   strict Unicode decoding, and scalar-count checks. `NameValidator` trims edges
   and allows valid Unicode names up to 128 scalars; `IdentifierValidator` accepts
@@ -175,14 +176,17 @@ Public interfaces:
 - `CreationResult<T>` contains either a non-null value and no errors or a null
   value and a nonempty immutable error snapshot. `ValidationError(Field, Reason)`
   is notification data, not an approved public API machine-code/envelope schema.
-- `Application.Execution.EffectiveExecutionLimits.Create(requestedLimits)`
+- `Application.Execution.EffectiveExecutionLimits.Create(requestedLimits, serverLimits)`
   accepts immutable `RequestedExecutionLimits` or missing limits. Missing limits
-  use 1,000,000 candidate evaluations and 10 seconds per attempt; explicit values
-  must be positive and at or below those ceilings, with no clamping.
+  use the immutable `ServerLimits` ceilings (default 1,000,000 candidate
+  evaluations and 10 seconds per attempt); explicit values must be positive and
+  at or below the configured ceilings, with no clamping. Omitted server limits
+  use centralized defaults for pure callers.
 
-Demand is required and nonempty. The factory checks at most 1,001 supplied rows
-to enforce the 1,000-row cap, even for an infinite enumerable, and validates the
-10,000 expanded-piece cap before any expansion. Quantity sums and trim checks
+Demand is required and nonempty. The factory checks at most the configured row
+cap plus one (default 1,001 supplied rows for a 1,000-row cap), even for an infinite
+enumerable, and validates the configured expanded-piece cap (default 10,000)
+before any expansion. Quantity sums and trim checks
 use stored integers safely; display-unit metadata cannot change constraints.
 An enumerable that blocks or throws is not converted into a successful result.
 
@@ -192,16 +196,27 @@ P1-04 owns fresh-bar accounting; P1-12 must compose it before acceptance (TA-015
 No cutting/solver logic, JSON, persistence, jobs, or usage side effects are added.
 Execution limits are values, not candidate-counting or deadline scheduling logic.
 
+Web's `AddOptimizationLimits` binds trusted `OptimizationLimits` configuration
+strictly and validates it during host startup. It registers one immutable
+`ServerLimits` snapshot and its `DemandLimits`; hosted callers must inject and
+pass these explicitly to the static factories. Only missing properties use
+defaults; invalid/unknown/blank/null properties fail startup. Standard environment
+variables work; reload does not replace the snapshot, so changes require restart.
+Domain/Application have no configuration dependencies and the direct-reference
+matrix is unchanged. See [Limits and business impact](limits-and-business-impact.md)
+for all four settings, examples, ownership, and physical-versus-operational effects.
+
 Acceptance evidence:
 
 | Issue #6 criterion | Focused evidence |
 | --- | --- |
 | Explicit inputs and only approved defaults | `SettingsTests.Required_physical_inputs_cannot_be_omitted_while_only_approved_defaults_exist`, missing-settings/unit tests |
 | Positive stock/pieces/quantities; nonnegative settings and combined trims | `SettingsTests` range and trim-boundary cases; `CuttingProblemFactoryTests.Invalid_or_excessive_quantities_are_rejected_without_expansion` |
-| 1,000 rows and 10,000 expanded pieces, safe before expansion | Factory row/count boundary tests, extreme quantities, and bounded infinite-enumeration tests |
+| Configured row/piece caps (defaults 1,000 / 10,000), safe before expansion | Factory default/custom row/count boundary tests, extreme quantities, and bounded infinite-enumeration tests |
 | Incompatible policies and excessive requested budgets rejected | `SettingsTests.Policy_combinations_are_explicit`; `ExecutionLimitsTests` ceiling and invalid-limit cases |
 | No job/usage side effects; no feasibility claim | Factory depends only on immutable Domain inputs and text validators; `Structural_success_is_not_a_fresh_bar_feasibility_guarantee` exercises repeatable pure validation |
 | Unique ordinal identities and immutable snapshots | Factory identity/snapshot tests and `TextValidationTests` Unicode, grammar, normalization, and notification-snapshot cases |
+| Trusted configurable ceilings, strict startup, immutable DI snapshots | `OptimizationLimitsConfigurationTests` default/partial/all-key/environment tests, invalid values and reload stability; `ExecutionLimitsTests` custom-budget cases |
 
 `AGENTS.md` was reviewed and left unchanged: documenting the new Settings,
 Cutting, Validation, and Application Execution surfaces there requires separate
@@ -228,3 +243,28 @@ no tests because restore assets were absent; it is not counted as test evidence.
 Locked restore supplied the assets, and the focused invocation then executed
 all 86 selected tests. No dependencies or lockfiles changed. These local checks
 do not establish hosted CI, PostgreSQL, or optimizer behavior.
+
+### Configurable operational limits verification (2026-11-04, Linux, SDK 10.0.403)
+
+The approved follow-up retains default values but makes all four implemented
+operational ceilings configurable. No dependencies or lockfiles changed.
+
+| Command | Result |
+| --- | --- |
+| `dotnet restore /home/runner/work/saveIt/saveIt/CuttingOptimizer.sln --locked-mode` | Succeeded for all eight projects |
+| `dotnet test /home/runner/work/saveIt/saveIt/CuttingOptimizer.sln --configuration Release --no-restore --filter 'FullyQualifiedName~CuttingProblemFactoryTests\|FullyQualifiedName~ExecutionLimitsTests\|FullyQualifiedName~OptimizationLimitsConfigurationTests\|FullyQualifiedName~WebHostSmokeTests' --logger 'console;verbosity=minimal'` | 60 unit tests and 40 integration tests passed; 0 failed or skipped |
+| `dotnet restore /home/runner/work/saveIt/saveIt/CuttingOptimizer.sln --locked-mode --force` | Succeeded; restored missing cached packages after the security scan |
+| `dotnet build /home/runner/work/saveIt/saveIt/CuttingOptimizer.sln --configuration Release --no-restore` | Succeeded, 0 warnings, 0 errors |
+| `dotnet test /home/runner/work/saveIt/saveIt/CuttingOptimizer.sln --configuration Release --no-build --no-restore --logger 'console;verbosity=minimal'` | 198 unit tests and 40 integration tests passed; 0 failed or skipped |
+| `git -C /home/runner/work/saveIt/saveIt diff --check` | Passed |
+
+As in the earlier environment, the first focused `--no-restore` invocation
+returned without discovering tests because assets were absent. It is not test
+evidence; the counts above are from execution after locked restore.
+CodeQL completed actions and JavaScript with zero alerts but timed out before
+all languages completed; no completed C# analysis is claimed. The first
+post-scan build failed with `NETSDK1064` for missing cached `xunit.analyzers`
+and `Microsoft.Extensions.Configuration.Binder`; forced locked restore resolved
+this without manifest or lockfile changes. The final build/full-test counts
+above were verified again after that restore. No hosted CI,
+solver-performance, durable-job, or deadline-enforcement result is implied.
