@@ -1,6 +1,8 @@
 using CuttingOptimizer.Web.Components;
+using CuttingOptimizer.Web.Configuration;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddOptimizationLimits();
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();

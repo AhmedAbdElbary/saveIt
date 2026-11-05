@@ -117,6 +117,75 @@ implemented through [PR #49](https://github.com/AhmedAbdElbary/saveIt/pull/49).
   presentation metadata excluded from equality. See [the Domain contract](development.md#exact-metric-length-contract-p1-02)
   for interfaces, failure categories, and verification mapping.
 
+## TA-006 contract and approval evidence
+
+Owner: [P1-03 / #6](https://github.com/AhmedAbdElbary/saveIt/issues/6);
+affected contract: [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11).
+
+These decisions were approved in the visible 2026-11-04 conversation, saved in
+[the approval record](sessions/20261104T125805Z-002-copilot-app-p1-03-validation.md).
+
+- Material/profile: user said "for names, allow spaces, Slash, Parentheses,
+  Non-ASCII characters", then "names allow internal spaces but reject blank values
+  trim leading/trailing whitespace". Preserve case, internal spacing, and Unicode
+  composition; no additional character-category filter is introduced. Invalid
+  UTF-16 cannot be counted as valid Unicode code points and is rejected, not
+  silently replaced.
+- Counting: agent asked "For the 128-character name limit, I recommend counting
+  Unicode code points after trimming, so supplementary characters count once.
+  Do you approve?" User answered "yes" at 12:50 UTC. Combining marks count
+  separately; this is not a grapheme or UTF-16-unit limit.
+- Line identity: user answered "ys" to restricting the broader character rules
+  to material/profile, leaving line IDs restricted to ASCII letters, digits,
+  hyphens, underscores, and periods. The previously presented contract retains
+  the 64-character maximum, no trimming, and case-sensitive ordinal uniqueness;
+  numeric/punctuation-only identifiers match this grammar.
+- Validator structure: user requested "make a base validation class with variation
+  for names and for id". The implementation uses the Template Method pattern
+  with shared required/scalar-limit checks and name/identifier variations.
+- Approved folders: `Domain/Settings` holds physical settings and the three
+  policy/objective enums; `Domain/Cutting` holds immutable demand/problem and
+  its controlled structural factory; `Domain/Validation` holds text validators,
+  field/reason notifications, and the creation result. Requested/effective
+  execution limits remain separate in Application.
+- Impact/follow-through: the factory normalizes material/profile only and
+  snapshots demand/errors. `TextValidationTests`, `SettingsTests`, and
+  `CuttingProblemFactoryTests` exercise these contracts. This approval does not
+  establish public API error codes, HTTP envelopes, extra name character filters,
+  or fresh-bar feasibility. TA-015 remains invalid; P1-04 supplies accounting and
+  P1-12 later composes pre-acceptance validation.
+
+## Operational-limit configuration approval for P1-03 / #6
+
+Owner: [P1-03 / #6](https://github.com/AhmedAbdElbary/saveIt/issues/6).
+Status: **Approved requirement**, not a new unresolved assumption.
+
+- User request (2026-11-04): "for all limits, i want them to be configurations
+  based, with default values such as but not limited to MaximumCandidateEvaluations
+  , MaximumExecutionTime MaximumDemandRows ,... also add comments showing the
+  purpose and impact of each limit Intorduce an md file for developer explaining
+  these limits as business logic and what is the physical impact of each of these
+  settings".
+- Agent clarification: "Does “yes” approve my recommendation: configure
+  operational limits only, while keeping the 10 km length maximum and
+  64/128-character text limits fixed?" User answer: "yes" (2026-11-04,
+  13:14 UTC).
+- Impact: all four currently implemented operational limits become trusted server
+  configuration with their existing values as defaults: 1,000 rows, 10,000
+  expanded pieces, 1,000,000 evaluations, 10 seconds. User-requested budgets may
+  not exceed configured server ceilings. Fixed physical/text contracts remain
+  unchanged. This is not approval to implement future solver/retry/request-body
+  machinery or change physical accounting.
+- Follow-through: immutable Domain `DemandLimits`, Application `ServerLimits`,
+  strict Web binding/startup validation and singleton snapshots; restart applies
+  new configuration. These class/section names are implementation choices, not
+  quoted user decisions. [Developer guidance](limits-and-business-impact.md)
+  explains defaults, tradeoffs, physical effects and unchanged contracts.
+  Focused unit/host tests verify default/custom/invalid settings and DI mapping.
+- Assumptions: None newly identified for this approved change. Existing TA-006
+  text/identity approval and invalid TA-015 feasibility assumption remain intact.
+  `AGENTS.md` synchronization remains pending explicit user confirmation.
+
 ## Current ticket reference state
 
 All 37 Phase 1 work issues have been created and are indexed in the
@@ -134,7 +203,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-003 | [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14) | The complete permitted project-reference matrix is already specified by the high-level dependency direction. | Approved | The user approved the exact P1-01 matrix in this implementation session: Domain→none; Application→Domain; Persistence→Application+Domain; Infrastructure→Application+Domain; Web→Application+Persistence+Infrastructure+Shared; Shared→none; UnitTests→Domain+Application; IntegrationTests→Web+Persistence+Infrastructure+Shared. Executable boundary assertions enforce it. |
 | TA-004 | [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3); [P1-11 / #13](https://github.com/AhmedAbdElbary/saveIt/issues/13), [P1-22 / #23](https://github.com/AhmedAbdElbary/saveIt/issues/23), [P1-27 / #32](https://github.com/AhmedAbdElbary/saveIt/issues/32) | Exact selected SDK/package/native-asset versions are compatible with the approved toolchain. | Pending verification | P1-01 pins SDK 10.0.403 (verified against official .NET 10 release metadata) and test packages Microsoft.AspNetCore.Mvc.Testing 10.0.14, Microsoft.NET.Test.Sdk 18.11.0, xunit 2.9.3, and xunit.runner.visualstudio 4.0.1 (verified against official NuGet version feeds); locked restore, Release build, and all scaffold tests passed on Windows and in hosted Linux CI on `ubuntu-24.04` ([run 40910259556](https://github.com/AhmedAbdElbary/saveIt/actions/runs/40910259556)). P1-11 container/native assets and other downstream ticket packages still require their own verification. |
 | TA-005 | [P1-02 / #8](https://github.com/AhmedAbdElbary/saveIt/issues/8); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26) | Accepted decimal syntax and formatting details beyond exact mm/cm/m conversion are settled. | Approved | User approved the strict grammar with "proceed" on 2026-11-03 at 10:39 UTC and the exact formatting contract with "yes" at 10:47 UTC in the #8 / PR #49 conversation. See [TA-005 contract and evidence](#ta-005-contract-and-approval-evidence); verification results belong in the PR handoff. |
-| TA-006 | [P1-03 / #6](https://github.com/AhmedAbdElbary/saveIt/issues/6); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11) | Identifier/text grammar, casing/whitespace handling, and permitted label characters are fully defined by their maximum lengths. | Pending approval | Approve remaining validation/normalization rules and preserve ordinal line identity in tests. |
+| TA-006 | [P1-03 / #6](https://github.com/AhmedAbdElbary/saveIt/issues/6); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11) | Identifier/text grammar, casing/whitespace handling, Unicode counting, and validator structure require explicit decisions beyond maximum lengths. | Approved | The 2026-11-04 user conversation approves names/IDs, Unicode code-point limits, base-validator variations, and folder structure. See [TA-006 contract and evidence](#ta-006-contract-and-approval-evidence). This does not approve HTTP error vocabulary or additional control-character filtering. |
 | TA-007 | [P1-05 / #4](https://github.com/AhmedAbdElbary/saveIt/issues/4); [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5), [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20) | Solver termination vocabulary, committed job outcome, and result metadata can be defined independently. | Pending approval | Assign a single vocabulary/contract owner; distinguish solver stop evidence from the winning durable outcome and test cancellation overriding solver completion. |
 | TA-008 | [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10); [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3) | The optimizer adapter's project placement is already fixed. | Pending approval | Record the placement while preserving the approved six-project structure and dependency direction; no Domain-to-Application dependency. |
 | TA-009 | [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34) | Candidate-evaluation counting, seed accounting, move enumeration, and cancellation checkpoints are completely specified by the numeric budget. | Pending approval | Approve the deterministic work unit/order/checkpoint schedule; define testable exhaustion before and after a complete incumbent. |
