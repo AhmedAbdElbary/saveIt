@@ -21,7 +21,7 @@ public static class CuttingProblemFactory
         var profileResult = names.Validate(profile, "profile");
         errors.AddRange(materialResult.Errors);
         errors.AddRange(profileResult.Errors);
-        ValidateSettings(settings, errors);
+        errors.AddRange(CuttingSettingsValidation.Validate(settings));
 
         var snapshot = new List<RequiredPiece>();
         var identifiers = new HashSet<string>(StringComparer.Ordinal);
@@ -84,53 +84,6 @@ public static class CuttingProblemFactory
             ? CreationResult<CuttingProblem>.Success(new CuttingProblem(
                 materialResult.Value!, profileResult.Value!, settings!, snapshot))
             : CreationResult<CuttingProblem>.Failure(errors);
-    }
-
-    private static void ValidateSettings(CuttingSettings? settings, List<ValidationError> errors)
-    {
-        if (settings is null)
-        {
-            errors.Add(new("settings", "Settings are required."));
-            return;
-        }
-
-        if (settings.Unit is null)
-        {
-            errors.Add(new("settings.unit", "An explicit length unit is required."));
-        }
-
-        var validStock = ValidateLength(settings.StockLength, "settings.stockLength", positive: true, errors);
-        ValidateLength(settings.BladeWidth, "settings.bladeWidth", positive: false, errors);
-        ValidateLength(settings.MinimumReusableLength, "settings.minimumReusableLength", positive: false, errors);
-        var validStart = ValidateLength(settings.StartTrim, "settings.startTrim", positive: false, errors);
-        var validEnd = ValidateLength(settings.EndTrim, "settings.endTrim", positive: false, errors);
-        // Only add validated individual lengths; their combined maximum fits Int64.
-        if (validStock && validStart && validEnd &&
-            checked(settings.StartTrim.InternalValue + settings.EndTrim.InternalValue) > settings.StockLength.InternalValue)
-        {
-            errors.Add(new("settings", "Combined trims must not exceed stock length."));
-        }
-
-        if (!Enum.IsDefined(settings.KerfAccountingMode))
-        {
-            errors.Add(new("settings.kerfAccountingMode", "An established kerf accounting mode is required."));
-        }
-
-        if (!Enum.IsDefined(settings.BoundaryPolicy))
-        {
-            errors.Add(new("settings.boundaryPolicy", "An established boundary policy is required."));
-        }
-
-        if (!Enum.IsDefined(settings.Objective))
-        {
-            errors.Add(new("settings.objective", "An established optimization objective is required."));
-        }
-
-        if (settings.KerfAccountingMode == KerfAccountingMode.ConservativePerPiece &&
-            settings.BoundaryPolicy == ActualCutBoundaryPolicy.AllowPartialKerfAtStockEnd)
-        {
-            errors.Add(new("settings.boundaryPolicy", "Partial kerf is incompatible with conservative accounting."));
-        }
     }
 
     private static bool ValidateLength(Length length, string field, bool positive, List<ValidationError> errors)
