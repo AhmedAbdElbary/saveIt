@@ -268,3 +268,50 @@ and `Microsoft.Extensions.Configuration.Binder`; forced locked restore resolved
 this without manifest or lockfile changes. The final build/full-test counts
 above were verified again after that restore. No hosted CI,
 solver-performance, durable-job, or deadline-enforcement result is implied.
+
+## Trim, kerf, and remnant accounting (P1-04 / #9)
+
+`Domain.Cutting.CuttingBar.Create(settings)` validates settings through the same
+shared validator used by `CuttingProblemFactory`, then creates an immutable
+per-bar state with start/end trims deducted once. `EvaluatePlacement(pieceLength)`
+returns a `CreationResult<PlacementEvaluation>`: invalid lengths are validation
+errors; valid but infeasible pieces return an evaluation with `IsFeasible == false`
+and an explicit `PlacementFailureReason`; feasible evaluations carry the updated
+bar state and actual kerf material consumed. The static
+`CuttingBar.EvaluateFreshBar(settings, pieceLength)` provides preflight evaluation
+using that same placement implementation without optimizer or job side effects.
+
+The bar state exposes placed-piece total, accounted kerf, remaining stock,
+reusable-remnant length, scrap length, discarded material, and total accounted
+material. A used bar's accounted material equals original stock; positive
+remainders at the threshold are reusable, shorter positive remainders are scrap,
+and zero is neither. `CuttingSettingsValidation` is shared so incompatible
+conservative/partial-kerf settings and invalid trim totals are rejected at both
+structural and accounting entry points.
+
+Acceptance evidence:
+
+| Issue #9 criterion | Focused evidence |
+| --- | --- |
+| Actual-cut exact/full-kerf and partial-kerf boundaries | `CuttingAccountingTests.Actual_cut_full_kerf_observes_exact_and_near_fit_rules`; `Actual_cut_partial_kerf_charges_only_stock_material_and_keeps_configured_width` |
+| Conservative full-kerf fit and incompatible policy | `Conservative_accounting_accepts_piece_plus_full_kerf_at_capacity`; `Conservative_accounting_requires_full_kerf_even_on_exact_fit`; `Conservative_accounting_rejects_partial_boundary_policy` |
+| Sequential placement and material balance, including trim example | `Sequence_uses_exact_fit_exemption_and_balances_material`; `Trims_are_deducted_once_and_material_balance_includes_both` |
+| Threshold equality, scrap, zero remainder, zero threshold/kerf | `Remainders_follow_positive_threshold_and_zero_rules`; `Zero_threshold_classifies_every_positive_remainder_as_reusable` |
+| Fresh-bar preflight and invalid settings/input | `Fresh_bar_helper_matches_sequential_placement`; `Zero_usable_length_cannot_accept_a_positive_piece`; `Invalid_settings_and_piece_lengths_are_reported` |
+
+### P1-04 verification (2026-11-05, Windows, SDK 10.0.403)
+
+| Command | Result |
+| --- | --- |
+| `dotnet restore CuttingOptimizer.sln --locked-mode` | Succeeded for all eight projects |
+| `dotnet test tests\CuttingOptimizer.UnitTests\CuttingOptimizer.UnitTests.csproj --configuration Release --no-restore --filter FullyQualifiedName~CuttingAccountingTests --logger "console;verbosity=minimal"` | 20 passed, 0 failed, 0 skipped |
+| `dotnet test tests\CuttingOptimizer.UnitTests\CuttingOptimizer.UnitTests.csproj --configuration Release --no-restore --logger "console;verbosity=minimal"` | 218 passed, 0 failed, 0 skipped |
+| `dotnet build CuttingOptimizer.sln --configuration Release --no-restore --verbosity minimal` | Succeeded, 0 warnings, 0 errors |
+| `dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --logger "console;verbosity=minimal"` | 218 unit tests and 40 integration tests passed; 0 failed or skipped |
+
+No package references or lockfiles changed. The integration suite remains the
+existing Web-host smoke coverage; this change adds no solver, persistence, job,
+usage, or PostgreSQL behavior. `AGENTS.md` remains accurate: its 1,600
+internal-values-per-millimeter statement matches the code, and the optimizer,
+persistence behavior, and product workflows remain unimplemented; P1-04 adds
+only shared Domain accounting.
