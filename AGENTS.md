@@ -165,6 +165,20 @@ owners before scheduling parallel agents. Keep unresolved design choices within
 the affected ticket and obtain approval before implementation; do not use them
 to stall unrelated backlog planning.
 
+## Ticket branches and code style
+
+Start new feature and bug-fix ticket branches from `develop`, including agent
+sessions and worktrees. Select that base explicitly rather than inheriting
+`main` as the repository or tool default. Hotfix branches still start from
+`main`. Follow the
+[repository branch and review policy](docs/repository-branch-and-review-policy.md)
+for branch naming, merge flow, and review requirements.
+
+Use explicit curly-braced block bodies (`{ ... }`) for methods and functions,
+even when the body contains a single statement. In C#, use block-bodied methods
+instead of expression-bodied `=>` methods. Apply this style to production code,
+tests, and documentation examples.
+
 ## Product scope and stack
 
 Phase 1 is a trusted internal, single-owner 1D cutting-stock application.
