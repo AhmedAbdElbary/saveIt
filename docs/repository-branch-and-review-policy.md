@@ -25,6 +25,12 @@ Use a short slug of no more than four hyphen-separated words. For example:
 feature/40-repo-setup-branch-policy
 ```
 
+Select `develop` explicitly as the base for new feature and bug-fix ticket
+branches, including agent sessions and worktrees. Do not inherit `main` merely
+because it is the repository or tool default. Setting a pull request's target
+to `develop` does not establish the work branch's base. Hotfixes retain the
+`main`-base exception described below.
+
 ### Feature and bug-fix flow
 
 1. Create a `feature/...` or `bug/...` branch from `develop`.
