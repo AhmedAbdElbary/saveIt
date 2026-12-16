@@ -14,9 +14,9 @@ public static class ApiJsonSerialization
         ReadCommentHandling = JsonCommentHandling.Disallow, MaxDepth = 32
     };
 
-    private static readonly HashSet<string> NonNullOptionalSettingPaths = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> NonNullOptionalSettingNames = new(StringComparer.Ordinal)
     {
-        "settings.startTrim", "settings.endTrim", "settings.actualCutBoundaryPolicy", "settings.objective"
+        "startTrim", "endTrim", "actualCutBoundaryPolicy", "objective"
     };
 
     /// <summary>Deserializes a submission payload while enforcing duplicate-key and strict schema rules.</summary>
@@ -48,7 +48,7 @@ public static class ApiJsonSerialization
     private static bool ScanForDuplicateOrNullProperties(ReadOnlySpan<byte> utf8Json, out ApiProblemDetails? error)
     {
         var reader = new Utf8JsonReader(utf8Json, new JsonReaderOptions { AllowTrailingCommas = false, CommentHandling = JsonCommentHandling.Disallow, MaxDepth = 32 });
-        var frames = new Stack<(bool IsObject, HashSet<string>? Keys, string Path, int ArrayIndex)>();
+        var frames = new Stack<(bool IsObject, bool IsSettingsObject, HashSet<string>? Keys, string Path, int ArrayIndex)>();
         string? pendingProperty = null;
         var rootChecked = false;
         while (reader.Read())
@@ -56,8 +56,11 @@ public static class ApiJsonSerialization
             if (!rootChecked) { rootChecked = true; if (reader.TokenType != JsonTokenType.StartObject) { error = InvalidJson("Request body must be a JSON object."); return true; } }
             switch (reader.TokenType)
             {
-                case JsonTokenType.StartObject: frames.Push((true, new HashSet<string>(StringComparer.Ordinal), ResolveChildPath(frames, ref pendingProperty), 0)); break;
-                case JsonTokenType.StartArray: frames.Push((false, null, ResolveChildPath(frames, ref pendingProperty), 0)); break;
+                case JsonTokenType.StartObject:
+                    var isSettingsObject = frames.Count == 1 && frames.Peek().IsObject && string.Equals(pendingProperty, "settings", StringComparison.Ordinal);
+                    frames.Push((true, isSettingsObject, new HashSet<string>(StringComparer.Ordinal), ResolveChildPath(frames, ref pendingProperty), 0));
+                    break;
+                case JsonTokenType.StartArray: frames.Push((false, false, null, ResolveChildPath(frames, ref pendingProperty), 0)); break;
                 case JsonTokenType.EndObject or JsonTokenType.EndArray: frames.Pop(); break;
                 case JsonTokenType.PropertyName:
                     string name;
@@ -68,8 +71,9 @@ public static class ApiJsonSerialization
                     if (!current.Keys!.Add(name)) { error = InvalidJson("Duplicate JSON properties are not permitted.", [new ApiFieldError(propPath, ApiContractConstants.FieldErrorCodes.DuplicateProperty, "Duplicate JSON property is not permitted.")]); return true; }
                     pendingProperty = name; break;
                 case JsonTokenType.Null:
+                    var isOptionalSettingNull = frames.Count == 2 && frames.Peek().IsSettingsObject && pendingProperty is not null && NonNullOptionalSettingNames.Contains(pendingProperty);
                     var nullPath = ResolveChildPath(frames, ref pendingProperty);
-                    if (NonNullOptionalSettingPaths.Contains(nullPath))
+                    if (isOptionalSettingNull)
                     {
                         error = JobResponseMapper.CreateProblem(400, ApiContractConstants.ErrorCodes.ValidationFailed, "Validation failed",
                             "Explicit null is not permitted for optional scalar settings.", [new ApiFieldError(nullPath, ApiContractConstants.FieldErrorCodes.InvalidFormat, "Explicit null is not permitted; omit the property to use its default.")]);
@@ -82,12 +86,12 @@ public static class ApiJsonSerialization
         error = null; return false;
     }
 
-    private static string ResolveChildPath(Stack<(bool IsObject, HashSet<string>? Keys, string Path, int ArrayIndex)> frames, ref string? pendingProperty)
+    private static string ResolveChildPath(Stack<(bool IsObject, bool IsSettingsObject, HashSet<string>? Keys, string Path, int ArrayIndex)> frames, ref string? pendingProperty)
     {
         if (frames.Count == 0) { return string.Empty; }
         var top = frames.Peek();
         if (top.IsObject) { var prop = pendingProperty ?? string.Empty; pendingProperty = null; return string.IsNullOrEmpty(top.Path) ? prop : $"{top.Path}.{prop}"; }
-        frames.Pop(); frames.Push((false, null, top.Path, checked(top.ArrayIndex + 1)));
+        frames.Pop(); frames.Push((false, false, null, top.Path, checked(top.ArrayIndex + 1)));
         return $"{top.Path}[{top.ArrayIndex}]";
     }
 

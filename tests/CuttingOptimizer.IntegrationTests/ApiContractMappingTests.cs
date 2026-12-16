@@ -120,6 +120,18 @@ public class ApiContractMappingTests
         Assert.Equal(ApiContractConstants.ErrorCodes.ValidationFailed, rNull.Error!.ErrorCode);
         Assert.Contains(rNull.Error.Errors, static e => e.Field == "settings.startTrim" && e.Code == ApiContractConstants.FieldErrorCodes.InvalidFormat);
 
+        var dottedTopLevelNull = """
+        {
+          "schemaVersion": 1, "unit": "mm", "material": "Steel", "profile": "Tube", "settings.startTrim": null,
+          "settings": { "stockLength": "100", "bladeWidth": "3", "kerfAccountingMode": "ActualCut", "minReusableRemnant": "10" },
+          "demand": [ { "lineId": "A", "length": "48", "quantity": 1 } ]
+        }
+        """;
+        var rDottedNull = JobRequestMapper.ValidateAndMapSubmissionJson(Encoding.UTF8.GetBytes(dottedTopLevelNull), "k1", Guid.NewGuid(), "owner", T0, ServerLimits.Default);
+        Assert.False(rDottedNull.IsSuccess);
+        Assert.Equal(ApiContractConstants.ErrorCodes.InvalidJson, rDottedNull.Error!.ErrorCode);
+        Assert.Contains(rDottedNull.Error.Errors, static e => e.Code == ApiContractConstants.FieldErrorCodes.UnknownProperty);
+
         var rNum = JobRequestMapper.ValidateAndMapSubmissionJson(Encoding.UTF8.GetBytes(numericLength), "k1", Guid.NewGuid(), "owner", T0, ServerLimits.Default);
         Assert.False(rNum.IsSuccess);
         Assert.Equal(ApiContractConstants.ErrorCodes.InvalidJson, rNum.Error!.ErrorCode);
