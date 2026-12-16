@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CuttingOptimizer.Application.Execution;
 using CuttingOptimizer.Shared.Contracts.V1;
 using CuttingOptimizer.Web.Configuration;
@@ -67,7 +68,9 @@ public static class ApiV1BoundaryServiceExtensions
             try { await next(context); }
             catch (Exception ex) when (!context.Response.HasStarted && !(ex is OperationCanceledException && context.RequestAborted.IsCancellationRequested))
             {
-                await ApiProblemDetailsMapper.WriteProblemAsync(context, ApiProblemDetailsMapper.FromException(ex, context.Request.Path.Value));
+                var traceId = Activity.Current?.Id ?? context.TraceIdentifier;
+                LogApiExceptionSafely(context, ex, traceId);
+                await ApiProblemDetailsMapper.WriteProblemAsync(context, ApiProblemDetailsMapper.FromException(ex, context.Request.Path.Value, traceId));
                 return;
             }
 
@@ -88,6 +91,19 @@ public static class ApiV1BoundaryServiceExtensions
     private static bool IsApiV1Request(HttpContext context)
     {
         return context.Request.Path.StartsWithSegments(ApiContractConstants.ApiBasePath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void LogApiExceptionSafely(HttpContext context, Exception exception, string traceId)
+    {
+        try
+        {
+            var logger = context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("CuttingOptimizer.Web.Http.ApiV1Boundary");
+            logger?.LogError(exception, "Unhandled exception processing {RequestPath} (traceId: {TraceId}).", context.Request.Path.Value, traceId);
+        }
+        catch
+        {
+            // Diagnostic logging failures must never mask the redacted API error response.
+        }
     }
 
     private sealed class TrustedOwnershipStartupValidation(TrustedOwnerContext trustedOwner) : IHostedService

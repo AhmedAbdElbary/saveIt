@@ -94,6 +94,7 @@ public static class ApiProblemDetailsMapper
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(problem);
         var enriched = WithRequestContext(problem, context);
+        context.Response.Headers.ContentLength = null;
         context.Response.StatusCode = enriched.Status;
         context.Response.ContentType = "application/problem+json";
         await context.Response.WriteAsJsonAsync(enriched, ApiJsonSerialization.StrictOptions, "application/problem+json", context.RequestAborted);

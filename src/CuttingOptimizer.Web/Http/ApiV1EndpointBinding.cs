@@ -46,9 +46,20 @@ public sealed class ApiV1EndpointBinding
         var bodyResult = await ReadJsonBodyAsync(context, cancellationToken);
         if (!bodyResult.IsSuccess) { return new(null, null, bodyResult.Error); }
 
-        var idempotencyKey = context.Request.Headers.TryGetValue(ApiContractConstants.IdempotencyKeyHeaderName, out var values)
-            ? values.FirstOrDefault()
-            : null;
+        var hasHeader = context.Request.Headers.TryGetValue(ApiContractConstants.IdempotencyKeyHeaderName, out var values);
+        if (hasHeader && values.Count > 1)
+        {
+            const string message = "Only a single Idempotency-Key header value is permitted.";
+            var duplicateHeaderError = ApiProblemDetailsMapper.Create(
+                StatusCodes.Status400BadRequest,
+                ApiContractConstants.ErrorCodes.InvalidIdempotencyKey,
+                "Invalid Idempotency-Key",
+                message,
+                [new ApiFieldError(ApiContractConstants.IdempotencyKeyHeaderName, ApiContractConstants.FieldErrorCodes.InvalidFormat, message)]);
+            return new(null, null, ApiProblemDetailsMapper.WithRequestContext(duplicateHeaderError, context));
+        }
+
+        var idempotencyKey = hasHeader ? values[0] : null;
         var mapped = _validation.ValidateJobSubmission(bodyResult.Value!, idempotencyKey, jobId, submittedAtUtc);
         return mapped.IsSuccess ? mapped : new(null, null, ApiProblemDetailsMapper.WithRequestContext(mapped.Error!, context));
     }

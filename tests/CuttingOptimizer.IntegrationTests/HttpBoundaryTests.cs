@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace CuttingOptimizer.IntegrationTests;
 
@@ -378,9 +379,81 @@ public class HttpBoundaryTests
         Assert.Null(okJobIdErr);
     }
 
+    [Fact]
+    public async Task Pre_set_content_length_is_cleared_before_writing_problem_details()
+    {
+        using var factory = CreateTestHost();
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync("/api/v1/_test/throw-with-content-length");
+        var raw = await response.Content.ReadAsStringAsync();
+        var problem = JsonSerializer.Deserialize<ApiProblemDetails>(raw, ApiJsonSerialization.StrictOptions)!;
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.True(response.Content.Headers.ContentLength > 0);
+        AssertProblemEnvelope(problem, 500, "internal_error");
+        AssertRedacted(raw);
+    }
+
+    [Fact]
+    public async Task Multiple_idempotency_key_headers_are_rejected_with_400_invalid_idempotency_key()
+    {
+        using var factory = CreateTestHost();
+        using var client = factory.CreateClient();
+        using var request = CreatePostJson("/api/v1/_test/submit", ValidSubmitTemplate, idempotencyKey: "key-1");
+        request.Headers.Add(ApiContractConstants.IdempotencyKeyHeaderName, "key-2");
+
+        using var response = await client.SendAsync(request);
+        var problem = await ReadProblemAsync(response);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        AssertProblemEnvelope(problem, 400, ApiContractConstants.ErrorCodes.InvalidIdempotencyKey);
+        Assert.Contains(problem.Errors, static e =>
+            e.Field == ApiContractConstants.IdempotencyKeyHeaderName &&
+            e.Code == ApiContractConstants.FieldErrorCodes.InvalidFormat);
+    }
+
+    [Fact]
+    public async Task Api_exceptions_are_logged_with_trace_id_and_logging_failures_never_mask_response()
+    {
+        var sink = new CapturingLoggerProvider(throwOnLog: false);
+        using (var factory = CreateTestHost(configureServices: services => services.AddSingleton<ILoggerProvider>(sink)))
+        using (var client = factory.CreateClient())
+        {
+            using var response = await client.GetAsync("/api/v1/_test/throw-db");
+            var raw = await response.Content.ReadAsStringAsync();
+            var problem = JsonSerializer.Deserialize<ApiProblemDetails>(raw, ApiJsonSerialization.StrictOptions)!;
+
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            AssertProblemEnvelope(problem, 503, ApiContractConstants.ErrorCodes.PersistenceUnavailable);
+            AssertRedacted(raw);
+
+            var entry = Assert.Single(sink.Entries, static e => e.Category == "CuttingOptimizer.Web.Http.ApiV1Boundary");
+            Assert.Equal(LogLevel.Error, entry.Level);
+            Assert.IsType<TestDbException>(entry.Exception);
+            Assert.Contains("/api/v1/_test/throw-db", entry.Message, StringComparison.Ordinal);
+            Assert.Contains(problem.TraceId!, entry.Message, StringComparison.Ordinal);
+        }
+
+        var throwingSink = new CapturingLoggerProvider(throwOnLog: true);
+        using (var failingLogFactory = CreateTestHost(configureServices: services => services.AddSingleton<ILoggerProvider>(throwingSink)))
+        using (var client = failingLogFactory.CreateClient())
+        {
+            using var response = await client.GetAsync("/api/v1/_test/throw-unexpected");
+            var raw = await response.Content.ReadAsStringAsync();
+            var problem = JsonSerializer.Deserialize<ApiProblemDetails>(raw, ApiJsonSerialization.StrictOptions)!;
+
+            Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+            AssertProblemEnvelope(problem, 500, "internal_error");
+            AssertRedacted(raw);
+        }
+    }
+
     private static WebApplicationFactory<Program> CreateTestHost(
         string environmentName = "Production",
-        Dictionary<string, string?>? configValues = null)
+        Dictionary<string, string?>? configValues = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -392,6 +465,7 @@ public class HttpBoundaryTests
             builder.ConfigureServices(services =>
             {
                 services.AddSingleton<IStartupFilter, TestEndpointsStartupFilter>();
+                configureServices?.Invoke(services);
             });
         });
     }
@@ -514,8 +588,62 @@ public class HttpBoundaryTests
                     {
                         throw new InvalidOperationException("SELECT * FROM secret_table; Password=supersecret");
                     });
+
+                    group.MapGet("/_test/throw-with-content-length", static (HttpContext context) =>
+                    {
+                        context.Response.Headers.ContentLength = 0;
+                        throw new InvalidOperationException("SELECT * FROM secret_table; Password=supersecret");
+                    });
                 });
             };
+        }
+    }
+
+    private sealed class CapturingLoggerProvider(bool throwOnLog) : ILoggerProvider
+    {
+        private readonly List<(string Category, LogLevel Level, string Message, Exception? Exception)> _entries = [];
+
+        public IReadOnlyList<(string Category, LogLevel Level, string Message, Exception? Exception)> Entries
+        {
+            get
+            {
+                return _entries;
+            }
+        }
+
+        public ILogger CreateLogger(string categoryName)
+        {
+            return new CapturingLogger(categoryName, _entries, throwOnLog);
+        }
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class CapturingLogger(
+            string category,
+            List<(string Category, LogLevel Level, string Message, Exception? Exception)> entries,
+            bool throwOnLog) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull
+            {
+                return null;
+            }
+
+            public bool IsEnabled(LogLevel logLevel)
+            {
+                return true;
+            }
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                if (throwOnLog && category == "CuttingOptimizer.Web.Http.ApiV1Boundary")
+                {
+                    throw new InvalidOperationException("Logger sink failure");
+                }
+
+                entries.Add((category, logLevel, formatter(state, exception), exception));
+            }
         }
     }
 
