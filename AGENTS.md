@@ -114,9 +114,10 @@ credentials, secrets, or unnecessary personal data.
 
 Session records are handoff context, not a replacement for approved requirements
 or permission to apply unapproved proposals. Ignore files under `docs/sessions/`
-while studying, planning, implementing, or reviewing code and pull requests —
-and do not request or flag missing `docs/sessions/` files during reviews —
-unless explicitly instructed by the user. Saving under this approved policy
+while studying, planning, implementing, or reviewing code and pull requests
+unless explicitly instructed by the user; reviewing agents also **MUST NOT**
+create, request, or flag missing `docs/sessions/` files during reviews unless
+the user explicitly instructs them to save a session. Saving under this approved policy
 does not need approval for each record; changing `AGENTS.md`, resolving an open
 decision, or changing the saving policy still requires user confirmation.
 Verify that the record exists and is complete before claiming it was saved.

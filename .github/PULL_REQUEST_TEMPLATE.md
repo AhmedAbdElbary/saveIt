@@ -42,4 +42,5 @@ evidence to review.
   review and any automated or AI PR-review agent — **MUST NOT** invoke or follow
   the `save-session` skill, **MUST** ignore `docs/sessions/` while reviewing
   pull requests, and **MUST NOT** create, request, or flag missing
-  `docs/sessions/` files unless explicitly instructed by the user.
+  `docs/sessions/` files unless the user explicitly instructs them to save a
+  session.

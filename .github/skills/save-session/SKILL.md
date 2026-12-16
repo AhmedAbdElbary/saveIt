@@ -1,6 +1,6 @@
 ---
 name: save-session
-description: Save visible user prompts and agent questions with user answers under docs/sessions. Use for non-review tasks when the user invokes /save-session, asks to save context, or a completed task or visible handoff requires a save under AGENTS.md. Reviewing agents (including GitHub Copilot code review and PR-review agent runs) MUST NOT invoke or follow this skill unless explicitly instructed by the user.
+description: Save visible user prompts and agent questions with user answers under docs/sessions. Use for non-review tasks when the user invokes /save-session, asks to save context, or a completed task or visible handoff requires a save under AGENTS.md. Reviewing agents (including GitHub Copilot code review and PR-review agent runs) MUST NOT invoke or follow this skill unless the user explicitly instructs it to save a session.
 ---
 
 # Save session context
