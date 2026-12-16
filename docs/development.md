@@ -16,10 +16,60 @@ dotnet build CuttingOptimizer.sln --configuration Release --no-restore
 dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore
 ```
 
-The unit tests verify the exact approved project-reference matrix. The
-integration tests start the real Blazor Web host with ASP.NET Core's test host;
-they do not provide fake application services or stand in for PostgreSQL.
-PostgreSQL-backed integration fixtures belong to their owning follow-up ticket.
+The architecture tests verify the exact approved project-reference matrix and
+compiled layer boundaries. The integration tests start the real Blazor Web host
+with ASP.NET Core's test host; they do not provide fake application services or
+stand in for PostgreSQL. PostgreSQL-backed integration fixtures belong to their
+owning follow-up ticket.
+
+## Architecture tests
+
+After the locked **solution** restore above, run the dedicated architecture
+suite from the repository root. `CuttingOptimizer.ArchitectureTests` directly
+references all six production projects, so running it standalone builds and
+verifies the full production graph in the active configuration and target
+framework.
+
+```powershell
+dotnet test tests\CuttingOptimizer.ArchitectureTests\CuttingOptimizer.ArchitectureTests.csproj --configuration Release --no-restore --verbosity normal
+```
+
+[`ProjectReferenceBoundaryTests`](../tests/CuttingOptimizer.ArchitectureTests/ProjectReferenceBoundaryTests.cs)
+and [`CompiledLayerDependencyTests`](../tests/CuttingOptimizer.ArchitectureTests/CompiledLayerDependencyTests.cs)
+enforce the following rules. The normal solution test run includes all seven
+checks; confirm the run discovers all seven methods.
+
+| Rule | Test |
+| --- | --- |
+| Six production and three test projects on disk and in the solution | `ProjectReferenceBoundaryTests.Solution_contains_exactly_the_approved_projects` |
+| Exact direct project references across all nine projects (TA-003) | `ProjectReferenceBoundaryTests.Direct_project_references_match_the_approved_matrix` |
+| Domain and Shared use the base SDK without extra dependencies in project declarations, lockfiles or restored assets | `ProjectReferenceBoundaryTests.Domain_and_shared_have_no_external_or_framework_dependencies` |
+| All six production assemblies are present and readable in the active output | `CompiledLayerDependencyTests.All_six_production_assemblies_are_present_and_readable` |
+| Emitted internal `CuttingOptimizer.*` assembly references stay within approved layer edges (allows unused declared edges and Web's transitive Domain types; rejects sibling coupling, core -> Shared, and production -> tests) | `CompiledLayerDependencyTests.Production_assemblies_only_emit_permitted_internal_layer_dependencies` |
+| Domain and Application reject emitted JSON serialization (`System.Text.Json`, `Newtonsoft.Json`, `System.Runtime.Serialization.Json`, `Utf8Json`), EF Core / `Npgsql`, and `Microsoft.AspNetCore` assembly references | `CompiledLayerDependencyTests.Domain_and_application_do_not_depend_on_json_ef_core_or_aspnetcore` |
+| Evaluator rejects forbidden internal edges and core dependencies with source, target, and rule details | `CompiledLayerDependencyTests.Evaluator_rejects_forbidden_internal_edges_and_core_dependencies_with_actionable_details` |
+
+`CompiledLayerDependencyTests` inspects compiled PE `AssemblyReferences` via
+`System.Reflection.Metadata`; it does not inspect type/member-level IL or
+dynamic runtime reflection.
+
+### Architecture test verification (#61, 2026-12-16, Windows, SDK 10.0.403)
+
+| Command | Result |
+| --- | --- |
+| `dotnet restore CuttingOptimizer.sln --locked-mode` | Succeeded for all nine projects |
+| `dotnet test tests\CuttingOptimizer.ArchitectureTests\CuttingOptimizer.ArchitectureTests.csproj --configuration Release --no-restore --logger "console;verbosity=normal"` | 7 passed, 0 failed, 0 skipped |
+| `dotnet build CuttingOptimizer.sln --configuration Release --no-restore --verbosity minimal` | Succeeded, 0 warnings, 0 errors |
+| `dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --logger "console;verbosity=minimal"` | 7 architecture tests, 273 unit tests, and 48 integration tests passed; 0 failed or skipped |
+
+Linux/hosted CI runs were not executed locally in this environment.
+
+When changing a [boundary](architecture-decisions-and-roadmap.md#7-architecture-and-project-boundaries),
+follow [the agent policy](../AGENTS.md#architecture-test-maintenance). Update
+the affected tests, table and verified commands together. For a new rule, show
+that a representative violation fails the intended assertion, not merely the
+build. Remove temporary violations, rebuild and run the affected checks. Report
+the commands, discovered counts, results and any unverified cases in the handoff.
 
 ## Project and registration ownership
 
@@ -36,9 +86,9 @@ PostgreSQL-backed integration fixtures belong to their owning follow-up ticket.
 - `CuttingOptimizer.Shared` is reserved for external contracts and has no
   project references.
 
-The approved direct-reference graph is also enforced by
-`CuttingOptimizer.UnitTests`. Do not add a reference to make a local change
-convenient; update the approved contract first.
+The approved direct-reference graph and compiled layer boundaries are enforced
+by `CuttingOptimizer.ArchitectureTests`. Do not add a reference to make a local
+change convenient; update the approved contract first.
 
 ## Exact metric length contract (P1-02)
 

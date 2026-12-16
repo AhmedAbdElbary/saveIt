@@ -23,6 +23,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CuttingOptimizer.UnitTests"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CuttingOptimizer.IntegrationTests", "tests\CuttingOptimizer.IntegrationTests\CuttingOptimizer.IntegrationTests.csproj", "{5E8328BD-ADA9-4967-80B7-13BCBE7E1600}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CuttingOptimizer.ArchitectureTests", "tests\CuttingOptimizer.ArchitectureTests\CuttingOptimizer.ArchitectureTests.csproj", "{2049E76E-D696-4F46-9B88-03589358AE8F}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -129,6 +131,18 @@ Global
 		{5E8328BD-ADA9-4967-80B7-13BCBE7E1600}.Release|x64.Build.0 = Release|Any CPU
 		{5E8328BD-ADA9-4967-80B7-13BCBE7E1600}.Release|x86.ActiveCfg = Release|Any CPU
 		{5E8328BD-ADA9-4967-80B7-13BCBE7E1600}.Release|x86.Build.0 = Release|Any CPU
+		{2049E76E-D696-4F46-9B88-03589358AE8F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2049E76E-D696-4F46-9B88-03589358AE8F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2049E76E-D696-4F46-9B88-03589358AE8F}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{2049E76E-D696-4F46-9B88-03589358AE8F}.Debug|x64.Build.0 = Debug|Any CPU
+		{2049E76E-D696-4F46-9B88-03589358AE8F}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{2049E76E-D696-4F46-9B88-03589358AE8F}.Debug|x86.Build.0 = Debug|Any CPU
+		{2049E76E-D696-4F46-9B88-03589358AE8F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2049E76E-D696-4F46-9B88-03589358AE8F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2049E76E-D696-4F46-9B88-03589358AE8F}.Release|x64.ActiveCfg = Release|Any CPU
+		{2049E76E-D696-4F46-9B88-03589358AE8F}.Release|x64.Build.0 = Release|Any CPU
+		{2049E76E-D696-4F46-9B88-03589358AE8F}.Release|x86.ActiveCfg = Release|Any CPU
+		{2049E76E-D696-4F46-9B88-03589358AE8F}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -142,5 +156,6 @@ Global
 		{C7B43B47-CFD7-4422-AE09-9DCB50770210} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{BF29ACFD-00D8-487D-BC7D-6E0F7BC68B0F} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{5E8328BD-ADA9-4967-80B7-13BCBE7E1600} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{2049E76E-D696-4F46-9B88-03589358AE8F} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

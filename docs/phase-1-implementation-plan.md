@@ -78,8 +78,8 @@ credentials or unnecessary personal data. A save is not itself another task.
 - C#/.NET 10, Clean Architecture/DDD, EF Core, PostgreSQL 18 everywhere,
   server-side optimization, and Blazor interactive-server UI.
 - Six production projects: `CuttingOptimizer.Domain`, `.Application`,
-  `.Persistence`, `.Infrastructure`, `.Web`, `.Shared`; two test projects:
-  `.UnitTests`, `.IntegrationTests`. Shared contains external contracts only.
+  `.Persistence`, `.Infrastructure`, `.Web`, `.Shared`; three test projects:
+  `.UnitTests`, `.IntegrationTests`, `.ArchitectureTests`. Shared contains external contracts only.
   Application depends on Domain; Web composes adapters. No universal geometry
   model, extra production migration project, or 2D/3D implementation.
 - xUnit with built-in assertions, ASP.NET Core integration hosting, PostgreSQL
@@ -327,8 +327,10 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
 ### P1-01 - Scaffold the solution, dependency boundaries, and base CI
 
 - Depends on: P1-00.
-- Deliverable/scope: six production/two test projects, pinned .NET 10 toolchain,
-  stable package management/lockfiles, architecture smoke tests, restore/build/
+- Deliverable/scope: historical P1-01 scaffold count of six production/two test
+  projects (the two-test-project count was later superseded by #61, which added
+  `CuttingOptimizer.ArchitectureTests`), pinned .NET 10 toolchain, stable
+  package management/lockfiles, architecture smoke tests, restore/build/
   unit-test Linux CI. Own solution/build/package baseline only.
 - Chunks: scaffold/reference graph; add minimal executable tests and CI; verify
   documented commands on a clean checkout.

@@ -234,7 +234,7 @@ optimization job and does not create job-usage eligibility.
 
 ## 7. Architecture and project boundaries
 
-Retain the original six production projects and two test projects.
+Retain the six production projects and three test projects.
 
 | Project | Responsibility |
 | --- | --- |
@@ -246,6 +246,7 @@ Retain the original six production projects and two test projects.
 | CuttingOptimizer.Shared | External contracts only. Not a general-purpose domain or infrastructure utility project. |
 | CuttingOptimizer.UnitTests | Domain invariants, heuristic behavior, and hand-worked examples. |
 | CuttingOptimizer.IntegrationTests | API, job lifecycle, persistence, and cross-component behavior. |
+| CuttingOptimizer.ArchitectureTests | Project-graph, compiled layer-dependency, and system-design boundary enforcement. |
 
 Use a small common optimizer interface with dimension-specific input/result
 models. Implement only 1D initially; do not construct a universal geometry model
@@ -254,6 +255,16 @@ or speculative 2D/3D implementations.
 Application depends on Domain. Concrete adapters implement the interfaces needed
 by Application. Web composes them. Shared external DTOs must not force domain
 logic to depend on transport or serialization details.
+
+The [TA-003 matrix](../AGENTS.md#product-scope-and-stack) specifies **direct
+project references**, not an exact list of references emitted by the compiler.
+Unused references may be absent from a binary. Web can use Domain types through
+Application without adding a direct project reference. JSON handling belongs
+outside Domain and Application; Shared may use JSON attributes on external DTOs.
+
+Keep approved boundaries, their [executable checks](development.md#architecture-tests)
+and the relevant specifications synchronized in the same change. A gap in
+automated coverage does not suspend a rule.
 
 Future stock-supply policies, solver strategies, serializers, and report
 renderers should extend these boundaries without rewriting core use cases.
