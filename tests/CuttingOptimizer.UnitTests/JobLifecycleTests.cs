@@ -602,6 +602,94 @@ public class JobLifecycleTests
         Assert.Null(retryAudit.Attempts[1].AlgorithmVersion);
     }
 
+    [Fact]
+    public void Duplicate_attempt_id_is_rejected_across_pre_start_and_post_start_retries_without_mutating_state()
+    {
+        var attemptA = Guid.NewGuid();
+        var attemptB = Guid.NewGuid();
+        var attemptC = Guid.NewGuid();
+
+        // Pre-start crash recovery: A -> A rejected after 1s backoff; fresh B succeeds; then A -> B -> A rejected after 5s backoff.
+        var preStartCrash1 = CreateJob()
+            .TryClaimAttempt(attemptA, T0).Value!
+            .ReconcileInfrastructureInterruption(attemptA, 1, SolverExecutionEvidence.NotStarted, null, "pre-start crash 1", T0.AddSeconds(1)).Value!;
+        Assert.False(preStartCrash1.IsUsageEligible);
+        var retryReady1 = T0.AddSeconds(2);
+        var duplicateAA = preStartCrash1.TryClaimAttempt(attemptA, retryReady1);
+        Assert.False(duplicateAA.IsSuccess);
+        Assert.Equal(TransitionFailureReason.DuplicateAttemptId, duplicateAA.FailureReason);
+        Assert.Equal(1, preStartCrash1.AttemptCount);
+        Assert.Equal(2, preStartCrash1.FenceToken);
+        Assert.Null(preStartCrash1.ActiveAttemptId);
+        Assert.Null(preStartCrash1.LeaseExpiresAtUtc);
+        Assert.Equal(retryReady1, preStartCrash1.NextAttemptAtUtc);
+        Assert.False(preStartCrash1.IsUsageEligible);
+
+        var claimedB = preStartCrash1.TryClaimAttempt(attemptB, retryReady1).Value!;
+        Assert.Equal(2, claimedB.AttemptCount);
+        Assert.Equal(3, claimedB.FenceToken);
+        Assert.Equal(attemptB, claimedB.Attempts[1].AttemptId);
+        Assert.False(claimedB.IsUsageEligible);
+
+        var preStartCrash2 = claimedB
+            .ReconcileInfrastructureInterruption(attemptB, 3, SolverExecutionEvidence.NotStarted, null, "pre-start crash 2", T0.AddSeconds(3)).Value!;
+        var retryReady2 = T0.AddSeconds(8);
+        var duplicateABA = preStartCrash2.TryClaimAttempt(attemptA, retryReady2);
+        Assert.False(duplicateABA.IsSuccess);
+        Assert.Equal(TransitionFailureReason.DuplicateAttemptId, duplicateABA.FailureReason);
+        Assert.Equal(2, preStartCrash2.AttemptCount);
+        Assert.Equal(4, preStartCrash2.FenceToken);
+        Assert.False(preStartCrash2.IsUsageEligible);
+
+        var claimedC = preStartCrash2.TryClaimAttempt(attemptC, retryReady2).Value!;
+        Assert.Equal(3, claimedC.AttemptCount);
+        Assert.Equal(5, claimedC.FenceToken);
+
+        // Post-start crash recovery preserves one eligibility event without inventing execution duration and blocks duplicate IDs.
+        var postStartCrash1 = CreateJob()
+            .TryClaimAttempt(attemptA, T0).Value!
+            .TryCommitStart(attemptA, 1, "HeuristicA", "1.0.0", T0.AddSeconds(1)).Value!
+            .ReconcileInfrastructureInterruption(attemptA, 1, SolverExecutionEvidence.Unknown, null, "post-start crash", T0.AddSeconds(2)).Value!;
+        Assert.True(postStartCrash1.IsUsageEligible);
+        Assert.Null(postStartCrash1.Attempts[0].ExecutionDuration);
+
+        var duplicatePostStart = postStartCrash1.TryClaimAttempt(attemptA, T0.AddSeconds(3));
+        Assert.Equal(TransitionFailureReason.DuplicateAttemptId, duplicatePostStart.FailureReason);
+        Assert.True(postStartCrash1.IsUsageEligible);
+        Assert.Equal(1, postStartCrash1.AttemptCount);
+
+        var cancelledQueuedRetry = postStartCrash1.RecordInterruption(JobInterruptionKind.Cancellation, T0.AddSeconds(3)).Value!;
+        Assert.Equal(JobStatus.Cancelled, cancelledQueuedRetry.Status);
+        Assert.True(cancelledQueuedRetry.IsUsageEligible);
+        Assert.Equal(TransitionFailureReason.AlreadyTerminal, cancelledQueuedRetry.TryClaimAttempt(attemptB, T0.AddSeconds(4)).FailureReason);
+    }
+
+    [Fact]
+    public void TryClaimAttempt_preserves_failure_precedence_before_duplicate_attempt_id_check()
+    {
+        var attemptA = Guid.NewGuid();
+        var active = CreateJob().TryClaimAttempt(attemptA, T0).Value!;
+        Assert.Throws<ArgumentException>(() =>
+        {
+            return active.TryClaimAttempt(Guid.Empty, T0.AddSeconds(1));
+        });
+        Assert.Equal(TransitionFailureReason.InvalidState, active.TryClaimAttempt(attemptA, T0.AddSeconds(1)).FailureReason);
+
+        var backoff = active.ReconcileInfrastructureInterruption(
+            attemptA, 1, SolverExecutionEvidence.NotStarted, null, "crash", T0.AddSeconds(1)).Value!;
+        Assert.Equal(TransitionFailureReason.RetryDelayNotElapsed, backoff.TryClaimAttempt(attemptA, T0.AddSeconds(1)).FailureReason);
+
+        var attemptB = Guid.NewGuid();
+        var attemptC = Guid.NewGuid();
+        var threeAttempts = backoff
+            .TryClaimAttempt(attemptB, T0.AddSeconds(2)).Value!
+            .ReconcileInfrastructureInterruption(attemptB, 3, SolverExecutionEvidence.NotStarted, null, "crash 2", T0.AddSeconds(3)).Value!
+            .TryClaimAttempt(attemptC, T0.AddSeconds(8)).Value!;
+        var terminal = threeAttempts.FinalizeTerminalOutcome(
+            attemptC, threeAttempts.FenceToken, null, null, null, null, null, JobFailureReason.SolverFailed, "failed", T0.AddSeconds(9)).Value!;
+        Assert.Equal(TransitionFailureReason.AlreadyTerminal, terminal.TryClaimAttempt(attemptA, T0.AddSeconds(10)).FailureReason);
+    }
+
     private static OptimizationJobState CreateJob()
     {
         var problem = CreateProblem([new("line-1", Units(48), 1), new("line-2", Units(49), 1)], blade: Units(3));
