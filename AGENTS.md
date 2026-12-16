@@ -126,7 +126,7 @@ If saving fails, report the failure explicitly.
 ## Documentation authority and current project state
 
 The repository contains the .NET 10 solution and its six production projects and
-two test projects. The cutting optimizer, persistence behavior, and product
+three test projects. The cutting optimizer, persistence behavior, and product
 workflows are not yet implemented. Recheck the checkout before making claims
 about capabilities; update this statement as later work is accepted.
 
@@ -202,7 +202,7 @@ development, tests, production, and CI, and a dedicated Blazor Web project. All
 optimization runs on the server. PostgreSQL 18 is the only supported database;
 do not add SQLite or another provider.
 
-Retain these six production projects and two test projects when scaffolding:
+Retain these six production projects and three test projects:
 
 | Project | Boundary |
 | --- | --- |
@@ -214,6 +214,7 @@ Retain these six production projects and two test projects when scaffolding:
 | `CuttingOptimizer.Shared` | External contracts/DTOs only; not a general-purpose utilities project or a dependency that couples Domain to transport. |
 | `CuttingOptimizer.UnitTests` | Domain invariants, heuristic behavior, and hand-worked examples. |
 | `CuttingOptimizer.IntegrationTests` | API, persistence, jobs, and cross-component behavior. |
+| `CuttingOptimizer.ArchitectureTests` | Project-graph, compiled layer-dependency, and system-design boundary enforcement. |
 
 The approved project-reference matrix is exact:
 
@@ -227,12 +228,30 @@ The approved project-reference matrix is exact:
 | `CuttingOptimizer.Shared` | None |
 | `CuttingOptimizer.UnitTests` | `CuttingOptimizer.Domain`, `CuttingOptimizer.Application` |
 | `CuttingOptimizer.IntegrationTests` | `CuttingOptimizer.Web`, `CuttingOptimizer.Persistence`, `CuttingOptimizer.Infrastructure`, `CuttingOptimizer.Shared` |
+| `CuttingOptimizer.ArchitectureTests` | `CuttingOptimizer.Domain`, `CuttingOptimizer.Application`, `CuttingOptimizer.Persistence`, `CuttingOptimizer.Infrastructure`, `CuttingOptimizer.Web`, `CuttingOptimizer.Shared` |
 
 Adapters implement Application interfaces; Web composes them. Keep optimizer
 interfaces small with dimension-specific input/results. Preserve extension
 boundaries for future supply policies, solvers, serializers, and renderers.
 Do not build speculative universal geometry models, 2D/3D solvers, or unused
 frameworks in the name of SOLID.
+
+## Architecture test maintenance
+
+Every agent must check whether a change affects project membership, dependencies,
+layer ownership or a cross-layer contract. Follow the [architecture rules](docs/architecture-decisions-and-roadmap.md#7-architecture-and-project-boundaries)
+and [verification guide](docs/development.md#architecture-tests).
+
+- Preserve TA-003. If implementation and policy disagree, report the conflict
+  and obtain approval before changing the boundary. Never weaken a test, skip
+  a target or add a reference just to make a change pass.
+- For an approved boundary change, update the affected architecture assertions,
+  this guide (with confirmation), specifications and verification instructions
+  in the same change. For a new enforceable rule, include a failing example
+  and demonstrate that the corrected implementation passes.
+- Implementers run the affected checks and report rule, test, result and gaps.
+  Reviewers verify that evidence against the diff. Flag missing coverage rather
+  than treating a planned check as implemented.
 
 ## 1D domain rules
 

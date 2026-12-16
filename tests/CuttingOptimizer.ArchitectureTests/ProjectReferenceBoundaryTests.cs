@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Xml.Linq;
 
-namespace CuttingOptimizer.UnitTests;
+namespace CuttingOptimizer.ArchitectureTests;
 
 public class ProjectReferenceBoundaryTests
 {
@@ -38,6 +38,15 @@ public class ProjectReferenceBoundaryTests
                 "CuttingOptimizer.Web",
                 "CuttingOptimizer.Persistence",
                 "CuttingOptimizer.Infrastructure",
+                "CuttingOptimizer.Shared"
+            ],
+            ["CuttingOptimizer.ArchitectureTests"] =
+            [
+                "CuttingOptimizer.Domain",
+                "CuttingOptimizer.Application",
+                "CuttingOptimizer.Persistence",
+                "CuttingOptimizer.Infrastructure",
+                "CuttingOptimizer.Web",
                 "CuttingOptimizer.Shared"
             ]
         };

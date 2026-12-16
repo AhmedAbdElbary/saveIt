@@ -20,6 +20,11 @@ guide, together with the linked specifications under `docs/`.
 
 ## Review and style conventions
 
+- Apply [architecture test maintenance](../AGENTS.md#architecture-test-maintenance)
+  during planning, implementation and review. For boundary changes, check that
+  approved rules, executable tests and documentation agree in the same change.
+  Review the [verification evidence](../docs/development.md#architecture-tests);
+  flag missing coverage or unexplained exceptions.
 - Follow [Repository branch and review policy](../docs/repository-branch-and-review-policy.md):
   feature and bug-fix branches start from and target `develop`; hotfixes start
   from and target `main` and merge back into `develop`. Copilot review is
