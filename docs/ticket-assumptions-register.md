@@ -233,6 +233,81 @@ affected tickets: [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/
   (TA-016), validation/finalization expiry policy (TA-017), and recovery
   classification mechanics (TA-018) remain with their owning tickets.
 
+## TA-010 contract and approval evidence
+
+Owner: [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11);
+affected tickets: [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19),
+[P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24),
+[P1-35 / #38](https://github.com/AhmedAbdElbary/saveIt/issues/38),
+[P1-36 / #39](https://github.com/AhmedAbdElbary/saveIt/issues/39).
+
+- Approval evidence: User explicitly approved the TA-010 specification and
+  the `#11` implementation scope on 2026-12-16 at 11:52 UTC, aligning
+  `JobStatusResponse` strictly with `#12`'s `JobStatusSnapshot` fields.
+- Envelopes and strict JSON: All v1 envelopes carry `schemaVersion: 1`,
+  PascalCase domain/lifecycle enum names, exact lowercase unit symbols
+  (`mm`/`cm`/`m`), exact decimal string request lengths, lossless `internalUnits`
+  + formatted `displayValue` on individual result lengths, `Int64`
+  `*InternalUnits` aggregate totals, and RFC 9457 `ApiProblemDetails`
+  (`type: "urn:cutting-optimizer:error:<errorCode>"`, `schemaVersion`,
+  `errorCode`, `errors[]`, `traceId?`) without stack/SQL leaks. Unknown JSON
+  properties, duplicate JSON properties, comments, trailing commas, and
+  explicit `null` on optional scalar/enum settings are rejected (`400`).
+- Machine codes and field paths: Frozen `snake_case` envelope codes cover
+  `400` (`validation_failed`, `invalid_json`, `missing_idempotency_key`,
+  `invalid_idempotency_key`, `invalid_job_id`, `invalid_page_size`,
+  `invalid_cursor`), `404` (`job_not_found`, `result_not_available`), `409`
+  (`idempotency_key_conflict`, `job_not_terminal`, `job_state_conflict`), `413`
+  (`payload_too_large`), and `503` (`persistence_unavailable`), with structured
+  `ApiFieldError` codes and camelCase JSON field paths matching the submitted
+  request hierarchy.
+- Paging and `Idempotency-Key`: Deterministic sort order is
+  `(createdAtUtc DESC, jobId DESC)`; `pageSize` defaults to `25` and rejects
+  values outside `1..100` (`400 invalid_page_size`) without clamping; opaque
+  unpadded base64url `v1|<utc-O>|<uuid-D>` cursors validate strictly (`400 invalid_cursor`).
+  `Idempotency-Key` requires 1..128 printable non-whitespace ASCII (`0x21..0x7E`)
+  characters with no trimming and ordinal comparison.
+- Normalized request identity: Application computes a 64-char lowercase SHA-256
+  fingerprint over length-prefixed UTF-8 canonical fields (`schemaVersion`,
+  `unit`, trimmed `material`/`profile`, normalized internal-unit settings,
+  optional explicit `requestedLimits`, and `StringComparer.Ordinal`-sorted
+  demand rows). Omitted `requestedLimits` stay absent so changing server
+  defaults never changes replay identity.
+- Explicit non-approval boundary: Approval of TA-010 and `/api/v1` DTOs does
+  **not** approve or decide the deferred portable configuration JSON file
+  schema (TA-020 / `#21`).
+- Follow-through: `CuttingOptimizer.Shared.Contracts.V1`,
+  `CuttingOptimizer.Application.Jobs.RequestFingerprint`, and
+  `CuttingOptimizer.Web.Contracts.V1` implement these DTOs, identity rules, and
+  mappings, verified by `RequestFingerprintTests` and `ApiContractMappingTests`.
+
+## TA-039 contract and approval evidence
+
+Owner: [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11) and
+[P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12);
+affected tickets: [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14),
+[P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17).
+
+- Approval evidence: User explicitly approved both TA-039 decisions on
+  2026-12-16: Decision 1 at 12:49 UTC (per-job `AttemptId` uniqueness across
+  full retry history) and Decision 2 at 12:50 UTC (`TransitionFailureReason.DuplicateAttemptId`
+  and validation precedence).
+- Attempt identity uniqueness: `AttemptId` must be unique across the entire
+  attempt history of a logical job, including retries after both pre-start and
+  post-start crashes. `OptimizationJobState.TryClaimAttempt` enforces uniqueness
+  via `TransitionResult` right after the `RetryBudgetExhausted` check
+  (preserving precedence: empty-ID, terminal, pending interruption, state,
+  backoff, retry budget, then `DuplicateAttemptId`) without silently generating
+  replacement IDs. On rejection, state, history, attempt count, fence token,
+  lease, retry schedule, and usage eligibility remain unchanged.
+- Downstream persistence follow-through: [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14)
+  and [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17) must
+  enforce database-level uniqueness of `AttemptId` within a logical job alongside
+  claim predicates.
+- Follow-through: `JobLifecycleState.TryClaimAttempt` and `TransitionFailureReason.DuplicateAttemptId`
+  implement the Application guard, verified by `JobLifecycleTests` and
+  `ApiContractMappingTests`.
+
 ## Execution clarifications approved 2026-12-15
 
 The user explicitly approved these decisions individually during the ticket
@@ -279,7 +354,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-007 | [P1-05 / #4](https://github.com/AhmedAbdElbary/saveIt/issues/4); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5), [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20) | Allocation identity, tie behavior and raw versus committed evidence need one coordinated contract. | Approved | [User decisions](#execution-clarifications-approved-2026-12-15); preserve both reasons when cancellation overrides completion. |
 | TA-008 | [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10); [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5), [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3) | Optimizer placement must permit focused UnitTests without new project references. | Approved | [User decision](#execution-clarifications-approved-2026-12-15): Application interface and implementation. |
 | TA-009 | [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34) | Candidate-evaluation counting, seed accounting, move enumeration, and cancellation checkpoints are completely specified by the numeric budget. | Pending approval | Approve the deterministic work unit/order/checkpoint schedule; define testable exhaustion before and after a complete incumbent. |
-| TA-010 | [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11); [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24) | Paging cursors/defaults/caps, exact response envelopes, key limits, and machine-error vocabulary are fully frozen. | Pending approval | Settle only the remaining details within the already approved API baseline; do not reopen approved resource/status semantics. |
+| TA-010 | [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11); [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24) | Paging cursors/defaults/caps, exact response envelopes, key limits, and machine-error vocabulary are fully frozen. | Approved | User approved the TA-010 API specification on 2026-12-16 at 11:52 UTC for [#11](https://github.com/AhmedAbdElbary/saveIt/issues/11). See [TA-010 contract and approval evidence](#ta-010-contract-and-approval-evidence). Does not approve portable JSON schema (TA-020). |
 | TA-011 | [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19) | Job/attempt/usage mappings can be implemented before their underlying state/evidence contracts exist. | Invalid assumption | Correct contract ownership/dependencies or defer those mappings to their owner; demonstrate compiling interfaces without invented sibling types. |
 | TA-012 | [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12); [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20), [P1-16 / #15](https://github.com/AhmedAbdElbary/saveIt/issues/15), [P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24) | Retry-pending and claimed-but-not-started jobs need no explicit representation/convergence rule. | Approved | User approved the TA-012 lifecycle specification on 2026-12-16 at 11:17 UTC for [#12](https://github.com/AhmedAbdElbary/saveIt/issues/12). See [TA-012 contract and approval evidence](#ta-012-contract-and-approval-evidence). |
 | TA-013 | [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14); [P1-12 / #18](https://github.com/AhmedAbdElbary/saveIt/issues/18), [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20) | Relational/JSONB layout, indexes, query adapters, and shared test seeding are implied by an EF migration. | Pending approval | Define storage/query ownership and needed indexes/seed helpers; map approved immutable result/usage contracts without fake implementations. |
@@ -308,6 +383,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-036 | [P1-35 / #38](https://github.com/AhmedAbdElbary/saveIt/issues/38); [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27) | Shared HTTP binding, error, size-limit and registration infrastructure already has an implementation owner. | Invalid assumption | P1-35 now explicitly owns this plumbing and dependent endpoint tickets consume it; verify implementation before relying on it. |
 | TA-037 | [P1-36 / #39](https://github.com/AhmedAbdElbary/saveIt/issues/39); [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-28 / #33](https://github.com/AhmedAbdElbary/saveIt/issues/33) | Read/query services exist merely because schema and mutation adapters were implemented. | Invalid assumption | P1-09 defines the query ports and P1-36 implements them; HTTP mapping consumes accepted adapters rather than inventing missing services. |
 | TA-038 | [Phase 1 tracker / #2](https://github.com/AhmedAbdElbary/saveIt/issues/2); all execution groups in the [published batch plan](https://github.com/AhmedAbdElbary/saveIt/issues/2#issuecomment-6445110153) | Assigning batch labels makes unfinished prerequisite work available or removes real integration dependencies. | Invalid assumption | The user approved 8 shared-foundation tickets, two parallel batches of 13 and 8, and 7 final-integration tickets, preserving existing criteria/blockers. Verify the live graph and real foundation artifacts before handoff; do not infer implementation completion from labels or issue closure. |
+| TA-039 | [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12); [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14), [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17) | Attempt IDs across a logical job's full retry history must be uniquely enforced rather than assumed unique by callers. | Approved | User approved per-job `AttemptId` uniqueness on 2026-12-16 at 12:49 UTC and `TransitionFailureReason.DuplicateAttemptId` precedence at 12:50 UTC. See [TA-039 contract and approval evidence](#ta-039-contract-and-approval-evidence). Flagged for persistence enforcement in #14 and #17. |
 
 ### Execution-group approval and evidence
 

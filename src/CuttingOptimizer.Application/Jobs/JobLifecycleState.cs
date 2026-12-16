@@ -9,7 +9,7 @@ public enum TransitionFailureReason
 {
     AlreadyTerminal, InvalidState, FenceMismatch, AttemptMismatch, LeaseNotExpired, LeaseExpired,
     PendingInterruptionBlocksClaim, PendingInterruptionBlocksStart, RetryDelayNotElapsed,
-    RetryBudgetExhausted, InterruptionAlreadyRecorded, InvalidPlan, LiveLeaseActive
+    RetryBudgetExhausted, DuplicateAttemptId, InterruptionAlreadyRecorded, InvalidPlan, LiveLeaseActive
 }
 
 /// <summary>Result of applying a lifecycle transition without throwing for domain race/rejection paths.</summary>
@@ -114,6 +114,10 @@ public sealed record OptimizationJobState
         if (Status != JobStatus.Queued || ActiveAttemptId.HasValue) { return Fail(TransitionFailureReason.InvalidState, "Only an unleased queued job can be claimed."); }
         if (NextAttemptAtUtc.HasValue && NextAttemptAtUtc.Value > utcNow) { return Fail(TransitionFailureReason.RetryDelayNotElapsed, "Retry backoff delay has not elapsed."); }
         if (AttemptCount >= JobExecutionPolicy.MaxAttempts) { return Fail(TransitionFailureReason.RetryBudgetExhausted, "Maximum attempt limit reached."); }
+        if (Attempts.Any(existing => existing.AttemptId == attemptId))
+        {
+            return Fail(TransitionFailureReason.DuplicateAttemptId, "Attempt identifier must be unique within a logical job.");
+        }
 
         var nextFence = checked(FenceToken + 1);
         var attempt = new JobAttemptAudit(
