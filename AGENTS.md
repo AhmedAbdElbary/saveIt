@@ -71,11 +71,13 @@ Save structured session summaries under `docs/sessions/`:
 - Whenever the user invokes `/save-session` or asks to save the current context.
 
 Do not create a new record for every clarification message. Saving a summary is
-not itself another task requiring a second automatic save. Reviewing agents
-(including Copilot code review and PR-review agent runs) must skip creating
-session records under `docs/sessions/` unless explicitly requested by the user.
-These are agent-driven saves, not shutdown hooks; do not promise recovery of
-context lost through an abrupt close or an unannounced reset.
+not itself another task requiring a second automatic save. Reviewing agents —
+explicitly including GitHub Copilot code review and any automated or AI
+PR-review agent — **MUST NOT** invoke or follow the `save-session` skill and
+**MUST NOT** create, request, or flag missing `docs/sessions/` files during code
+or pull-request reviews unless explicitly instructed by the user to save a
+session. These are agent-driven saves, not shutdown hooks; do not promise
+recovery of context lost through an abrupt close or an unannounced reset.
 
 Use the repository skill
 [save-session](.github/skills/save-session/SKILL.md) as the shared procedure.
@@ -113,7 +115,9 @@ credentials, secrets, or unnecessary personal data.
 Session records are handoff context, not a replacement for approved requirements
 or permission to apply unapproved proposals. Ignore files under `docs/sessions/`
 while studying, planning, implementing, or reviewing code and pull requests
-unless explicitly instructed by the user. Saving under this approved policy
+unless explicitly instructed by the user; reviewing agents also **MUST NOT**
+create, request, or flag missing `docs/sessions/` files during reviews unless
+the user explicitly instructs them to save a session. Saving under this approved policy
 does not need approval for each record; changing `AGENTS.md`, resolving an open
 decision, or changing the saving policy still requires user confirmation.
 Verify that the record exists and is complete before claiming it was saved.
