@@ -167,7 +167,12 @@ public static class JobRequestMapper
         if (unit is null) { return false; }
         try { value = LengthOperations.Parse(text, unit, allowZero); return true; }
         catch (FormatException ex) { errors.Add(new(field, ex.Message.Contains("fractional", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("grid", StringComparison.OrdinalIgnoreCase) ? ApiContractConstants.FieldErrorCodes.InvalidLengthPrecision : ApiContractConstants.FieldErrorCodes.InvalidFormat, ex.Message)); return false; }
-        catch (Exception ex) when (ex is OverflowException or ArgumentOutOfRangeException) { errors.Add(new(field, ApiContractConstants.FieldErrorCodes.OutOfRange, ex.Message)); return false; }
+        catch (Exception ex) when (ex is OverflowException or ArgumentOutOfRangeException)
+        {
+            errors.Add(new(field, ApiContractConstants.FieldErrorCodes.OutOfRange,
+                allowZero ? "Length must be between 0 and 10 km inclusive." : "Length must be greater than 0 and at most 10 km."));
+            return false;
+        }
     }
 
     private static bool TryParseEnum<TEnum>(string? text, bool required, string field, List<ApiFieldError> errors, out TEnum value) where TEnum : struct, Enum

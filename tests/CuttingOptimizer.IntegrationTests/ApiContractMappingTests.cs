@@ -164,6 +164,23 @@ public class ApiContractMappingTests
         Assert.Contains(result.Error.Errors, static e => e.Field == "settings.requestedLimits.candidateEvaluations" && e.Code == ApiContractConstants.FieldErrorCodes.LimitExceeded);
         Assert.Contains(result.Error.Errors, static e => e.Field == "settings.requestedLimits.executionTime" && e.Code == ApiContractConstants.FieldErrorCodes.LimitExceeded);
         Assert.Contains(result.Error.Errors, static e => e.Field == "demand[1].lineId" && e.Code == ApiContractConstants.FieldErrorCodes.DuplicateLineId);
+
+        var rangeReq = invalidReq with
+        {
+            SchemaVersion = 1,
+            Settings = new JobSettingsRequest("0", "99999999", "ActualCut", "RequireFullKerf", "0", "0", "10", "BarsThenWaste"),
+            Demand = [new DemandRowRequest("L1", "50", 1)]
+        };
+        var rangeResult = JobRequestMapper.ValidateAndMapSubmission(rangeReq, "k1", Guid.NewGuid(), "owner", T0, ServerLimits.Default);
+        Assert.False(rangeResult.IsSuccess);
+        var stockErr = Assert.Single(rangeResult.Error!.Errors, static e => e.Field == "settings.stockLength");
+        Assert.Equal(ApiContractConstants.FieldErrorCodes.OutOfRange, stockErr.Code);
+        Assert.Equal("Length must be greater than 0 and at most 10 km.", stockErr.Message);
+        Assert.DoesNotContain("internalUnits", stockErr.Message, StringComparison.OrdinalIgnoreCase);
+
+        var bladeErr = Assert.Single(rangeResult.Error.Errors, static e => e.Field == "settings.bladeWidth");
+        Assert.Equal(ApiContractConstants.FieldErrorCodes.OutOfRange, bladeErr.Code);
+        Assert.Equal("Length must be between 0 and 10 km inclusive.", bladeErr.Message);
     }
 
     [Fact]
