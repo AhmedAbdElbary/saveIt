@@ -245,6 +245,13 @@ public class ApiContractMappingTests
         Assert.Equal(ApiContractConstants.ErrorCodes.InvalidCursor, badErr!.ErrorCode);
         Assert.False(PagingCursorCodec.TryDecode(Convert.ToBase64String(Encoding.UTF8.GetBytes("v2|2026-12-16T12:00:00Z|" + Guid.NewGuid())), out _, out _));
 
+        foreach (var invalidCursor in new[] { string.Empty, " " + token, token + "\n", token[..10] + " " + token[10..], token + "\t", new string('A', 200), new string('A', 10_000) })
+        {
+            Assert.False(PagingCursorCodec.TryDecode(invalidCursor, out var rejected, out var cursorErr));
+            Assert.Null(rejected);
+            Assert.Equal(ApiContractConstants.ErrorCodes.InvalidCursor, cursorErr!.ErrorCode);
+        }
+
         Assert.True(PagingCursorCodec.ValidatePageSize(null, out var defSize, out _));
         Assert.Equal(25, defSize);
         Assert.True(PagingCursorCodec.ValidatePageSize(100, out var maxSize, out _));

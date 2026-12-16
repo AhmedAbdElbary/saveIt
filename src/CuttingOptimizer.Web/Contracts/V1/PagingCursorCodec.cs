@@ -10,6 +10,7 @@ namespace CuttingOptimizer.Web.Contracts.V1;
 public static class PagingCursorCodec
 {
     private const string CursorVersion = "v1";
+    private const int MaxCursorTokenLength = 128;
 
     public static string Encode(JobListCursor cursor)
     {
@@ -23,15 +24,17 @@ public static class PagingCursorCodec
     {
         cursor = null;
         if (token is null) { error = null; return true; }
-        if (string.IsNullOrWhiteSpace(token) || token.Contains('=', StringComparison.Ordinal) ||
-            !Base64Url.TryDecodeFromChars(token, new byte[token.Length], out var written))
+        if (token.Length == 0 || token.Length > MaxCursorTokenLength) { error = CreateCursorError("Cursor token is malformed."); return false; }
+        foreach (var ch in token)
         {
-            error = CreateCursorError("Cursor token is malformed."); return false;
+            if (ch is not ((>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '_'))
+            { error = CreateCursorError("Cursor token is malformed."); return false; }
         }
-        var bytes = new byte[written];
-        if (!Base64Url.TryDecodeFromChars(token, bytes, out _)) { error = CreateCursorError("Cursor token is malformed."); return false; }
 
-        var parts = Encoding.UTF8.GetString(bytes).Split('|');
+        Span<byte> buffer = stackalloc byte[MaxCursorTokenLength];
+        if (!Base64Url.TryDecodeFromChars(token, buffer, out var written)) { error = CreateCursorError("Cursor token is malformed."); return false; }
+
+        var parts = Encoding.UTF8.GetString(buffer[..written]).Split('|');
         if (parts.Length != 3 || !string.Equals(parts[0], CursorVersion, StringComparison.Ordinal) ||
             !DateTime.TryParseExact(parts[1], "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var createdAtUtc) ||
             createdAtUtc.Kind != DateTimeKind.Utc || !Guid.TryParseExact(parts[2], "D", out var jobId) || jobId == Guid.Empty)
