@@ -16,6 +16,15 @@
     <ProjectReference Include="..\CuttingOptimizer.Ui\CuttingOptimizer.Ui.csproj" />
   </ItemGroup>
 
+  <!-- Keep implicit WebAssembly pack aligned with SDK 10.0.403 BundledVersions across Windows and Linux workload manifests for locked restore. -->
+  <Target Name="_PinWebAssemblySdkPackVersion" BeforeTargets="ProcessFrameworkReferences">
+    <ItemGroup>
+      <KnownWebAssemblySdkPack Update="@(KnownWebAssemblySdkPack)">
+        <WebAssemblySdkPackVersion Condition="'%(KnownWebAssemblySdkPack.TargetFramework)' == 'net10.0'">10.0.14</WebAssemblySdkPackVersion>
+      </KnownWebAssemblySdkPack>
+    </ItemGroup>
+  </Target>
+
   <Target Name="PrepareGitHubPagesOutput" AfterTargets="Publish">
     <PropertyGroup>
       <_PublishedWwwroot>$([System.IO.Path]::Combine('$(PublishDir)', 'wwwroot'))</_PublishedWwwroot>
