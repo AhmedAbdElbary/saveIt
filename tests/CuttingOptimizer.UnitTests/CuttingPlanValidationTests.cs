@@ -401,6 +401,79 @@ public class CuttingPlanValidationTests
         Assert.Equal(32_000_000_000L, result.Value.Totals.TotalPiecesInternalUnits);
     }
 
+    [Fact]
+    public void Excess_or_unbounded_bars_stop_immediately_at_demanded_instance_count()
+    {
+        var problem = Problem([new("A", Units(50), 2)]);
+        var consumed = 0;
+        var disposed = false;
+        IEnumerable<CandidateBar?> InfiniteBars()
+        {
+            try
+            {
+                while (true)
+                {
+                    consumed++;
+                    if (consumed > 3)
+                    {
+                        throw new InvalidOperationException("Bar enumeration was not bounded.");
+                    }
+                    yield return null;
+                }
+            }
+            finally
+            {
+                disposed = true;
+            }
+        }
+
+        var result = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(problem, InfiniteBars(), "HeuristicA", "1.0.0"));
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(3, consumed);
+        Assert.True(disposed);
+        Assert.Contains(result.Errors, error => error.Field == "candidate.bars[2]");
+    }
+
+    [Fact]
+    public void Unbounded_duplicate_placements_stop_immediately_on_first_invalid_entry()
+    {
+        var problem = Problem([new("A", Units(50), 2)]);
+        var consumed = 0;
+        var disposed = false;
+        IEnumerable<CandidatePlacement?> RepeatedPlacements()
+        {
+            try
+            {
+                while (true)
+                {
+                    consumed++;
+                    if (consumed > 2)
+                    {
+                        throw new InvalidOperationException("Placement enumeration was not bounded.");
+                    }
+                    yield return new CandidatePlacement("A", 0, Units(50));
+                }
+            }
+            finally
+            {
+                disposed = true;
+            }
+        }
+
+        var result = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(problem, [new(RepeatedPlacements())], "HeuristicA", "1.0.0"));
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(2, consumed);
+        Assert.True(disposed);
+        Assert.Contains(result.Errors, error => error.Field == "candidate.bars[0].placements[1].instanceIndex");
+        Assert.DoesNotContain(result.Errors, error => error.Reason.Contains("at least one placement", StringComparison.Ordinal));
+    }
+
     private static CuttingProblem Problem(
         IEnumerable<RequiredPiece> pieces,
         Length? stock = null,

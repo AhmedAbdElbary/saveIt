@@ -32,7 +32,7 @@ public static class CuttingPlanValidator
             totalDemanded = checked(totalDemanded + piece.Quantity);
         }
         var validatedBars = new List<CuttingPlanBar>();
-        var totals = ReplayBars(problem, candidate!, demand, validatedBars, errors, out var seenInstances);
+        var totals = ReplayBars(problem, candidate!, demand, totalDemanded, validatedBars, errors, out var seenInstances);
         if (candidate!.Bars is not null && seenInstances != totalDemanded)
         {
             errors.Add(new("candidate.bars", "Plan does not fulfill every demanded piece instance."));
@@ -78,7 +78,7 @@ public static class CuttingPlanValidator
     }
 
     private static CuttingPlanTotals ReplayBars(
-        CuttingProblem problem, CuttingPlanCandidate candidate, Dictionary<string, RequiredPiece> demand,
+        CuttingProblem problem, CuttingPlanCandidate candidate, Dictionary<string, RequiredPiece> demand, long totalDemanded,
         List<CuttingPlanBar> validatedBars, List<ValidationError> errors, out long seenInstances)
     {
         seenInstances = 0;
@@ -91,9 +91,14 @@ public static class CuttingPlanValidator
         var seenByLine = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
         long piecesCount = 0, stock = 0, startTrim = 0, endTrim = 0, pieces = 0;
         long kerf = 0, remaining = 0, reusable = 0, scrap = 0, discarded = 0;
-        var barIndex = 0;
+        long barIndex = 0;
         foreach (var candidateBar in candidate.Bars)
         {
+            if (barIndex >= totalDemanded)
+            {
+                errors.Add(new($"candidate.bars[{barIndex}]", "Plan contains more bars than demanded piece instances."));
+                break;
+            }
             var barField = $"candidate.bars[{barIndex++}]";
             if (candidateBar is null)
             {
@@ -189,9 +194,10 @@ public static class CuttingPlanValidator
                 bar = evalResult.Value.ResultingBar!;
                 seenInstances = checked(seenInstances + 1);
                 placed.Add(new PlacedPiece(required.LineId!, placement.InstanceIndex, required.Length, evalResult.Value.AccountedKerf!.Value));
+                continue;
             }
+            break;
         }
-
         hadPlacements = idx > 0;
         return Array.AsReadOnly(placed.ToArray());
     }
@@ -203,7 +209,6 @@ public static class CuttingPlanValidator
             seen = new HashSet<long>();
             seenByLine[lineId] = seen;
         }
-
         return seen.Add(instanceIndex);
     }
 
@@ -217,7 +222,6 @@ public static class CuttingPlanValidator
         {
             errors.Add(new(field, mismatch!));
         }
-
         return result.Value;
     }
 
@@ -232,11 +236,10 @@ public static class CuttingPlanValidator
 
     private static bool TotalsMatch(CuttingPlanTotals a, CuttingPlanTotals b)
     {
-        return a.UsedBarCount == b.UsedBarCount && a.TotalPieceCount == b.TotalPieceCount
-            && a.TotalStockInternalUnits == b.TotalStockInternalUnits && a.TotalStartTrimInternalUnits == b.TotalStartTrimInternalUnits
-            && a.TotalEndTrimInternalUnits == b.TotalEndTrimInternalUnits && a.TotalPiecesInternalUnits == b.TotalPiecesInternalUnits
-            && a.TotalAccountedKerfInternalUnits == b.TotalAccountedKerfInternalUnits && a.TotalRemainingInternalUnits == b.TotalRemainingInternalUnits
-            && a.TotalReusableRemnantInternalUnits == b.TotalReusableRemnantInternalUnits && a.TotalScrapInternalUnits == b.TotalScrapInternalUnits
-            && a.TotalDiscardedInternalUnits == b.TotalDiscardedInternalUnits;
+        return a.UsedBarCount == b.UsedBarCount && a.TotalPieceCount == b.TotalPieceCount && a.TotalStockInternalUnits == b.TotalStockInternalUnits
+            && a.TotalStartTrimInternalUnits == b.TotalStartTrimInternalUnits && a.TotalEndTrimInternalUnits == b.TotalEndTrimInternalUnits
+            && a.TotalPiecesInternalUnits == b.TotalPiecesInternalUnits && a.TotalAccountedKerfInternalUnits == b.TotalAccountedKerfInternalUnits
+            && a.TotalRemainingInternalUnits == b.TotalRemainingInternalUnits && a.TotalReusableRemnantInternalUnits == b.TotalReusableRemnantInternalUnits
+            && a.TotalScrapInternalUnits == b.TotalScrapInternalUnits && a.TotalDiscardedInternalUnits == b.TotalDiscardedInternalUnits;
     }
 }
