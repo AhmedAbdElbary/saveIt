@@ -166,6 +166,8 @@ owners before scheduling parallel agents. Keep unresolved design choices within
 the affected ticket and obtain approval before implementation; do not use them
 to stall unrelated backlog planning.
 
+Update ticket statuses on the [GitHub Project board](https://github.com/users/AhmedAbdElbary/projects/4/views/1) upon explicit user request. Inspect the board's current `Status` field options before updating, and do not modify live board statuses without user direction.
+
 ## Ticket branches and code style
 
 Start new feature and bug-fix ticket branches from `develop`, including agent
