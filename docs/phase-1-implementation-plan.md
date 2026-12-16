@@ -1009,6 +1009,11 @@ All 37 work packages are created. Scope labels organize ownership; actual blocki
 | P1-35 | [#38](https://github.com/AhmedAbdElbary/saveIt/issues/38) | api | #11 |
 | P1-36 | [#39](https://github.com/AhmedAbdElbary/saveIt/issues/39) | db | #11, #12, #14 |
 
-P1-19 approval gates the portable adapter and file actions, not the in-memory
-form, preview or manual workflow. No new assumptions were identified beyond
-the registered decisions and verification items.
+P1-19 approval is required for the portable adapter (P1-20) and its file
+actions (P1-34), not for the in-memory form or preview. Manual job control
+(P1-25) has no direct dependency on P1-19, but its integration handoff requires
+both batches to be accepted and integrated. That includes P1-19, P1-20 and
+P1-34 in batch 2 (TA-025, TA-038).
+
+No new assumptions were identified beyond the registered decisions and
+verification items.
