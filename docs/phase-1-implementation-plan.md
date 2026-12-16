@@ -302,6 +302,8 @@ scoped approvals together determine readiness.
 | Tests/verification | `scope:tests` | P1-11, P1-29, P1-30, P1-31, P1-33 |
 | Operations | `scope:ops` | P1-32 |
 | Usage/audit (secondary) | `scope:usage` | P1-09, P1-10, P1-13, P1-14, P1-16, P1-17, P1-26, P1-30, P1-36 |
+| Build/CI (secondary) | `scope:build` | P1-38 |
+| Operations (secondary) | `scope:ops` | P1-38 |
 
 Use the grouping guide and assumption register for all 38 work packages,
 including the three bounded integration tickets added after review (P1-34/35/36)
@@ -988,6 +990,7 @@ numbers. Semicolons separate suggested waves, not extra blocking edges.
 | Backend (13) | 06, 11; 07, 10; 12, 13, 36; 14; 15; 16, 17; 18; 30 | All eight foundation outputs accepted together. |
 | Settings, preview and rendering (8) | 19, 22, 21, 27; 20, 23; 24, 34 | Same accepted foundation revision as backend. |
 | Integration (7) | 25, 28, 32; 26, 31; 29; 33 | Both complete batches integrated and accepted. |
+| Additive post-integration (1) | 38 | Direct prerequisites (07, 20, 21, 22, 24, 34) accepted on `develop`; `TA-040` approved. Does not block Batch 1, Batch 2, or 33. |
 
 Record the common commit, approved interfaces, actual build/test evidence and
 known limitations before each handoff. Branch from `develop`, verify the
@@ -1012,7 +1015,7 @@ budget expiry (TA-017), and preview DTO conventions (TA-023).
 
 Live tracker: [Phase 1 implementation tracker](https://github.com/AhmedAbdElbary/saveIt/issues/2).
 Milestone: [Phase 1: Internal foundation and workflow](https://github.com/AhmedAbdElbary/saveIt/milestone/1).
-All 37 work tickets and the tracker belong to this milestone; no due date is set.
+All 38 work tickets (37 core server-hosted packages plus additive `P1-38`) and the tracker belong to this milestone; no due date is set.
 The repository also has the approved roadmap's Phase 2, Phase 3 and Phase 4 milestones.
 All 37 core Phase 1 work packages and the additive post-integration `P1-38` package are created. Scope labels organize ownership; actual blocking edges follow the direct graph. `P1-38` does not block Batch 1, Batch 2, or server-side final acceptance `P1-33 / #37`.
 
