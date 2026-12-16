@@ -1,7 +1,7 @@
 # Phase 1 implementation plan and agent work packages
 
-Planning baseline: user decisions recorded on 2026-10-27. This is a delivery
-plan, not evidence that the application exists or any ticket is implemented.
+Planning baseline: 2026-10-27, updated through the 2026-12-15 readiness review.
+Start with [execution gates](#parallel-execution-and-collision-control).
 
 The tracking issue has primary scope Documentation (`scope:docs`); it is an
 index/coordination issue, not an additional implementation work package.
@@ -24,12 +24,13 @@ The user subsequently authorized merging the current planning branch into
 Earlier skipped publication permission was not approval; this later explicit
 instruction supplied the authorization for this merge/push.
 
-P1-00 still owns confirmation and reconciliation of older technical sections in
-`AGENTS.md` and the companion specifications with all approved decisions here.
-Publishing their current contents does not mean that reconciliation or application
-implementation is complete. Read the accessible source and approved tracker
-context; verify prerequisites before coding. Historical session records remain
-historical, including their earlier uncommitted/pending-publication state.
+P1-00 is closed baseline history. On `develop` at `e289f7b`, P1-01 through
+P1-04 are integrated: solution/CI (`408785d`), lengths (`8583399`), settings,
+demand and limits (`5b1e4f2`), and cutting accounting (`2a7c2df`).
+P1-05 is next. P1-11, P1-19 and P1-22 have no open direct blockers but only
+investigation may precede the shared handoff. P1-19 is a decision, not code.
+Recheck [develop](https://github.com/AhmedAbdElbary/saveIt/tree/develop) before
+dispatch. Use the current register and tracker, not historical snapshots.
 
 Each ticket is independently understandable **after its prerequisites are
 integrated**, not necessarily executable from the current `main`. Closing a
@@ -64,8 +65,8 @@ tickets, create placeholder success paths, swallow persistence failures, or
 claim a test ran when it did not. A reviewer needs exact commands/results,
 changed public contracts, limitations, and a criterion-by-criterion evidence map.
 
-The session-saving policy applies to all tickets: save a sanitized structured
-summary under `docs/sessions/` at completion/visible handoff or `/save-session`,
+Keep technical evidence in the ticket/PR handoff. Save only sanitized prompts
+and agent questions with answers under `docs/sessions/` at completion/visible handoff or `/save-session`,
 using `YYYYMMDDTHHMMSSZ-NNN-harness-slug-subject-slug.md`, UTC save time, and the
 next checkout-local daily sequence. Preserve pending approvals; never store
 credentials or unnecessary personal data. A save is not itself another task.
@@ -161,8 +162,10 @@ plans must be fully validated and improve the selected lexicographic score
 strictly. Stock-first compares `(bars,discarded)`; waste-first reverses it.
 Count all candidate evaluations against the deterministic budget.
 
-P1-05 owns the solver termination vocabulary; P1-09 owns durable outcome/evidence
-contracts, and P1-08 maps those existing contracts to external DTOs.
+P1-05 owns raw solver stops: `Completed`, `WorkBudgetExhausted`, `Cancelled`,
+`TimedOut`, `Failed`. Leave raw evidence absent when not reported. P1-09 owns
+durable outcomes, effective execution limits and attempt evidence; P1-14 keeps
+both the committed winner and the raw stop. P1-08 maps them to external DTOs.
 P1-07 owns the precise deterministic move enumeration/checkpoint schedule and
 obtains approval within its scope before implementation. This is not permission
 to add an exact solver. No exhaustive reference solver, even in tests.
@@ -281,7 +284,8 @@ just because rows are adjacent.
 ### Scope-grouped index
 
 Primary scope determines ownership, not execution order. Secondary scope labels
-identify actual cross-boundary changes; the dependency graph determines readiness.
+identify actual cross-boundary changes; direct dependencies, group gates and
+scoped approvals together determine readiness.
 
 | Primary scope | Label | Work packages |
 | --- | --- | --- |
@@ -306,8 +310,7 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
 
 ### P1-00 - Publish and synchronize the approved planning baseline
 
-- Depends on: none. Initial source publication is complete; this remains the
-  guide/specification reconciliation and confirmation gate.
+- Depends on: none. Closed publication baseline; verify later revisions separately.
 - Deliverable/scope: confirmed, accessible revision of this plan, AGENTS.md,
   current architecture/logic/UI specs, and save-session workflow.
 - Chunks: inventory local drafts and approval needs; obtain confirmation and
@@ -318,11 +321,8 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   records are labeled historical; all settled units/limits/solver/lifecycle/API/
   Carbon/PDF/deployment choices replace stale "open" bullets; this plan, grouping
   guide and assumption register are in the authority index; no application code.
-- Review: the current source was published by the later explicit merge/push
-  instruction, not by interpreting the skipped prompt as yes. Obtain confirmation
-  for remaining guide/spec changes and future publication; preserve historical
-  records and do not claim reconciliation is already implemented.
-- Scoped decisions: publication route and any AGENTS.md synchronization approval.
+- Review: preserve history; approval of initial publication is not standing
+  permission for later guide edits, pushes or merges.
 
 ### P1-01 - Scaffold the solution, dependency boundaries, and base CI
 
@@ -336,9 +336,8 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   fail a boundary test; no demo solver, auth, database profile, or fake services.
 - Review: retain exactly the agreed project boundaries; no unneeded CQRS framework,
   floating versions, test skips, or duplicated package configuration.
-- Scoped decisions: exact compatible SDK/package pins and test-runner setup.
-  Also approve the complete project-reference matrix before adding boundary tests;
-  high-level dependency direction alone does not approve every cross-project edge.
+- TA-003 fixes the reference matrix. Use the integrated scaffold and check
+  compatibility of additional dependencies under TA-004 in the owning ticket.
 
 ### P1-02 - Implement exact metric length values and conversion
 
@@ -350,8 +349,7 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   length, signs/invalid syntax, overflow, and excessive precision are explicit.
   No binary-float math.
 - Review: very long decimal inputs must not silently round into a valid value.
-- Scoped decisions: lexical grammar and formatting details; approve material
-  behavior not already fixed before encoding it in tests.
+- TA-005 fixes the grammar and formatting. Reuse `LengthOperations`.
 
 ### P1-03 - Implement settings and structural demand validation
 
@@ -406,14 +404,16 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   opposite order for the two objectives.
 - Review: tests distinguish ranking from solver-quality promises; no exhaustive
   solver, transport dependency, or assumed proof of optimality.
-- Scoped decisions: stored-value representation/tie handling not already
-  specified.
+- Approved TA-007: immutable ordered used bars and placements keyed by ordinal
+  line ID and zero-based instance index. Replay with `CuttingBar.EvaluatePlacement`;
+  reject infeasible results as well as validation errors. Equal scores tie; the
+  solver keeps the first in deterministic order. No Application dependency.
 
 ### P1-06 - Implement deterministic feasible solver seeds
 
 - Depends on: P1-05.
-- Deliverable/scope: optimizer Application interface and the in-house 1D seed
-  implementation in the appropriate non-Web adapter module; UnitTests.
+- Deliverable/scope: small optimizer interface and in-house 1D seeds in
+  Application; UnitTests (approved TA-008).
 - Chunks: stable normalization; one-piece/bar and best-fit seeds; reproducibility.
 - Acceptance: identical inputs produce identical completed seed plans; objective
   selection chooses the documented 60/35 tradeoff; every returned plan validates;
@@ -421,7 +421,7 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
 - Review: no optimizer execution in Domain entities or browser, arbitrary
   iteration order, or exact solver. Provide iteration/checkpoint seams for the
   P1-07 budget controller; do not claim its complete work-budget policy exists yet.
-- Scoped decisions: precise adapter placement respecting dependency direction.
+- Coordinate seed accounting with TA-009 before depending on a counting rule.
 
 ### P1-07 - Add bounded improving search and truthful termination metadata
 
@@ -430,7 +430,7 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   cooperative interruption, incumbent retention and metadata; focused UnitTests.
 - Chunks: approve exact move/checkpoint order; implement bounded improvement;
   deterministic-budget and controlled-clock interruption tests.
-- Acceptance: every candidate is feasible and strictly improves the score;
+- Acceptance: every accepted improvement is feasible and strictly improves the score;
   all evaluations count; no new work after interruption checkpoint; budget
   exhaustion/status rules match the baseline; no false optimality claim.
 - Review: sorting/validation loops also observe interruption; no hidden randomness,
@@ -442,8 +442,9 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
 ### P1-08 - Freeze and implement API DTOs, mappings, and request fingerprints
 
 - Depends on: P1-03, P1-05, P1-09.
-- Deliverable/scope: Shared external contracts, Application boundary mapping and
-  normalized identity tests; no HTTP routes, EF, or portable-file schema.
+- Deliverable/scope: Shared external contracts, Web mapping to/from Application
+  contracts with IntegrationTests, normalized identity in Application (TA-003).
+  No Application reference to Shared, HTTP routes, EF, or portable-file schema.
 - Chunks: approve remaining envelope/error/paging details; implement DTOs/mapping;
   serialization and idempotency golden cases.
 - Acceptance: approved field names/types/statuses, exact input, strict unknown/
@@ -792,7 +793,8 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   and regression checks for the approved ceilings.
 - Chunks: pin workload/host facts; measure full-cap/boundary/error workloads;
   record outcomes and any approval needed to change budgets.
-- Acceptance: 10,000-piece/1,000-row/size/length boundaries, evaluation counters,
+- Acceptance: default 10,000-piece/1,000-row and custom caps, 1 MiB payload
+  and 10 km individual-length boundaries, evaluation counters,
   single concurrency, cancellation checkpoints, finalization bounds and PDF/
   preview resource behavior are measured. No universal optimum/throughput claim.
 - Review: distinguish cooperative deadline from a hard wall-clock guarantee;
@@ -860,9 +862,9 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
 - Acceptance: JSON duplicates/unknowns/precision errors and 1 MiB violations are
   explicit; no stack leak or client-controlled owner; feature endpoints can
   reuse one registration/error policy without copying it.
-- Review: Application/Blazor callers also enforce approved semantic/size limits;
-  HTTP middleware alone cannot protect in-circuit calls. Composition edits are
-  coordinated rather than competing feature-level rewrites.
+- Review: exercise reusable checks with a direct test caller, without requiring
+  future UI. P1-20/21/34 verify their actual non-HTTP paths where applicable;
+  HTTP middleware alone cannot protect in-circuit calls. Coordinate composition.
 - Scoped decisions: exact shared transport setup, not new endpoint semantics.
 
 ### P1-36 - Implement persisted job/result/usage read queries
@@ -929,20 +931,26 @@ acyclic/readiness validation. The tracker itself is not a work package.
 
 ## Parallel execution and collision control
 
-- Initially: P1-00 is the publication gate; P1-19 can proceed after it, independent
-  of implementation. After scaffold P1-01, domain P1-02, database fixture P1-11,
-  and Carbon shell P1-22 are independent lanes.
-- After P1-05/P1-08: solver P1-06/07, lifecycle/storage P1-09/10, preview P1-21,
-  PDF renderer P1-27, and approved-format import/export P1-20 can overlap.
-- P1-09 freezes lifecycle/query contracts before P1-08 maps them. P1-35 owns
-  common HTTP infrastructure, P1-36 the persisted read implementations. The
-  in-memory settings form P1-23 can proceed without P1-19/P1-20; only file actions
-  P1-34 require the deferred portable contract.
-- After database schema: acceptance P1-12 and claim/start P1-13 can run in parallel
-  against frozen ports, in separate modules/test data; serialize migration edits.
-- After interfaces stabilize: configuration/preview UI, job-control UI, result
-  UI, PDF serving, crash verification, and deployment packaging can overlap
-  subject to their direct prerequisites.
+Apply [TA-038 and the approved assignment](https://github.com/AhmedAbdElbary/saveIt/issues/2#issuecomment-6445110153)
+in addition to the direct graph. Numbers below are P1 suffixes, not GitHub
+numbers. Semicolons separate suggested waves, not extra blocking edges.
+
+| Group | Work packages | Entry |
+| --- | --- | --- |
+| Foundation (8) | 01; 02; 03; 04; 05; 09; 08; 35 | Published 00, then direct artifacts only. |
+| Backend (13) | 06, 11; 07, 10; 12, 13, 36; 14; 15; 16, 17; 18; 30 | All eight foundation outputs accepted together. |
+| Settings, preview and rendering (8) | 19, 22, 21, 27; 20, 23; 24, 34 | Same accepted foundation revision as backend. |
+| Integration (7) | 25, 28, 32; 26, 31; 29; 33 | Both complete batches integrated and accepted. |
+
+Record the common commit, approved interfaces, actual build/test evidence and
+known limitations before each handoff. Branch from `develop`, verify the
+accepted revision is included, then check the direct inputs and relevant TA
+records. Investigate missing choices before coding; stop affected work on
+missing approval, contract drift or unavailable artifacts. No production stubs.
+Resolve shared decisions before their first consumer, not by waiting for a
+successor implementation: seed counting (TA-009), SQL predicates (TA-016),
+budget expiry (TA-017), and preview DTO conventions (TA-023).
+
 - Base CI/solution/package files belong to P1-01; Carbon package/asset setup to
   P1-22; schema/migrations to P1-10. Coordinate changes to these shared surfaces
   rather than independently regenerating them.
@@ -959,11 +967,11 @@ Live tracker: [Phase 1 implementation tracker](https://github.com/AhmedAbdElbary
 Milestone: [Phase 1: Internal foundation and workflow](https://github.com/AhmedAbdElbary/saveIt/milestone/1).
 All 37 work tickets and the tracker belong to this milestone; no due date is set.
 The repository also has the approved roadmap's Phase 2, Phase 3 and Phase 4 milestones.
-All 37 work packages are created. Scope labels organize ownership; actual blocking edges follow the direct graph. No implementation is claimed complete.
+All 37 work packages are created. Scope labels organize ownership; actual blocking edges follow the direct graph.
 
 | Plan ID | GitHub ticket | Primary scope | Direct prerequisite tickets |
 | --- | --- | --- | --- |
-| P1-00 | [#7](https://github.com/AhmedAbdElbary/saveIt/issues/7) | docs | None (publication approval required) |
+| P1-00 | [#7](https://github.com/AhmedAbdElbary/saveIt/issues/7) | docs | None (published baseline) |
 | P1-01 | [#3](https://github.com/AhmedAbdElbary/saveIt/issues/3) | build | #7 |
 | P1-02 | [#8](https://github.com/AhmedAbdElbary/saveIt/issues/8) | domain | #3 |
 | P1-03 | [#6](https://github.com/AhmedAbdElbary/saveIt/issues/6) | domain | #8 |
@@ -1001,4 +1009,11 @@ All 37 work packages are created. Scope labels organize ownership; actual blocki
 | P1-35 | [#38](https://github.com/AhmedAbdElbary/saveIt/issues/38) | api | #11 |
 | P1-36 | [#39](https://github.com/AhmedAbdElbary/saveIt/issues/39) | db | #11, #12, #14 |
 
-Existing administrative issue #1 remains unchanged. P1-00 still owns the remaining guide/specification reconciliation after initial source publication; P1-19 requires separate portable-format approval. Other packages become implementable only after their prerequisite artifacts and scoped approvals are available.
+P1-19 approval is required for the portable adapter (P1-20) and its file
+actions (P1-34), not for the in-memory form or preview. Manual job control
+(P1-25) has no direct dependency on P1-19, but its integration handoff requires
+both batches to be accepted and integrated. That includes P1-19, P1-20 and
+P1-34 in batch 2 (TA-025, TA-038).
+
+No new assumptions were identified beyond the registered decisions and
+verification items.

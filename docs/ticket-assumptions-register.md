@@ -184,7 +184,32 @@ Status: **Approved requirement**, not a new unresolved assumption.
   Focused unit/host tests verify default/custom/invalid settings and DI mapping.
 - Assumptions: None newly identified for this approved change. Existing TA-006
   text/identity approval and invalid TA-015 feasibility assumption remain intact.
-  `AGENTS.md` synchronization remains pending explicit user confirmation.
+  Guide synchronization was confirmed in the 2026-12-15 readiness review.
+
+## Execution clarifications approved 2026-12-15
+
+The user explicitly approved these decisions individually during the ticket
+readiness review. They specify contracts, not evidence of implementation.
+
+- TA-003, [#11](https://github.com/AhmedAbdElbary/saveIt/issues/11): Web maps
+  Shared DTOs to/from Application contracts; Application owns normalized request
+  identity. Exercise mapping in IntegrationTests. No new reference or route.
+- TA-008, [#10](https://github.com/AhmedAbdElbary/saveIt/issues/10) and
+  [#5](https://github.com/AhmedAbdElbary/saveIt/issues/5): the small optimizer
+  interface and in-house implementation belong in Application, accessible to
+  UnitTests under TA-003. Domain owns the cutting rules. TA-009 remains open.
+- TA-007, [#4](https://github.com/AhmedAbdElbary/saveIt/issues/4): immutable
+  ordered used bars and placements, identified by ordinal line ID and zero-based
+  instance index. Replay through `CuttingBar`; reject missing/duplicate instances
+  or mismatched totals. Equal two-component scores tie; the solver keeps the
+  first candidate in deterministic order. No third ranking criterion.
+- TA-007, [#12](https://github.com/AhmedAbdElbary/saveIt/issues/12) and
+  [#20](https://github.com/AhmedAbdElbary/saveIt/issues/20): #4 owns raw
+  `Completed`, `WorkBudgetExhausted`, `Cancelled`, `TimedOut`, `Failed`; absent
+  if not reported. #12 owns durable outcome, effective execution limits and
+  attempt evidence. #20 preserves raw evidence when committing a different
+  winner. Heuristic completion never proves optimality. TA-010 and TA-012
+  remain separate decisions.
 
 ## Current ticket reference state
 
@@ -198,14 +223,14 @@ Approval/verification statuses remain unchanged by issue creation.
 
 | ID | Owner / affected plan tickets | Statement or unresolved choice | Status | Required resolution/evidence |
 | --- | --- | --- | --- | --- |
-| TA-001 | [P1-00 / #7](https://github.com/AhmedAbdElbary/saveIt/issues/7); all downstream tickets | Local revised documents can be read by independent GitHub agents before they are published. | Invalid assumption | The later explicit merge/push instruction published the initial source on develop in merge 41da746. Source availability is now verified; P1-00 still needs confirmation for remaining guide/spec reconciliation. The original pre-publication assumption remains invalid. |
+| TA-001 | [P1-00 / #7](https://github.com/AhmedAbdElbary/saveIt/issues/7); all downstream tickets | Local revised documents can be read by independent GitHub agents before they are published. | Invalid assumption | Initial publication 41da746; 408785d updated the guide and roadmap for PostgreSQL. Verify subsequent decisions against the execution revision and live tracker, never an unpublished checkout. |
 | TA-002 | [P1-00 / #7](https://github.com/AhmedAbdElbary/saveIt/issues/7); all downstream tickets | Synchronizing only PostgreSQL/files-only wording is sufficient to reconcile the old specifications. | Invalid assumption | Synchronize all approved decisions, including units, budgets, interruption precedence, heuristic, API, Carbon, PDF, and deployment. Older open-decision lists must not reopen settled choices. |
 | TA-003 | [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14) | The complete permitted project-reference matrix is already specified by the high-level dependency direction. | Approved | The user approved the exact P1-01 matrix in this implementation session: Domain→none; Application→Domain; Persistence→Application+Domain; Infrastructure→Application+Domain; Web→Application+Persistence+Infrastructure+Shared; Shared→none; UnitTests→Domain+Application; IntegrationTests→Web+Persistence+Infrastructure+Shared. Executable boundary assertions enforce it. |
 | TA-004 | [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3); [P1-11 / #13](https://github.com/AhmedAbdElbary/saveIt/issues/13), [P1-22 / #23](https://github.com/AhmedAbdElbary/saveIt/issues/23), [P1-27 / #32](https://github.com/AhmedAbdElbary/saveIt/issues/32) | Exact selected SDK/package/native-asset versions are compatible with the approved toolchain. | Pending verification | P1-01 pins SDK 10.0.403 (verified against official .NET 10 release metadata) and test packages Microsoft.AspNetCore.Mvc.Testing 10.0.14, Microsoft.NET.Test.Sdk 18.11.0, xunit 2.9.3, and xunit.runner.visualstudio 4.0.1 (verified against official NuGet version feeds); locked restore, Release build, and all scaffold tests passed on Windows and in hosted Linux CI on `ubuntu-24.04` ([run 40910259556](https://github.com/AhmedAbdElbary/saveIt/actions/runs/40910259556)). P1-11 container/native assets and other downstream ticket packages still require their own verification. |
 | TA-005 | [P1-02 / #8](https://github.com/AhmedAbdElbary/saveIt/issues/8); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26) | Accepted decimal syntax and formatting details beyond exact mm/cm/m conversion are settled. | Approved | User approved the strict grammar with "proceed" on 2026-11-03 at 10:39 UTC and the exact formatting contract with "yes" at 10:47 UTC in the #8 / PR #49 conversation. See [TA-005 contract and evidence](#ta-005-contract-and-approval-evidence); verification results belong in the PR handoff. |
 | TA-006 | [P1-03 / #6](https://github.com/AhmedAbdElbary/saveIt/issues/6); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11) | Identifier/text grammar, casing/whitespace handling, Unicode counting, and validator structure require explicit decisions beyond maximum lengths. | Approved | The 2026-11-04 user conversation approves names/IDs, Unicode code-point limits, base-validator variations, and folder structure. See [TA-006 contract and evidence](#ta-006-contract-and-approval-evidence). This does not approve HTTP error vocabulary or additional control-character filtering. |
-| TA-007 | [P1-05 / #4](https://github.com/AhmedAbdElbary/saveIt/issues/4); [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5), [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20) | Solver termination vocabulary, committed job outcome, and result metadata can be defined independently. | Pending approval | Assign a single vocabulary/contract owner; distinguish solver stop evidence from the winning durable outcome and test cancellation overriding solver completion. |
-| TA-008 | [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10); [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3) | The optimizer adapter's project placement is already fixed. | Pending approval | Record the placement while preserving the approved six-project structure and dependency direction; no Domain-to-Application dependency. |
+| TA-007 | [P1-05 / #4](https://github.com/AhmedAbdElbary/saveIt/issues/4); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5), [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20) | Allocation identity, tie behavior and raw versus committed evidence need one coordinated contract. | Approved | [User decisions](#execution-clarifications-approved-2026-12-15); preserve both reasons when cancellation overrides completion. |
+| TA-008 | [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10); [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5), [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3) | Optimizer placement must permit focused UnitTests without new project references. | Approved | [User decision](#execution-clarifications-approved-2026-12-15): Application interface and implementation. |
 | TA-009 | [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34) | Candidate-evaluation counting, seed accounting, move enumeration, and cancellation checkpoints are completely specified by the numeric budget. | Pending approval | Approve the deterministic work unit/order/checkpoint schedule; define testable exhaustion before and after a complete incumbent. |
 | TA-010 | [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11); [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24) | Paging cursors/defaults/caps, exact response envelopes, key limits, and machine-error vocabulary are fully frozen. | Pending approval | Settle only the remaining details within the already approved API baseline; do not reopen approved resource/status semantics. |
 | TA-011 | [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19) | Job/attempt/usage mappings can be implemented before their underlying state/evidence contracts exist. | Invalid assumption | Correct contract ownership/dependencies or defer those mappings to their owner; demonstrate compiling interfaces without invented sibling types. |
@@ -222,7 +247,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-022 | [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12) | Optimizer/job/usage fake interfaces already exist when the independent preview ticket becomes ready. | Invalid assumption | Fix dependencies or prove isolation through the preview dependency graph without those unavailable ports; never invent their interfaces in the preview ticket. |
 | TA-023 | [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11) | The illustrative preview geometry/revision DTO is completely specified. | Pending approval | Freeze the remaining DTO details without changing domain rules or implying that a sample plan is an optimization result. |
 | TA-024 | [P1-22 / #23](https://github.com/AhmedAbdElbary/saveIt/issues/23) | Exact Carbon theme, native control wrappers, and early browser/a11y CI integration are settled. | Pending approval | Approve the scoped presentation choices and verify native accessible behavior, locally built assets, and CI ownership. |
-| TA-025 | [P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26); [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-24 / #25](https://github.com/AhmedAbdElbary/saveIt/issues/25), [P1-25 / #31](https://github.com/AhmedAbdElbary/saveIt/issues/31), [P1-34 / #36](https://github.com/AhmedAbdElbary/saveIt/issues/36) | The entire settings form, live preview, and manual submission must wait for portable-file schema approval. | Invalid assumption | Separate file actions from the in-memory settings form; block only the file-dependent action on P1-19/P1-20. |
+| TA-025 | [P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26); [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-24 / #25](https://github.com/AhmedAbdElbary/saveIt/issues/25), [P1-25 / #31](https://github.com/AhmedAbdElbary/saveIt/issues/31), [P1-34 / #36](https://github.com/AhmedAbdElbary/saveIt/issues/36) | The in-memory form, preview and manual submission directly require the portable schema. | Invalid assumption | The form and preview can proceed without P1-19. Manual submission (P1-25) has no direct P1-19 dependency but must wait for both accepted, integrated batches, including P1-19, P1-20 and P1-34 (TA-038). |
 | TA-026 | [P1-24 / #25](https://github.com/AhmedAbdElbary/saveIt/issues/25) | Exact preview sample layout/highlight behavior is fixed by the general requirement. | Pending approval | Resolve layout within the approved Carbon/accessibility rules, label samples and non-scale detail, and preserve physical lengths across display-unit changes. |
 | TA-027 | [P1-25 / #31](https://github.com/AhmedAbdElbary/saveIt/issues/31) | Browser polling/backoff and in-session idempotency-key retention details are settled. | Pending approval | Confirm bounded polling and safe retry behavior; an uncertain submission must not silently receive a new key. |
 | TA-028 | [P1-26 / #29](https://github.com/AhmedAbdElbary/saveIt/issues/29); [P1-28 / #33](https://github.com/AhmedAbdElbary/saveIt/issues/33), [P1-29 / #28](https://github.com/AhmedAbdElbary/saveIt/issues/28) | A PDF endpoint automatically supplies the result page's download action. | Invalid assumption | Give the UI action an explicit owner and dependency; verify it in the browser journey instead of leaving verification work to implement it. |
@@ -262,9 +287,9 @@ choices still require their owning ticket's approval/verification.
 
 The initial source publication was subsequently completed by the user-authorized
 [develop merge 41da746](https://github.com/AhmedAbdElbary/saveIt/commit/41da746a301b5664701696518b4e71cdcc7e0e98).
-This resolves source availability, not all of P1-00's documentation reconciliation
-or any application's implementation. Earlier session records retain their
-accurate pre-publication state.
+This established source availability only. On 2026-12-15 the user confirmed
+adding the plan to the guide and reconciling stale open choices with approved
+decisions. This does not authorize a repository push or merge.
 
 ## Approved rules that must not become assumptions again
 
@@ -319,9 +344,9 @@ Do not replace an invalid assumption with a different unrecorded one. When an
 entry affects other tickets, update their references and readiness/dependencies.
 Ask before changing approved behavior.
 
-At handoff, include the assumption IDs and any unresolved approval in the session
-summary. Before a ticket is declared complete, confirm that no acceptance claim
-depends on a pending, invalid, rejected, or superseded assumption.
+At handoff, include the assumption IDs and any unresolved approval in the ticket
+or PR, not the prompts-only session record. Before declaring completion, confirm
+no acceptance claim depends on a pending, invalid, rejected, or superseded assumption.
 
 ## Question and user-decision log
 

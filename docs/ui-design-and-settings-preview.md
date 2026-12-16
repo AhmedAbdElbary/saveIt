@@ -28,10 +28,10 @@ designs by default. Keep labels and explanations in sentence case.
 
 The application remains Blazor. The official
 [`@carbon/react` documentation](https://www.carbondesignsystem.com/getting-started/developing/carbon-core/react)
-describes React components, not drop-in Blazor components. Select a
-Blazor-compatible integration during implementation; verify its accessibility,
-maintenance, and licensing rather than assuming an official Blazor package
-exists. Do not replace Blazor or introduce a React application just to use Carbon.
+describes React components, not drop-in Blazor components. Use native accessible
+interactive-server Blazor/HTML controls with official `@carbon/styles`, tokens,
+icons and locally bundled Sass output (QD-029). Verify licenses, maintenance
+and accessibility; theme and wrapper details remain scoped to P1-22.
 
 ## Configuration screen: indicative 1D preview
 

@@ -1,6 +1,7 @@
 # Architecture decisions and revised roadmap
 
-Initially agreed on 2026-10-26; amended through the plan review on 2026-10-27.
+Initially agreed on 2026-10-26. Read with the [Phase 1 baseline](phase-1-implementation-plan.md#approved-product-and-technical-baseline)
+and [decision evidence](ticket-assumptions-register.md).
 
 This document updates the initial project brief. It records agreed requirements,
 not implemented functionality. Where the initial brief conflicts with these
@@ -153,8 +154,10 @@ validation errors or deterministic solver failures.
 Worker claims must survive process failure through durable ownership/lease
 records. A stale attempt must not be able to commit after ownership passes to
 another attempt; validate the current claim/fencing token when committing.
-Provider-specific claiming and renewal primitives remain an implementation-design
-task, not permission to rely on an in-memory queue as the source of truth.
+Use one Web/worker replica, one active solver, durable compare-and-swap claims,
+increasing fences, 30-second leases renewed every 5 seconds and 1-second worker
+polling. Allow at most three attempts with 1s then 5s retry delays. Host shutdown
+is infrastructure interruption, not user cancellation. SQL predicates remain open.
 
 Every attempt claim, including a retry, must atomically honor accepted
 cancellation and valid ownership. The computation-start transaction must also
@@ -168,7 +171,8 @@ Support cancellation and distinguish it from failure and timeout. A durably
 accepted cancellation takes precedence over success until the terminal result
 transaction commits. Check cancellation and current attempt ownership atomically
 with that terminal write. Once the terminal transaction commits, a later
-cancellation cannot rewrite the outcome.
+cancellation cannot rewrite the outcome. Between cancellation and timeout, the
+first durably recorded interruption wins, not the first local signal.
 
 After timeout or cancellation, retain a validated result if it satisfies the
 entire demand, but preserve the interrupted terminal status and do not claim
@@ -222,8 +226,8 @@ initial brief's `finally`-only telemetry sketch is not sufficient for the chosen
 durability requirements.
 
 Phase 1 uses a trusted internal owner, not client-controlled billing attribution.
-Metering units, pricing, retention, and any additional customer-charging policy
-still require detailed design before real customer charging.
+Keep jobs, results, usage and attempts without automatic deletion in Phase 1.
+Customer charging and its metering and retention policies are outside Phase 1.
 
 The illustrative settings preview does not invoke the optimizer or submit an
 optimization job and does not create job-usage eligibility.
@@ -293,9 +297,8 @@ The API, UI, and reports may expose terminal outcomes and retained interrupted
 plans only after their atomic finalization commits. Preserve interrupted status;
 do not render a cancelled/timed-out plan as a successfully completed job.
 
-Keep rendering behind a reporting interface. Select the C# PDF library during
-implementation after reviewing license eligibility and deployment requirements;
-no library has been selected yet.
+Render vector PDFs behind a reporting interface with SkiaSharp. Verify the
+exact package licenses, bundled Linux assets and licensed font coverage.
 
 ## 10. Verification
 
@@ -326,8 +329,8 @@ Coverage must address:
 
 Heuristic tests must distinguish feasibility requirements from quality
 expectations; they must not imply a universal optimality guarantee.
-Cancellation-versus-timeout precedence remains an open design decision; obtain
-approval before assigning expected outcomes to that race.
+Test both durable interruption orders and preserve the committed winner even
+when a raw solver result differs.
 
 ## 11. Revised roadmap and authentication plan
 
@@ -340,7 +343,9 @@ approval before assigning expected outcomes to that race.
 
 ### Phase 1 dependency-ordered acceptance gates
 
-These gates sequence the agreed scope; they do not remove features from Phase 1.
+These gates describe acceptance evidence, not a global serial ticket queue.
+Use the [approved execution groups](phase-1-implementation-plan.md#parallel-execution-and-collision-control)
+and direct blockers to schedule work.
 Settle each gate's outstanding design contracts before implementing that gate.
 
 | Gate | Deliverable | Acceptance evidence |
@@ -371,19 +376,15 @@ The walkthrough settled architecture and scope, not every operational default.
 The following remain explicit implementation-design tasks, to be resolved before
 their dependent acceptance gate:
 
-- Exact heuristic, normalization, deterministic search budget, and tie-breaking
-  rules for each objective.
-- Supported input unit names, request/result schemas, numeric ranges, and error
-  contracts.
-- Numeric size/time/concurrency limits, retry budgets, polling defaults, and the
-  separate validation/finalization budget, informed by benchmarks and capacity.
-- Durable worker claiming, lease renewal, fencing, crash reconciliation, and
-  detailed cancellation-versus-timeout precedence.
-- Precise metering units, audit evidence schema, and audit retention. The official
-  usage-eligibility start boundary is already settled in section 6.
-- Configuration schema/version migration policy and PDF library selection.
-- Blazor-compatible Carbon integration and the smallest complete internal UI
-  workflow, following the agreed preview specification.
+- TA-009: counting, move order, checkpoints and version within the approved
+  two-seed relocation/split heuristic. See [configured limits](limits-and-business-impact.md).
+- TA-010/012/013/016: remaining API envelopes, paging, keys, errors, lifecycle
+  evidence, storage layout and transaction predicates.
+- TA-017/018: coverage and expiry of the separate 5-second validation/finalization
+  budget and infrastructure recovery mechanics, not the retry schedule.
+- P1-19 and TA-021: separate portable file schema, migration and UI transfer.
+- TA-023/024/026/027/029/030: preview geometry, Carbon presentation, browser
+  polling, font/layout verification and report bounds.
 
 These are not permission to silently change the agreed behaviors. Bring back
 material behavioral or scope tradeoffs for a decision.
