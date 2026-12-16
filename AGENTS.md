@@ -126,6 +126,7 @@ about capabilities; update this statement as later work is accepted.
 | --- | --- |
 | [Developer setup and verification](docs/development.md) | Pinned SDK, verified restore/build/test commands, and project registration ownership. |
 | [Architecture decisions and roadmap](docs/architecture-decisions-and-roadmap.md) | Authoritative approved scope, architecture, lifecycle, usage policy, and delivery gates. |
+| [Phase 1 implementation plan](docs/phase-1-implementation-plan.md) | Work packages, direct prerequisites, execution gates, and handoff evidence. |
 | [Repository branch and review policy](docs/repository-branch-and-review-policy.md) | Long-lived branches, per-issue branch naming and merge flow, and pull-request review expectations. |
 | [1D cutting logic](docs/1d-cutting-logic.md) | Exact feasibility/accounting rules, configuration illustration, and worked examples. |
 | [UI design and settings preview](docs/ui-design-and-settings-preview.md) | Carbon references, configuration-screen behavior, accessibility, and UI acceptance criteria. |
@@ -309,9 +310,10 @@ Successful execution or a deeper search is not proof of optimality.
 
 - Acknowledge submission only after durable acceptance; clients poll persisted
   status and retrieve saved results. An in-memory queue is not the source of truth.
-- Enforce server ceilings for expanded piece count, execution time, and
-  concurrency. Quantities count toward expanded demand. User limits can only be
-  stricter than server ceilings.
+- Pass trusted `OptimizationLimits` startup snapshots to hosted validators.
+  Defaults are 1,000 rows, 10,000 expanded pieces, 1,000,000 evaluations and
+  10 seconds per attempt. User budgets cannot exceed configured ceilings.
+  Keep one active solver and a separate 5-second validation/finalization budget.
 - Use cooperative deadlines with checks throughout search, including long loops.
   Stop starting new search work when the budget expires. Validation and durable
   finalization have a separate bounded budget. Do not claim hard termination of
@@ -332,8 +334,9 @@ Successful execution or a deeper search is not proof of optimality.
   committed terminal outcome.
 - Retain a plan after cancellation/timeout only if it fulfills all demand and
   passes validation. Preserve interrupted status and make no optimality claim.
-- Detailed cancellation-versus-timeout precedence and lease primitives remain
-  open decisions; do not infer them from the cancellation-versus-success rule.
+- The first durably recorded interruption wins between cancellation and timeout.
+  Use increasing fences and durable compare-and-swap claims; exact SQL remains
+  scoped to the persistence tickets.
 
 ## Authoritative usage and billing boundary
 
@@ -373,8 +376,8 @@ Tests must use PostgreSQL 18 rather than an in-memory or SQLite substitute.
 Render PDFs through a reporting interface from persisted versioned results and
 their effective settings, without rerunning optimization. Show cutting patterns,
 stock usage, kerf mode/boundary policy, actual accounted loss, trims, scrap,
-reusable remnants, and termination/optimality metadata. Select a PDF library only
-after license eligibility and deployment requirements are reviewed and approved.
+reusable remnants, and termination/optimality metadata. Use SkiaSharp; verify
+the selected versions, Linux assets, bundled font license and glyph coverage.
 Expose retained interrupted plans in the API, UI, and reports only after their
 atomic finalization commits, preserving cancellation/timeout status.
 
@@ -391,9 +394,9 @@ Official references:
 - [2x Grid](https://www.carbondesignsystem.com/building-blocks/foundations/2x-grid/overview).
 - [Accessibility](https://www.carbondesignsystem.com/building-blocks/foundations/accessibility/overview).
 
-Retain Blazor. Carbon's React components are not drop-in Blazor components.
-Verify integration compatibility, maintenance, licensing, and accessibility;
-obtain approval for the integration choice rather than changing frameworks.
+Use native interactive-server Blazor/HTML controls with official Carbon styles,
+tokens/icons and locally bundled Sass. Verify compatibility, licenses and
+accessibility; do not replace Blazor with React.
 
 The configuration screen requires one shared live annotated 1D stock-bar preview:
 
@@ -445,8 +448,8 @@ reproducibility. Also cover:
 - PostgreSQL 18 behavior and migrations, saved-result PDFs, and accessible
   preview/job separation.
 
-Cancellation-versus-timeout precedence remains unresolved; obtain approval
-before defining expectations for that race.
+Exercise both durable orderings of cancellation versus timeout. Preserve the
+winning reason separately from any raw solver stop.
 
 Deliver Phase 1 through the roadmap's dependency-ordered acceptance gates:
 
@@ -466,14 +469,16 @@ do not invent build/test commands or claim checks were run when they were not.
 
 The following are intentionally unresolved, not permission to assume defaults:
 
-- Exact heuristic, normalization, tie-breaks, and deterministic search budget.
-- Supported unit names, numeric ranges, request/result schemas, and error contracts.
-- Numeric resource limits, retry budgets, polling, and finalization budgets.
-- Worker claim/renewal/fencing primitives, crash reconciliation details, and
-  cancellation-versus-timeout precedence.
-- Metering units, audit evidence schema, retention, and customer-charging policy.
-- Complete configuration schema/version migration policy and PDF library.
-- Blazor-compatible Carbon integration and remaining internal workflow details.
+- Candidate counting, move enumeration, checkpoints and algorithm version.
+- Remaining HTTP envelopes, machine codes, paging and key constraints.
+- Lifecycle evidence, SQL predicates, crash reconciliation and budget expiry.
+- Portable schema and migrations, file transfer, preview details, Carbon theme,
+  browser polling, PDF assets/layout and report resource policy.
+
+Use the [approved baseline](docs/phase-1-implementation-plan.md#approved-product-and-technical-baseline)
+for the settled heuristic, limits, retry schedule, retention and API fields.
+Apply the [batch gates](docs/phase-1-implementation-plan.md#parallel-execution-and-collision-control)
+as well as direct ticket prerequisites.
 
 Bring each required choice to the user with evidence and a recommendation before
 implementing it. Do not reopen already approved requirements without a reason.
