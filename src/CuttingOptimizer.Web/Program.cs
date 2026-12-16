@@ -1,8 +1,10 @@
 using CuttingOptimizer.Web.Components;
 using CuttingOptimizer.Web.Configuration;
+using CuttingOptimizer.Web.Http;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddOptimizationLimits();
+builder.Services.AddApiV1Boundary();
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
@@ -16,6 +18,7 @@ if (!app.Environment.IsDevelopment())
 }
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseHttpsRedirection();
+app.UseApiV1Boundary();
 
 app.UseAntiforgery();
 
