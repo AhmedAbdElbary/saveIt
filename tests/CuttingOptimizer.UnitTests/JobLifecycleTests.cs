@@ -136,12 +136,16 @@ public class JobLifecycleTests
         Assert.True(claimed.HasLiveLease(T0.AddSeconds(30)));
         Assert.False(claimed.HasLiveLease(T0.AddSeconds(31)));
 
-        var started = claimed.TryCommitStart(attempt1, 1, T0.AddSeconds(2)).Value!;
+        var started = claimed.TryCommitStart(attempt1, 1, "HeuristicA", "1.0.0", T0.AddSeconds(2)).Value!;
         Assert.Equal(JobStatus.Running, started.Status);
         Assert.True(started.IsUsageEligible);
         Assert.Equal(T0.AddSeconds(2), started.InitialStartCommittedAtUtc);
+        Assert.Equal("HeuristicA", started.AlgorithmName);
+        Assert.Equal("1.0.0", started.AlgorithmVersion);
         Assert.Equal(AttemptStatus.Running, started.Attempts[0].Status);
         Assert.Equal(T0.AddSeconds(2), started.Attempts[0].StartedAtUtc);
+        Assert.Equal("HeuristicA", started.Attempts[0].AlgorithmName);
+        Assert.Equal("1.0.0", started.Attempts[0].AlgorithmVersion);
     }
 
     [Fact]
@@ -164,7 +168,7 @@ public class JobLifecycleTests
         // Retry 2 commits start -> becomes eligible, then crashes after start -> unknown evidence/duration preserved.
         var attempt2 = Guid.NewGuid();
         var claimed2 = afterPreStartCrash.TryClaimAttempt(attempt2, T0.AddSeconds(33)).Value!;
-        var started2 = claimed2.TryCommitStart(attempt2, claimed2.FenceToken, T0.AddSeconds(34)).Value!;
+        var started2 = claimed2.TryCommitStart(attempt2, claimed2.FenceToken, "HeuristicA", "1.0.0", T0.AddSeconds(34)).Value!;
         Assert.True(started2.IsUsageEligible);
         var initialStart = started2.InitialStartCommittedAtUtc;
 
@@ -177,11 +181,13 @@ public class JobLifecycleTests
         Assert.Equal(T0.AddSeconds(70), afterPostStartCrash.NextAttemptAtUtc);
         Assert.Equal(SolverExecutionEvidence.Unknown, afterPostStartCrash.Attempts[1].ExecutionEvidence);
         Assert.Null(afterPostStartCrash.Attempts[1].ExecutionDuration);
+        Assert.Equal("HeuristicA", afterPostStartCrash.Attempts[1].AlgorithmName);
+        Assert.Equal("1.0.0", afterPostStartCrash.Attempts[1].AlgorithmVersion);
 
         // Attempt 3 commits start: InitialStartCommittedAtUtc remains the first start commit timestamp.
         var attempt3 = Guid.NewGuid();
         var claimed3 = afterPostStartCrash.TryClaimAttempt(attempt3, T0.AddSeconds(70)).Value!;
-        var started3 = claimed3.TryCommitStart(attempt3, claimed3.FenceToken, T0.AddSeconds(71)).Value!;
+        var started3 = claimed3.TryCommitStart(attempt3, claimed3.FenceToken, "HeuristicA", "1.0.0", T0.AddSeconds(71)).Value!;
         Assert.Equal(initialStart, started3.InitialStartCommittedAtUtc);
     }
 
@@ -214,7 +220,7 @@ public class JobLifecycleTests
         Assert.Equal(JobStatus.Queued, withPendingCancel.Status);
         Assert.NotNull(withPendingCancel.PendingInterruption);
 
-        var startBlocked = withPendingCancel.TryCommitStart(attempt1, 1, T0.AddSeconds(3));
+        var startBlocked = withPendingCancel.TryCommitStart(attempt1, 1, "HeuristicA", "1.0.0", T0.AddSeconds(3));
         Assert.False(startBlocked.IsSuccess);
         Assert.Equal(TransitionFailureReason.PendingInterruptionBlocksStart, startBlocked.FailureReason);
 
@@ -234,7 +240,7 @@ public class JobLifecycleTests
         var job = CreateJob();
         var attempt1 = Guid.NewGuid();
         var started = job.TryClaimAttempt(attempt1, T0.AddSeconds(1)).Value!
-            .TryCommitStart(attempt1, 1, T0.AddSeconds(2)).Value!;
+            .TryCommitStart(attempt1, 1, "HeuristicA", "1.0.0", T0.AddSeconds(2)).Value!;
         var pendingCancel = started.RecordInterruption(JobInterruptionKind.Cancellation, T0.AddSeconds(3)).Value!;
         var plan = CreateValidPlan(job.Problem, SolverTerminationReason.Completed);
 
@@ -262,7 +268,7 @@ public class JobLifecycleTests
         var job = CreateJob();
         var attempt1 = Guid.NewGuid();
         var started = job.TryClaimAttempt(attempt1, T0.AddSeconds(1)).Value!
-            .TryCommitStart(attempt1, 1, T0.AddSeconds(2)).Value!;
+            .TryCommitStart(attempt1, 1, "HeuristicA", "1.0.0", T0.AddSeconds(2)).Value!;
 
         var timedOutFirst = started.RecordInterruption(JobInterruptionKind.Timeout, T0.AddSeconds(3)).Value!;
         var secondCancel = timedOutFirst.RecordInterruption(JobInterruptionKind.Cancellation, T0.AddSeconds(4));
@@ -291,15 +297,19 @@ public class JobLifecycleTests
         var claimed = job.TryClaimAttempt(attempt1, T0.AddSeconds(1)).Value!;
 
         Assert.Equal(TransitionFailureReason.FenceMismatch, claimed.RenewLease(attempt1, 99, T0.AddSeconds(5)).FailureReason);
-        Assert.Equal(TransitionFailureReason.AttemptMismatch, claimed.TryCommitStart(Guid.NewGuid(), 1, T0.AddSeconds(5)).FailureReason);
+        Assert.Equal(TransitionFailureReason.AttemptMismatch, claimed.TryCommitStart(Guid.NewGuid(), 1, "HeuristicA", "1.0.0", T0.AddSeconds(5)).FailureReason);
         Assert.Equal(TransitionFailureReason.LeaseExpired, claimed.RenewLease(attempt1, 1, T0.AddSeconds(31)).FailureReason);
-        Assert.Equal(TransitionFailureReason.LeaseExpired, claimed.TryCommitStart(attempt1, 1, T0.AddSeconds(31)).FailureReason);
+        Assert.Equal(TransitionFailureReason.LeaseExpired, claimed.TryCommitStart(attempt1, 1, "HeuristicA", "1.0.0", T0.AddSeconds(31)).FailureReason);
         Assert.Equal(TransitionFailureReason.LeaseExpired, claimed.FinalizeTerminalOutcome(
             attempt1, 1, null, null, null, null, null, JobFailureReason.SolverFailed, "expired", T0.AddSeconds(31)).FailureReason);
         Assert.Equal(TransitionFailureReason.LeaseExpired, claimed.ReconcileInfrastructureInterruption(
             attempt1, 1, SolverExecutionEvidence.NotStarted, null, "expired", T0.AddSeconds(31)).FailureReason);
         Assert.Equal(TransitionFailureReason.LeaseNotExpired, claimed.ReconcileInfrastructureInterruption(
             null, null, SolverExecutionEvidence.NotStarted, null, "still live", T0.AddSeconds(10)).FailureReason);
+        Assert.Equal(TransitionFailureReason.InvalidState, claimed.ReconcileInfrastructureInterruption(
+            attempt1, null, SolverExecutionEvidence.NotStarted, null, "partial id", T0.AddSeconds(10)).FailureReason);
+        Assert.Equal(TransitionFailureReason.InvalidState, claimed.ReconcileInfrastructureInterruption(
+            null, 1, SolverExecutionEvidence.NotStarted, null, "partial fence", T0.AddSeconds(10)).FailureReason);
 
         var renewed = claimed.RenewLease(attempt1, 1, T0.AddSeconds(10)).Value!;
         Assert.Equal(T0.AddSeconds(40), renewed.LeaseExpiresAtUtc);
@@ -326,7 +336,7 @@ public class JobLifecycleTests
         var job = CreateJob();
         var attempt1 = Guid.NewGuid();
         var started = job.TryClaimAttempt(attempt1, T0.AddSeconds(1)).Value!
-            .TryCommitStart(attempt1, 1, T0.AddSeconds(2)).Value!;
+            .TryCommitStart(attempt1, 1, "HeuristicA", "1.0.0", T0.AddSeconds(2)).Value!;
         var validPlan = CreateValidPlan(job.Problem, SolverTerminationReason.WorkBudgetExhausted);
 
         var succeeded = started.FinalizeTerminalOutcome(
@@ -383,7 +393,7 @@ public class JobLifecycleTests
         var job = CreateJob();
         var a1 = Guid.NewGuid();
         var retryPending = job.TryClaimAttempt(a1, T0).Value!
-            .TryCommitStart(a1, 1, T0.AddSeconds(1)).Value!
+            .TryCommitStart(a1, 1, "HeuristicA", "1.0.0", T0.AddSeconds(1)).Value!
             .ReconcileInfrastructureInterruption(a1, 1, SolverExecutionEvidence.Unknown, null, "shutdown", T0.AddSeconds(2)).Value!;
 
         var cancelledInBackoff = retryPending.RecordInterruption(JobInterruptionKind.Cancellation, T0.AddSeconds(2)).Value!;
@@ -406,7 +416,7 @@ public class JobLifecycleTests
         // Case 3: Pending Timeout recorded while live, worker crashes, lease expires -> worker recovery converges without new attempt.
         var a3 = Guid.NewGuid();
         var liveTimeout = CreateJob().TryClaimAttempt(a3, T0).Value!
-            .TryCommitStart(a3, 1, T0.AddSeconds(1)).Value!
+            .TryCommitStart(a3, 1, "HeuristicA", "1.0.0", T0.AddSeconds(1)).Value!
             .RecordInterruption(JobInterruptionKind.Timeout, T0.AddSeconds(5)).Value!;
 
         Assert.Equal(TransitionFailureReason.LiveLeaseActive, liveTimeout.FinalizeLeaseFreeInterruption(T0.AddSeconds(10)).FailureReason);
@@ -419,6 +429,8 @@ public class JobLifecycleTests
         Assert.Equal(AttemptStatus.TimedOut, recoveredTimeout.Attempts[0].Status);
         Assert.Equal(SolverExecutionEvidence.Unknown, recoveredTimeout.Attempts[0].ExecutionEvidence);
         Assert.Null(recoveredTimeout.Attempts[0].ExecutionDuration);
+        Assert.Equal("HeuristicA", recoveredTimeout.Attempts[0].AlgorithmName);
+        Assert.Equal("1.0.0", recoveredTimeout.Attempts[0].AlgorithmVersion);
     }
 
     [Fact]
@@ -456,7 +468,7 @@ public class JobLifecycleTests
         Assert.Equal(TransitionFailureReason.InvalidState, claimed.FinalizeTerminalOutcome(
             attempt1, 1, null, plan, null, null, null, null, null, T0.AddSeconds(2)).FailureReason);
 
-        var started = claimed.TryCommitStart(attempt1, 1, T0.AddSeconds(2)).Value!;
+        var started = claimed.TryCommitStart(attempt1, 1, "HeuristicA", "1.0.0", T0.AddSeconds(2)).Value!;
         var finalizedWithoutDuration = started.FinalizeTerminalOutcome(
             attempt1, 1, SolverTerminationReason.Completed, plan, null, null, null, null, null, T0.AddSeconds(3)).Value!;
         Assert.Equal(SolverExecutionEvidence.Executed, finalizedWithoutDuration.Attempts[0].ExecutionEvidence);
@@ -466,6 +478,39 @@ public class JobLifecycleTests
             .FinalizeTerminalOutcome(attempt1, 1, null, null, null, null, null, null, "Aborted", T0.AddSeconds(4)).Value!;
         Assert.Equal(SolverExecutionEvidence.Unknown, cancelledWithoutSolverSignal.Attempts[0].ExecutionEvidence);
         Assert.Null(cancelledWithoutSolverSignal.Attempts[0].ExecutionDuration);
+        Assert.Equal("HeuristicA", cancelledWithoutSolverSignal.Attempts[0].AlgorithmName);
+        Assert.Equal("1.0.0", cancelledWithoutSolverSignal.Attempts[0].AlgorithmVersion);
+    }
+
+    [Fact]
+    public void Algorithm_metadata_requires_non_blank_start_inputs_and_rejects_terminal_conflicts()
+    {
+        var job = CreateJob();
+        var attempt1 = Guid.NewGuid();
+        Assert.Throws<ArgumentException>(() =>
+        {
+            return new CommitStartCommand(job.JobId, attempt1, 1, " ", "1.0.0", T0);
+        });
+
+        var claimed = job.TryClaimAttempt(attempt1, T0.AddSeconds(1)).Value!;
+        Assert.Throws<ArgumentException>(() =>
+        {
+            return claimed.TryCommitStart(attempt1, 1, "HeuristicA", " ", T0.AddSeconds(2));
+        });
+
+        var startedOtherAlg = claimed.TryCommitStart(attempt1, 1, "OtherAlg", "2.0.0", T0.AddSeconds(2)).Value!;
+        var plan = CreateValidPlan(job.Problem, SolverTerminationReason.Completed);
+
+        Assert.Equal(TransitionFailureReason.InvalidPlan, startedOtherAlg.FinalizeTerminalOutcome(
+            attempt1, 1, SolverTerminationReason.Completed, plan, null, null, null, null, null, T0.AddSeconds(3)).FailureReason);
+
+        var startedMatchingAlg = claimed.TryCommitStart(attempt1, 1, "HeuristicA", "1.0.0", T0.AddSeconds(2)).Value!;
+        Assert.Equal(TransitionFailureReason.InvalidPlan, startedMatchingAlg.FinalizeTerminalOutcome(
+            attempt1, 1, SolverTerminationReason.Completed, plan, null, "WrongAlg", null, null, null, T0.AddSeconds(3)).FailureReason);
+        Assert.Equal(TransitionFailureReason.InvalidPlan, startedMatchingAlg.FinalizeTerminalOutcome(
+            attempt1, 1, SolverTerminationReason.Completed, plan, null, null, "9.9.9", null, null, T0.AddSeconds(3)).FailureReason);
+        Assert.Equal(TransitionFailureReason.InvalidState, startedMatchingAlg.FinalizeTerminalOutcome(
+            attempt1, 1, SolverTerminationReason.Failed, null, null, "WrongAlg", null, null, null, T0.AddSeconds(3)).FailureReason);
     }
 
     private static OptimizationJobState CreateJob()

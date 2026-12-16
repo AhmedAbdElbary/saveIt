@@ -26,7 +26,16 @@ public sealed record LeaseRenewalResult(
     LeaseRenewalOutcome Outcome, DateTime? LeaseExpiresAtUtc, JobInterruption? PendingInterruption);
 
 /// <summary>Atomic command to commit computation start and establish usage eligibility before invoking the optimizer.</summary>
-public sealed record CommitStartCommand(Guid JobId, Guid AttemptId, long FenceToken, DateTime UtcNow);
+public sealed class CommitStartCommand(
+    Guid jobId, Guid attemptId, long fenceToken, string algorithmName, string algorithmVersion, DateTime utcNow)
+{
+    public Guid JobId { get; } = JobContractGuards.RequireNonEmpty(jobId, nameof(jobId));
+    public Guid AttemptId { get; } = JobContractGuards.RequireNonEmpty(attemptId, nameof(attemptId));
+    public long FenceToken { get; } = fenceToken > 0 ? fenceToken : throw new ArgumentOutOfRangeException(nameof(fenceToken));
+    public string AlgorithmName { get; } = JobContractGuards.RequireNonBlank(algorithmName, nameof(algorithmName));
+    public string AlgorithmVersion { get; } = JobContractGuards.RequireNonBlank(algorithmVersion, nameof(algorithmVersion));
+    public DateTime UtcNow { get; } = JobContractGuards.RequireUtc(utcNow, nameof(utcNow));
+}
 
 public enum CommitStartOutcome { Started, BlockedByInterruption, FenceOrLeaseInvalid, AlreadyTerminal }
 

@@ -33,11 +33,11 @@ public sealed class JobAttemptAudit(
     public string? AlgorithmVersion { get; } = algorithmVersion;
     public string? FailureDetail { get; } = failureDetail;
 
-    internal JobAttemptAudit WithStarted(DateTime startedAtUtc)
+    internal JobAttemptAudit WithStarted(DateTime startedAtUtc, string algorithmName, string algorithmVersion)
     {
         return new JobAttemptAudit(
             AttemptId, AttemptNumber, FenceToken, AttemptStatus.Running, ClaimedAtUtc,
-            startedAtUtc, null, SolverExecutionEvidence.Unknown, null, null, null, null, null);
+            startedAtUtc, null, SolverExecutionEvidence.Unknown, null, null, algorithmName, algorithmVersion, null);
     }
 
     internal JobAttemptAudit WithClosed(
@@ -46,7 +46,7 @@ public sealed class JobAttemptAudit(
     {
         return new JobAttemptAudit(
             AttemptId, AttemptNumber, FenceToken, status, ClaimedAtUtc, StartedAtUtc, closedAtUtc,
-            evidence, duration, rawReason, algorithmName, algorithmVersion, detail);
+            evidence, duration, rawReason, algorithmName ?? AlgorithmName, algorithmVersion ?? AlgorithmVersion, detail);
     }
 }
 

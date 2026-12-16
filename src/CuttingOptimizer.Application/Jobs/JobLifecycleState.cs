@@ -135,8 +135,11 @@ public sealed record OptimizationJobState
     }
 
     /// <summary>Atomically transitions claimed-but-unstarted to <see cref="JobStatus.Running"/> and establishes eligibility once.</summary>
-    public TransitionResult<OptimizationJobState> TryCommitStart(Guid attemptId, long fenceToken, DateTime utcNow)
+    public TransitionResult<OptimizationJobState> TryCommitStart(
+        Guid attemptId, long fenceToken, string algorithmName, string algorithmVersion, DateTime utcNow)
     {
+        JobContractGuards.RequireNonBlank(algorithmName, nameof(algorithmName));
+        JobContractGuards.RequireNonBlank(algorithmVersion, nameof(algorithmVersion));
         var guard = ValidateOwner(attemptId, fenceToken, requireLiveLease: true, utcNow);
         if (guard is not null) { return guard; }
         if (PendingInterruption is not null) { return Fail(TransitionFailureReason.PendingInterruptionBlocksStart, "Pending interruption prevents computation start."); }
@@ -150,9 +153,11 @@ public sealed record OptimizationJobState
         return Ok(this with
         {
             Status = JobStatus.Running,
+            AlgorithmName = algorithmName,
+            AlgorithmVersion = algorithmVersion,
             InitialStartCommittedAtUtc = InitialStartCommittedAtUtc ?? utcNow,
             UpdatedAtUtc = utcNow,
-            Attempts = ReplaceLastAttempt(Attempts, active.WithStarted(utcNow))
+            Attempts = ReplaceLastAttempt(Attempts, active.WithStarted(utcNow, algorithmName, algorithmVersion))
         });
     }
 
@@ -201,6 +206,11 @@ public sealed record OptimizationJobState
             return Fail(TransitionFailureReason.InvalidState, "Unstarted attempt cannot succeed.");
         }
 
+        if (HasAlgorithmMetadataConflict(active, validatedPlan, algorithmName, algorithmVersion, out var conflictReason, out var conflictMessage))
+        {
+            return Fail(conflictReason, conflictMessage!);
+        }
+
         var evidence = !active.StartedAtUtc.HasValue
             ? SolverExecutionEvidence.NotStarted
             : (executionDuration.HasValue || rawSolverTerminationReason.HasValue || validatedPlan is not null
@@ -211,8 +221,8 @@ public sealed record OptimizationJobState
             return Fail(TransitionFailureReason.InvalidState, evidenceError!);
         }
 
-        var resolvedName = algorithmName ?? validatedPlan?.AlgorithmName ?? AlgorithmName;
-        var resolvedVersion = algorithmVersion ?? validatedPlan?.AlgorithmVersion ?? AlgorithmVersion;
+        var resolvedName = algorithmName ?? validatedPlan?.AlgorithmName ?? active.AlgorithmName ?? AlgorithmName;
+        var resolvedVersion = algorithmVersion ?? validatedPlan?.AlgorithmVersion ?? active.AlgorithmVersion ?? AlgorithmVersion;
         var closed = active.WithClosed(
             MapAttemptStatus(outcome.Status), utcNow, evidence, executionDuration,
             rawSolverTerminationReason, resolvedName, resolvedVersion, failureDetail);
@@ -242,8 +252,8 @@ public sealed record OptimizationJobState
             var active = Attempts[^1];
             var evidence = active.StartedAtUtc.HasValue ? SolverExecutionEvidence.Unknown : SolverExecutionEvidence.NotStarted;
             updatedAttempts = ReplaceLastAttempt(Attempts, active.WithClosed(
-                isCancel ? AttemptStatus.Cancelled : AttemptStatus.TimedOut, utcNow, evidence, null, null, null, null,
-                "Closed without live lease due to recorded interruption."));
+                isCancel ? AttemptStatus.Cancelled : AttemptStatus.TimedOut, utcNow, evidence, null, null,
+                active.AlgorithmName, active.AlgorithmVersion, "Closed without live lease due to recorded interruption."));
         }
 
         return Ok(this with
@@ -264,10 +274,15 @@ public sealed record OptimizationJobState
         JobContractGuards.RequireUtc(utcNow, nameof(utcNow));
         if (IsTerminal) { return Fail(TransitionFailureReason.AlreadyTerminal, "Terminal outcomes cannot be rewritten."); }
         if (!ActiveAttemptId.HasValue) { return Fail(TransitionFailureReason.InvalidState, "No active attempt exists to reconcile."); }
-        if (expectedAttemptId.HasValue || expectedFenceToken.HasValue)
+        if (expectedAttemptId.HasValue != expectedFenceToken.HasValue)
         {
-            if (expectedAttemptId.HasValue && ActiveAttemptId != expectedAttemptId.Value) { return Fail(TransitionFailureReason.AttemptMismatch, "Attempt does not match the active owner."); }
-            if (expectedFenceToken.HasValue && FenceToken != expectedFenceToken.Value) { return Fail(TransitionFailureReason.FenceMismatch, "Stale fencing token cannot reconcile."); }
+            return Fail(TransitionFailureReason.InvalidState, "Both attemptId and fenceToken are required for worker reconciliation, or neither for expired-lease recovery.");
+        }
+
+        if (expectedAttemptId.HasValue)
+        {
+            if (ActiveAttemptId != expectedAttemptId.Value) { return Fail(TransitionFailureReason.AttemptMismatch, "Attempt does not match the active owner."); }
+            if (FenceToken != expectedFenceToken!.Value) { return Fail(TransitionFailureReason.FenceMismatch, "Stale fencing token cannot reconcile."); }
             if (!HasLiveLease(utcNow)) { return Fail(TransitionFailureReason.LeaseExpired, "Attempt lease has expired."); }
         }
         else if (HasLiveLease(utcNow))
@@ -289,7 +304,8 @@ public sealed record OptimizationJobState
         }
 
         var updatedAttempts = ReplaceLastAttempt(Attempts, active.WithClosed(
-            AttemptStatus.InfrastructureInterrupted, utcNow, evidence, executionDuration, null, null, null, failureDetail));
+            AttemptStatus.InfrastructureInterrupted, utcNow, evidence, executionDuration, null,
+            active.AlgorithmName, active.AlgorithmVersion, failureDetail));
         var nextFence = checked(FenceToken + 1);
         var retryDelay = JobExecutionPolicy.GetRetryDelay(AttemptCount);
 
@@ -384,6 +400,45 @@ public sealed record OptimizationJobState
                 (false, default, default, null, null, "A failed terminal outcome cannot retain a cutting plan."),
             _ => (true, JobStatus.Failed, JobTerminationReason.Failed, JobFailureReason.SolverFailed, null, null)
         };
+    }
+
+    private static bool HasAlgorithmMetadataConflict(
+        JobAttemptAudit active, CuttingPlan? validatedPlan, string? algorithmName, string? algorithmVersion,
+        out TransitionFailureReason reason, out string? message)
+    {
+        reason = default;
+        message = null;
+        if (validatedPlan is not null)
+        {
+            if ((algorithmName is not null && !string.Equals(algorithmName, validatedPlan.AlgorithmName, StringComparison.Ordinal)) ||
+                (algorithmVersion is not null && !string.Equals(algorithmVersion, validatedPlan.AlgorithmVersion, StringComparison.Ordinal)))
+            {
+                reason = TransitionFailureReason.InvalidPlan;
+                message = "Supplied algorithm metadata does not match the validated plan.";
+                return true;
+            }
+
+            if (active.StartedAtUtc.HasValue &&
+                ((active.AlgorithmName is not null && !string.Equals(active.AlgorithmName, validatedPlan.AlgorithmName, StringComparison.Ordinal)) ||
+                 (active.AlgorithmVersion is not null && !string.Equals(active.AlgorithmVersion, validatedPlan.AlgorithmVersion, StringComparison.Ordinal))))
+            {
+                reason = TransitionFailureReason.InvalidPlan;
+                message = "Started attempt algorithm metadata does not match the validated plan.";
+                return true;
+            }
+        }
+        else if (active.StartedAtUtc.HasValue)
+        {
+            if ((algorithmName is not null && active.AlgorithmName is not null && !string.Equals(algorithmName, active.AlgorithmName, StringComparison.Ordinal)) ||
+                (algorithmVersion is not null && active.AlgorithmVersion is not null && !string.Equals(algorithmVersion, active.AlgorithmVersion, StringComparison.Ordinal)))
+            {
+                reason = TransitionFailureReason.InvalidState;
+                message = "Supplied algorithm metadata conflicts with the started attempt.";
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static TransitionResult<OptimizationJobState> Ok(OptimizationJobState state) { return TransitionResult<OptimizationJobState>.Success(state); }
