@@ -1,7 +1,7 @@
 namespace CuttingOptimizer.Application.Jobs;
 
 /// <summary>Outcome of durably requesting cancellation or timeout interruption on a job.</summary>
-public enum InterruptionRecordOutcome { FinalizedImmediately, InterruptionRecordedPending, AlreadyTerminal, NotFound }
+public enum InterruptionRecordOutcome { FinalizedImmediately, InterruptionRecordedPending, AlreadyTerminal, FenceOrLeaseInvalid, NotFound }
 
 /// <summary>Result of an atomic interruption request or lease-free immediate convergence.</summary>
 public sealed record InterruptionRecordResult(InterruptionRecordOutcome Outcome, JobStatusSnapshot? Snapshot);

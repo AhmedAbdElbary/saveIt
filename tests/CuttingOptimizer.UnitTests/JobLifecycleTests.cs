@@ -85,6 +85,20 @@ public class JobLifecycleTests
                 Guid.NewGuid(), 1, 1, AttemptStatus.Cancelled, T0, T0, T0.AddSeconds(1),
                 SolverExecutionEvidence.NotStarted, null, null, null, null, null);
         });
+
+        Assert.Throws<ArgumentException>(() =>
+        {
+            return new JobAttemptAudit(
+                Guid.NewGuid(), 1, 1, AttemptStatus.Cancelled, T0, null, T0.AddSeconds(1),
+                SolverExecutionEvidence.Unknown, null, null, null, null, null);
+        });
+
+        Assert.Throws<ArgumentException>(() =>
+        {
+            return new JobAttemptAudit(
+                Guid.NewGuid(), 1, 1, AttemptStatus.Cancelled, T0, null, T0.AddSeconds(1),
+                SolverExecutionEvidence.Executed, null, null, null, null, null);
+        });
     }
 
     [Fact]
@@ -280,6 +294,12 @@ public class JobLifecycleTests
         Assert.Equal(TransitionFailureReason.AttemptMismatch, claimed.TryCommitStart(Guid.NewGuid(), 1, T0.AddSeconds(5)).FailureReason);
         Assert.Equal(TransitionFailureReason.LeaseExpired, claimed.RenewLease(attempt1, 1, T0.AddSeconds(31)).FailureReason);
         Assert.Equal(TransitionFailureReason.LeaseExpired, claimed.TryCommitStart(attempt1, 1, T0.AddSeconds(31)).FailureReason);
+        Assert.Equal(TransitionFailureReason.LeaseExpired, claimed.FinalizeTerminalOutcome(
+            attempt1, 1, null, null, null, null, null, JobFailureReason.SolverFailed, "expired", T0.AddSeconds(31)).FailureReason);
+        Assert.Equal(TransitionFailureReason.LeaseExpired, claimed.ReconcileInfrastructureInterruption(
+            attempt1, 1, SolverExecutionEvidence.NotStarted, null, "expired", T0.AddSeconds(31)).FailureReason);
+        Assert.Equal(TransitionFailureReason.LeaseNotExpired, claimed.ReconcileInfrastructureInterruption(
+            null, null, SolverExecutionEvidence.NotStarted, null, "still live", T0.AddSeconds(10)).FailureReason);
 
         var renewed = claimed.RenewLease(attempt1, 1, T0.AddSeconds(10)).Value!;
         Assert.Equal(T0.AddSeconds(40), renewed.LeaseExpiresAtUtc);
@@ -413,11 +433,39 @@ public class JobLifecycleTests
 
         Assert.Null(typeof(JobSummarySnapshot).GetProperty("Plan"));
         Assert.Null(typeof(JobSummarySnapshot).GetProperty("Bars"));
+        Assert.Contains(InterruptionRecordOutcome.FenceOrLeaseInvalid, Enum.GetValues<InterruptionRecordOutcome>());
         Assert.Throws<ArgumentNullException>(() =>
         {
             return new CommittedJobResultReadOutcome(
                 CommittedJobResultAvailability.Available, JobStatus.Succeeded, JobTerminationReason.Completed, null, null);
         });
+    }
+
+    [Fact]
+    public void Unstarted_attempt_rejects_solver_completion_or_plan_and_started_attempt_confirms_execution_without_duration()
+    {
+        var job = CreateJob();
+        var attempt1 = Guid.NewGuid();
+        var claimed = job.TryClaimAttempt(attempt1, T0.AddSeconds(1)).Value!;
+        var plan = CreateValidPlan(job.Problem, SolverTerminationReason.Completed);
+
+        Assert.Equal(TransitionFailureReason.InvalidState, claimed.FinalizeTerminalOutcome(
+            attempt1, 1, SolverTerminationReason.Completed, plan, null, null, null, null, null, T0.AddSeconds(2)).FailureReason);
+        Assert.Equal(TransitionFailureReason.InvalidState, claimed.FinalizeTerminalOutcome(
+            attempt1, 1, SolverTerminationReason.Failed, null, null, null, null, null, null, T0.AddSeconds(2)).FailureReason);
+        Assert.Equal(TransitionFailureReason.InvalidState, claimed.FinalizeTerminalOutcome(
+            attempt1, 1, null, plan, null, null, null, null, null, T0.AddSeconds(2)).FailureReason);
+
+        var started = claimed.TryCommitStart(attempt1, 1, T0.AddSeconds(2)).Value!;
+        var finalizedWithoutDuration = started.FinalizeTerminalOutcome(
+            attempt1, 1, SolverTerminationReason.Completed, plan, null, null, null, null, null, T0.AddSeconds(3)).Value!;
+        Assert.Equal(SolverExecutionEvidence.Executed, finalizedWithoutDuration.Attempts[0].ExecutionEvidence);
+        Assert.Null(finalizedWithoutDuration.Attempts[0].ExecutionDuration);
+
+        var cancelledWithoutSolverSignal = started.RecordInterruption(JobInterruptionKind.Cancellation, T0.AddSeconds(3)).Value!
+            .FinalizeTerminalOutcome(attempt1, 1, null, null, null, null, null, null, "Aborted", T0.AddSeconds(4)).Value!;
+        Assert.Equal(SolverExecutionEvidence.Unknown, cancelledWithoutSolverSignal.Attempts[0].ExecutionEvidence);
+        Assert.Null(cancelledWithoutSolverSignal.Attempts[0].ExecutionDuration);
     }
 
     private static OptimizationJobState CreateJob()

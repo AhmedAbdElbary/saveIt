@@ -148,7 +148,8 @@ internal static class JobContractGuards
     public static SolverExecutionEvidence ValidateAttemptEvidence(bool hasStarted, SolverExecutionEvidence evidence, TimeSpan? executionDuration)
     {
         if (!Enum.IsDefined(evidence)) { throw new ArgumentOutOfRangeException(nameof(evidence)); }
-        if (evidence == SolverExecutionEvidence.NotStarted && hasStarted) { throw new ArgumentException("Unstarted evidence cannot carry a start timestamp.", nameof(evidence)); }
+        if (!hasStarted && evidence != SolverExecutionEvidence.NotStarted) { throw new ArgumentException("Unstarted attempt can only carry NotStarted evidence.", nameof(evidence)); }
+        if (hasStarted && evidence == SolverExecutionEvidence.NotStarted) { throw new ArgumentException("Unstarted evidence cannot carry a start timestamp.", nameof(evidence)); }
         if (evidence != SolverExecutionEvidence.Executed && executionDuration.HasValue) { throw new ArgumentException("Execution duration is permitted only when execution is confirmed.", nameof(executionDuration)); }
         if (executionDuration.HasValue && executionDuration.Value < TimeSpan.Zero) { throw new ArgumentOutOfRangeException(nameof(executionDuration)); }
         return evidence;

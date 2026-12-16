@@ -176,11 +176,17 @@ public sealed record OptimizationJobState
         CuttingPlan? validatedPlan, TimeSpan? executionDuration, string? algorithmName,
         string? algorithmVersion, JobFailureReason? explicitFailureReason, string? failureDetail, DateTime utcNow)
     {
-        var guard = ValidateOwner(attemptId, fenceToken, requireLiveLease: false, utcNow);
+        var guard = ValidateOwner(attemptId, fenceToken, requireLiveLease: true, utcNow);
         if (guard is not null) { return guard; }
         if (rawSolverTerminationReason.HasValue && !Enum.IsDefined(rawSolverTerminationReason.Value))
         {
             throw new ArgumentOutOfRangeException(nameof(rawSolverTerminationReason));
+        }
+
+        var active = Attempts[^1];
+        if (!active.StartedAtUtc.HasValue && (rawSolverTerminationReason.HasValue || validatedPlan is not null))
+        {
+            return Fail(TransitionFailureReason.InvalidState, "Unstarted attempt cannot report solver termination or retain a plan.");
         }
 
         if (validatedPlan is not null && !PlanMatchesProblem(validatedPlan, Problem))
@@ -190,11 +196,16 @@ public sealed record OptimizationJobState
 
         var outcome = ResolveTerminalOutcome(rawSolverTerminationReason, validatedPlan, explicitFailureReason);
         if (!outcome.IsValid) { return Fail(TransitionFailureReason.InvalidPlan, outcome.ErrorMessage!); }
+        if (!active.StartedAtUtc.HasValue && outcome.Status == JobStatus.Succeeded)
+        {
+            return Fail(TransitionFailureReason.InvalidState, "Unstarted attempt cannot succeed.");
+        }
 
-        var active = Attempts[^1];
-        var evidence = active.StartedAtUtc.HasValue
-            ? (executionDuration.HasValue ? SolverExecutionEvidence.Executed : SolverExecutionEvidence.Unknown)
-            : SolverExecutionEvidence.NotStarted;
+        var evidence = !active.StartedAtUtc.HasValue
+            ? SolverExecutionEvidence.NotStarted
+            : (executionDuration.HasValue || rawSolverTerminationReason.HasValue || validatedPlan is not null
+                ? SolverExecutionEvidence.Executed
+                : SolverExecutionEvidence.Unknown);
         if (!ValidateEvidence(active.StartedAtUtc.HasValue, evidence, executionDuration, out var evidenceError))
         {
             return Fail(TransitionFailureReason.InvalidState, evidenceError!);
@@ -253,10 +264,11 @@ public sealed record OptimizationJobState
         JobContractGuards.RequireUtc(utcNow, nameof(utcNow));
         if (IsTerminal) { return Fail(TransitionFailureReason.AlreadyTerminal, "Terminal outcomes cannot be rewritten."); }
         if (!ActiveAttemptId.HasValue) { return Fail(TransitionFailureReason.InvalidState, "No active attempt exists to reconcile."); }
-        if (expectedAttemptId.HasValue && ActiveAttemptId != expectedAttemptId.Value) { return Fail(TransitionFailureReason.AttemptMismatch, "Attempt does not match the active owner."); }
-        if (expectedFenceToken.HasValue)
+        if (expectedAttemptId.HasValue || expectedFenceToken.HasValue)
         {
-            if (FenceToken != expectedFenceToken.Value) { return Fail(TransitionFailureReason.FenceMismatch, "Stale fencing token cannot reconcile."); }
+            if (expectedAttemptId.HasValue && ActiveAttemptId != expectedAttemptId.Value) { return Fail(TransitionFailureReason.AttemptMismatch, "Attempt does not match the active owner."); }
+            if (expectedFenceToken.HasValue && FenceToken != expectedFenceToken.Value) { return Fail(TransitionFailureReason.FenceMismatch, "Stale fencing token cannot reconcile."); }
+            if (!HasLiveLease(utcNow)) { return Fail(TransitionFailureReason.LeaseExpired, "Attempt lease has expired."); }
         }
         else if (HasLiveLease(utcNow))
         {
