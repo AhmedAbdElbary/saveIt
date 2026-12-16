@@ -53,6 +53,11 @@ to `develop` does not establish the work branch's base. Hotfixes retain the
   not approve their own pull request.
 - Request Copilot review as additional, non-blocking feedback. Copilot review
   does not replace the required human approval.
+- Agents and reviewers (including Copilot review) must ignore files under
+  `docs/sessions/` while studying or reviewing code and pull requests unless
+  explicitly instructed by the user. Reviewing agents (including Copilot code
+  review and PR-review agent runs) must also skip recording a session summary
+  under `docs/sessions/` unless explicitly requested by the user.
 
 This document describes the intended review policy. GitHub settings or rulesets
 must be configured and verified separately to enforce it; the presence of this

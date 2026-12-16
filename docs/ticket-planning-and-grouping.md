@@ -17,6 +17,11 @@ Use explicit curly-braced block bodies for methods and functions, not
 expression-bodied shorthand. Apply the [agent guide's code style](../AGENTS.md#ticket-branches-and-code-style)
 to production code, tests, and documentation examples.
 
+Ignore files under `docs/sessions/` while studying, planning, implementing, or
+reviewing code and pull requests unless explicitly instructed by the user
+(while keeping the session-saving write policy in
+[AGENTS.md](../AGENTS.md#save-conversation-and-handoff-context) intact).
+
 ## Scope taxonomy
 
 Group tickets by the capability or surface being changed, not by their position

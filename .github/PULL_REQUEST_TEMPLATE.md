@@ -38,3 +38,6 @@ evidence to review.
   other than the author; a human approval is required before merge.
 - Request Copilot review as non-blocking additional feedback; it does not
   replace human approval.
+- Reviewers and reviewing agents (including Copilot review) must ignore
+  `docs/sessions/` while reviewing pull requests unless explicitly instructed
+  by the user.
