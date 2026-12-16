@@ -308,6 +308,31 @@ affected tickets: [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/
   implement the Application guard, verified by `JobLifecycleTests` and
   `ApiContractMappingTests`.
 
+## TA-040 scope approval and pending implementation decisions
+
+Owner: [P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63);
+other affected ticket: [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3) (`TA-003`).
+
+- Approved scope and placement (2026-12-16): User approved adding `P1-38` as
+  an additive post-integration Phase 1 deliverable for standalone GitHub Pages
+  compatibility via a static Blazor WebAssembly edition reusing
+  `CuttingOptimizer.Domain` and `CuttingOptimizer.Application` directly
+  in-browser (zero ASP.NET Core backend, PostgreSQL 18, or authoritative
+  billing/usage dependency). The server-hosted Phase 1 application remains
+  intact, and `P1-38 / #63` does **not** block Batch 1, Batch 2, or server-side
+  final acceptance [P1-33 / #37](https://github.com/AhmedAbdElbary/saveIt/issues/37).
+- Pending implementation decisions (Status: `Pending approval` before coding `#63`):
+  1. Expanding the approved `TA-003` project-reference matrix for the new
+     Blazor WebAssembly static host project (and a shared Razor UI library if
+     needed) while keeping `Domain` and `Shared` dependency-free and server
+     `ProjectReferenceBoundaryTests` intact.
+  2. Client-side solver execution budget and cooperative UI yielding strategy
+     (responsive cancellation without freezing the browser thread).
+  3. Browser-local cut-sheet export/print mechanism (standalone client-side
+     output vs browser print/SVG without server reporting dependencies).
+  4. GitHub Pages deployment target, repository visibility, and GitHub Actions
+     Pages workflow permissions.
+
 ## Execution clarifications approved 2026-12-15
 
 The user explicitly approved these decisions individually during the ticket
@@ -335,7 +360,7 @@ readiness review. They specify contracts, not evidence of implementation.
 
 ## Current ticket reference state
 
-All 37 Phase 1 work issues have been created and are indexed in the
+All 37 core Phase 1 work issues and the additive post-integration GitHub Pages issue ([P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63)) have been created and are indexed in the
 [implementation plan](phase-1-implementation-plan.md) and its live GitHub tracker.
 The links in each row below are actual issue numbers verified from GitHub;
 planning IDs remain visible so they cannot be confused with issue numbers.
@@ -384,6 +409,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-037 | [P1-36 / #39](https://github.com/AhmedAbdElbary/saveIt/issues/39); [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-28 / #33](https://github.com/AhmedAbdElbary/saveIt/issues/33) | Read/query services exist merely because schema and mutation adapters were implemented. | Invalid assumption | P1-09 defines the query ports and P1-36 implements them; HTTP mapping consumes accepted adapters rather than inventing missing services. |
 | TA-038 | [Phase 1 tracker / #2](https://github.com/AhmedAbdElbary/saveIt/issues/2); all execution groups in the [published batch plan](https://github.com/AhmedAbdElbary/saveIt/issues/2#issuecomment-6445110153) | Assigning batch labels makes unfinished prerequisite work available or removes real integration dependencies. | Invalid assumption | The user approved 8 shared-foundation tickets, two parallel batches of 13 and 8, and 7 final-integration tickets, preserving existing criteria/blockers. Verify the live graph and real foundation artifacts before handoff; do not infer implementation completion from labels or issue closure. |
 | TA-039 | [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12); [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14), [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17) | Attempt IDs across a logical job's full retry history must be uniquely enforced rather than assumed unique by callers. | Approved | User approved per-job `AttemptId` uniqueness on 2026-12-16 at 12:49 UTC and `TransitionFailureReason.DuplicateAttemptId` precedence at 12:50 UTC. See [TA-039 contract and approval evidence](#ta-039-contract-and-approval-evidence). Flagged for persistence enforcement in #14 and #17. |
+| TA-040 | [P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63); [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3) | Adding a standalone GitHub Pages Blazor WebAssembly static edition requires expanding `TA-003` and settling client-side execution budget/yielding, browser-local cut-sheet export/print, and GitHub Pages visibility/workflow permissions. | Pending approval | User approved additive scope & post-integration Phase 1 placement on 2026-12-16 (`#63` does not block Batch 1, Batch 2, or `#37`). Remaining implementation choices in [TA-040](#ta-040-scope-approval-and-pending-implementation-decisions) require explicit user approval before coding `#63`. |
 
 ### Execution-group approval and evidence
 
