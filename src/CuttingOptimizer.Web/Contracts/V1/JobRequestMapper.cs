@@ -9,6 +9,12 @@ using CuttingOptimizer.Shared.Contracts.V1;
 
 namespace CuttingOptimizer.Web.Contracts.V1;
 
+/// <summary>Outcome of extracting ceiling-independent replay identity from a submission request.</summary>
+public sealed record JobSubmissionIdentityResult(string? IdempotencyKey, RequestFingerprint? Fingerprint, ApiProblemDetails? Error)
+{
+    public bool IsSuccess { get { return IdempotencyKey is not null && Fingerprint is not null && Error is null; } }
+}
+
 /// <summary>Outcome of mapping an external submission request to an Application command and fingerprint.</summary>
 public sealed record JobSubmissionMappingResult(JobSubmissionCommand? Command, RequestFingerprint? Fingerprint, ApiProblemDetails? Error)
 {
@@ -18,6 +24,22 @@ public sealed record JobSubmissionMappingResult(JobSubmissionCommand? Command, R
 /// <summary>Maps and validates v1 job requests against Domain and Application rules.</summary>
 public static class JobRequestMapper
 {
+    private static readonly DemandLimits UnboundedStructuralDemandLimits = new(int.MaxValue, long.MaxValue);
+
+    public static JobSubmissionIdentityResult TryExtractSubmissionIdentityJson(ReadOnlySpan<byte> utf8Json, string? idempotencyKey)
+    {
+        if (!TryValidateKey(idempotencyKey, out var keyError)) { return new(null, null, keyError); }
+        if (!ApiJsonSerialization.TryDeserializeSubmitJobRequest(utf8Json, out var request, out var jsonError)) { return new(null, null, jsonError); }
+        return TryExtractSubmissionIdentity(request!, idempotencyKey);
+    }
+
+    public static JobSubmissionIdentityResult TryExtractSubmissionIdentity(SubmitJobRequest request, string? idempotencyKey)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!ValidateCore(request, idempotencyKey, UnboundedStructuralDemandLimits, null, out _, out _, out var fp, out var err)) { return new(null, null, err); }
+        return new(idempotencyKey, fp, null);
+    }
+
     public static JobSubmissionMappingResult ValidateAndMapSubmissionJson(
         ReadOnlySpan<byte> utf8Json, string? idempotencyKey, Guid jobId, string trustedOwner, DateTime submittedAtUtc, ServerLimits serverLimits)
     {
@@ -30,23 +52,34 @@ public static class JobRequestMapper
         SubmitJobRequest request, string? idempotencyKey, Guid jobId, string trustedOwner, DateTime submittedAtUtc, ServerLimits serverLimits)
     {
         ArgumentNullException.ThrowIfNull(request); ArgumentNullException.ThrowIfNull(serverLimits);
-        if (!TryValidateKey(idempotencyKey, out var keyError)) { return new(null, null, keyError); }
+        if (!ValidateCore(request, idempotencyKey, serverLimits.Demand, serverLimits, out var problem, out var effectiveLimits, out var fp, out var err)) { return new(null, null, err); }
+        return new(new JobSubmissionCommand(jobId, idempotencyKey!, fp!.Value, trustedOwner, problem!, effectiveLimits!, submittedAtUtc), fp, null);
+    }
+
+    private static bool ValidateCore(
+        SubmitJobRequest request, string? idempotencyKey, DemandLimits demandLimits, ServerLimits? serverLimits,
+        out CuttingProblem? problem, out EffectiveExecutionLimits? effectiveLimits, out RequestFingerprint? fingerprint, out ApiProblemDetails? error)
+    {
+        problem = null; effectiveLimits = null; fingerprint = null;
+        if (!TryValidateKey(idempotencyKey, out error)) { return false; }
 
         var errors = new List<ApiFieldError>();
         if (!request.SchemaVersion.HasValue) { errors.Add(new("schemaVersion", ApiContractConstants.FieldErrorCodes.Required, "Schema version is required.")); }
         else if (request.SchemaVersion.Value != ApiContractConstants.SchemaVersion) { errors.Add(new("schemaVersion", ApiContractConstants.FieldErrorCodes.UnsupportedSchemaVersion, $"Only schemaVersion {ApiContractConstants.SchemaVersion} is supported.")); }
 
         var unit = ParseUnit(request.Unit, errors);
-        var settings = MapSettings(request.Settings, unit, serverLimits, errors, out var requestedLimits, out var effectiveLimits);
-        var pieces = MapDemand(request.Demand, unit, serverLimits.Demand, errors, out var demandParseOk);
-        var problemResult = settings is not null && demandParseOk ? CuttingProblemFactory.Create(request.Material, request.Profile, settings, pieces, serverLimits.Demand) : null;
+        var settings = MapSettings(request.Settings, unit, serverLimits, errors, out var requestedLimits, out effectiveLimits);
+        var pieces = MapDemand(request.Demand, unit, demandLimits, errors, out var demandParseOk);
+        var problemResult = settings is not null && demandParseOk ? CuttingProblemFactory.Create(request.Material, request.Profile, settings, pieces, demandLimits) : null;
         if (problemResult is { IsSuccess: false }) { foreach (var err in problemResult.Errors) { errors.Add(NormalizeDomainError(err)); } }
-        else if (problemResult is null) { ValidateNamesAndMissingDemand(request.Material, request.Profile, request.Demand, serverLimits.Demand.MaximumDemandRows, errors); }
+        else if (problemResult is null) { ValidateNamesAndMissingDemand(request.Material, request.Profile, request.Demand, demandLimits.MaximumDemandRows, errors); }
 
-        if (errors.Count != 0 || problemResult?.Value is null || effectiveLimits is null) { return new(null, null, JobResponseMapper.CreateProblem(400, ApiContractConstants.ErrorCodes.ValidationFailed, "Validation failed", "One or more request fields are invalid.", errors)); }
+        if (errors.Count != 0 || problemResult?.Value is null || (serverLimits is not null && effectiveLimits is null))
+        { error = JobResponseMapper.CreateProblem(400, ApiContractConstants.ErrorCodes.ValidationFailed, "Validation failed", "One or more request fields are invalid.", errors); return false; }
 
-        var fingerprint = RequestFingerprintCalculator.Compute(problemResult.Value, requestedLimits, ApiContractConstants.SchemaVersion);
-        return new(new JobSubmissionCommand(jobId, idempotencyKey!, fingerprint.Value, trustedOwner, problemResult.Value, effectiveLimits, submittedAtUtc), fingerprint, null);
+        problem = problemResult.Value;
+        fingerprint = RequestFingerprintCalculator.Compute(problem, requestedLimits, ApiContractConstants.SchemaVersion);
+        error = null; return true;
     }
 
     private static bool TryValidateKey(string? idempotencyKey, out ApiProblemDetails? error)
@@ -67,7 +100,7 @@ public static class JobRequestMapper
     }
 
     private static CuttingSettings? MapSettings(
-        JobSettingsRequest? req, LengthUnit? unit, ServerLimits serverLimits, List<ApiFieldError> errors,
+        JobSettingsRequest? req, LengthUnit? unit, ServerLimits? serverLimits, List<ApiFieldError> errors,
         out RequestedExecutionLimits? requestedLimits, out EffectiveExecutionLimits? effectiveLimits)
     {
         requestedLimits = null; effectiveLimits = null;
@@ -87,7 +120,7 @@ public static class JobRequestMapper
     }
 
     private static EffectiveExecutionLimits? ResolveLimits(
-        RequestedExecutionLimitsRequest? req, ServerLimits serverLimits, List<ApiFieldError> errors, out RequestedExecutionLimits? requestedLimits)
+        RequestedExecutionLimitsRequest? req, ServerLimits? serverLimits, List<ApiFieldError> errors, out RequestedExecutionLimits? requestedLimits)
     {
         requestedLimits = null;
         if (req is not null)
@@ -99,6 +132,12 @@ public static class JobRequestMapper
             else if (!hasTime) { errors.Add(new("settings.requestedLimits.executionTime", ApiContractConstants.FieldErrorCodes.InvalidFormat, "Execution time must use invariant hh:mm:ss[.fffffff] format.")); }
             if (!req.CandidateEvaluations.HasValue || !hasTime) { return null; }
             requestedLimits = new RequestedExecutionLimits(req.CandidateEvaluations.Value, time);
+        }
+        if (serverLimits is null)
+        {
+            if (requestedLimits is not null && requestedLimits.CandidateEvaluations <= 0) { errors.Add(new("settings.requestedLimits.candidateEvaluations", ApiContractConstants.FieldErrorCodes.OutOfRange, "Candidate evaluations must be positive.")); }
+            if (requestedLimits is not null && requestedLimits.ExecutionTime <= TimeSpan.Zero) { errors.Add(new("settings.requestedLimits.executionTime", ApiContractConstants.FieldErrorCodes.OutOfRange, "Execution time must be positive.")); }
+            return null;
         }
         var result = EffectiveExecutionLimits.Create(requestedLimits, serverLimits);
         if (result.IsSuccess) { return result.Value; }

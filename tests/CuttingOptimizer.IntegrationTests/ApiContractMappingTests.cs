@@ -195,6 +195,42 @@ public class ApiContractMappingTests
     }
 
     [Fact]
+    public void Replay_identity_extraction_is_unaffected_when_server_ceilings_are_lowered()
+    {
+        var json = """
+        {
+          "schemaVersion": 1, "unit": "mm", "material": "Steel", "profile": "Tube",
+          "settings": {
+            "stockLength": "100", "bladeWidth": "3", "kerfAccountingMode": "ActualCut", "minReusableRemnant": "10",
+            "requestedLimits": { "candidateEvaluations": 1000000, "executionTime": "00:00:10" }
+          },
+          "demand": [
+            { "lineId": "B", "length": "49", "quantity": 1 },
+            { "lineId": "A", "length": "48", "quantity": 1 }
+          ]
+        }
+        """;
+        var utf8 = Encoding.UTF8.GetBytes(json);
+        var higherServer = new ServerLimits(new DemandLimits(10, 100), 1_000_000, TimeSpan.FromSeconds(10));
+        var loweredServer = new ServerLimits(new DemandLimits(1, 1), 500_000, TimeSpan.FromSeconds(5));
+
+        var initialAdmission = JobRequestMapper.ValidateAndMapSubmissionJson(utf8, "replay-key", Guid.NewGuid(), "owner", T0, higherServer);
+        Assert.True(initialAdmission.IsSuccess);
+
+        var identityAfterLowering = JobRequestMapper.TryExtractSubmissionIdentityJson(utf8, "replay-key");
+        Assert.True(identityAfterLowering.IsSuccess);
+        Assert.Equal("replay-key", identityAfterLowering.IdempotencyKey);
+        Assert.Equal(initialAdmission.Command!.RequestFingerprint, identityAfterLowering.Fingerprint!.Value);
+
+        var newAdmissionAfterLowering = JobRequestMapper.ValidateAndMapSubmissionJson(utf8, "new-key", Guid.NewGuid(), "owner", T0, loweredServer);
+        Assert.False(newAdmissionAfterLowering.IsSuccess);
+        Assert.Equal(ApiContractConstants.ErrorCodes.ValidationFailed, newAdmissionAfterLowering.Error!.ErrorCode);
+        Assert.Contains(newAdmissionAfterLowering.Error.Errors, static e => e.Field == "settings.requestedLimits.candidateEvaluations" && e.Code == ApiContractConstants.FieldErrorCodes.LimitExceeded);
+        Assert.Contains(newAdmissionAfterLowering.Error.Errors, static e => e.Field == "settings.requestedLimits.executionTime" && e.Code == ApiContractConstants.FieldErrorCodes.LimitExceeded);
+        Assert.Contains(newAdmissionAfterLowering.Error.Errors, static e => e.Field == "demand" && e.Code == ApiContractConstants.FieldErrorCodes.LimitExceeded);
+    }
+
+    [Fact]
     public void Paging_cursor_codec_and_page_size_enforce_bounds_and_strict_format()
     {
         var cursor = new JobListCursor(T0, Guid.NewGuid());

@@ -9,6 +9,18 @@ namespace CuttingOptimizer.UnitTests;
 public class RequestFingerprintTests
 {
     [Fact]
+    public void Canonical_v1_fixture_matches_pinned_sha256_golden_digest()
+    {
+        const string expectedGoldenDigest = "56f20c822cf18c3fa243f1267a7d265a53e6919fc3e110cb3d0d8c4ac84818e9";
+        var problem = CreateProblem(
+            LengthUnit.Millimeter, "Steel", "Tube", "100", "3", "10", "0", "0",
+            [("B-2", "49", 1), ("A-1", "48", 1)]);
+
+        var fingerprint = RequestFingerprintCalculator.Compute(problem);
+        Assert.Equal(expectedGoldenDigest, fingerprint.Value);
+    }
+
+    [Fact]
     public void Equivalent_decimal_spellings_and_reordered_demand_produce_identical_fingerprints()
     {
         var left = CreateProblem(
