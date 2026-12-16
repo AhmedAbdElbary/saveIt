@@ -1,0 +1,90 @@
+name: GitHub Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - develop
+      - main
+  pull_request:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.403
+      - name: Restore locked dependencies
+        run: dotnet restore CuttingOptimizer.sln --locked-mode
+      - name: Publish standalone Blazor WebAssembly bundle for /saveIt/
+        run: dotnet publish src/CuttingOptimizer.Web.Wasm/CuttingOptimizer.Web.Wasm.csproj --configuration Release --no-restore -p:WasmBaseHref=/saveIt/ --output publish/pages
+      - name: Verify static GitHub Pages bundle layout and subpath serving
+        run: |
+          set -euo pipefail
+          test -f publish/pages/wwwroot/.nojekyll
+          test -f publish/pages/wwwroot/index.html
+          test -f publish/pages/wwwroot/404.html
+          cmp -s publish/pages/wwwroot/index.html publish/pages/wwwroot/404.html
+          grep -q '<base href="/saveIt/" />' publish/pages/wwwroot/index.html
+          js_file=$(find publish/pages/wwwroot/_framework -maxdepth 1 -name 'blazor.webassembly*.js' | head -n 1)
+          test -n "$js_file"
+          js_name=$(basename "$js_file")
+
+          stage_dir=$(mktemp -d)
+          ln -s "$PWD/publish/pages/wwwroot" "$stage_dir/saveIt"
+          python3 -m http.server 8199 --directory "$stage_dir" >/dev/null 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; rm -rf "$stage_dir"' EXIT
+
+          for i in $(seq 1 20); do
+            if curl -fsS "http://127.0.0.1:8199/saveIt/" >/dev/null; then
+              break
+            fi
+            sleep 0.25
+          done
+
+          curl -fsS "http://127.0.0.1:8199/saveIt/" | grep -q '<base href="/saveIt/" />'
+          curl -fsS "http://127.0.0.1:8199/saveIt/404.html" | grep -q '<base href="/saveIt/" />'
+          curl -fsSI "http://127.0.0.1:8199/saveIt/.nojekyll" >/dev/null
+          curl -fsSI "http://127.0.0.1:8199/saveIt/css/app.css" >/dev/null
+          curl -fsSI "http://127.0.0.1:8199/saveIt/_framework/$js_name" >/dev/null
+
+  deploy-pages:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build-and-verify
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.403
+      - name: Restore locked dependencies
+        run: dotnet restore CuttingOptimizer.sln --locked-mode
+      - name: Publish standalone Blazor WebAssembly bundle for /saveIt/
+        run: dotnet publish src/CuttingOptimizer.Web.Wasm/CuttingOptimizer.Web.Wasm.csproj --configuration Release --no-restore -p:WasmBaseHref=/saveIt/ --output publish/pages
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: publish/pages/wwwroot
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

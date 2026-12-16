@@ -24,6 +24,8 @@
     <ProjectReference Include="..\..\src\CuttingOptimizer.Infrastructure\CuttingOptimizer.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\CuttingOptimizer.Web\CuttingOptimizer.Web.csproj" />
     <ProjectReference Include="..\..\src\CuttingOptimizer.Shared\CuttingOptimizer.Shared.csproj" />
+    <ProjectReference Include="..\..\src\CuttingOptimizer.Ui\CuttingOptimizer.Ui.csproj" />
+    <ProjectReference Include="..\..\src\CuttingOptimizer.Web.Wasm\CuttingOptimizer.Web.Wasm.csproj" />
   </ItemGroup>
 
 </Project>

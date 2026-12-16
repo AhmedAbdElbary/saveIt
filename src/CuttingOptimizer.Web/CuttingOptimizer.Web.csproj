@@ -5,6 +5,7 @@
     <ProjectReference Include="..\CuttingOptimizer.Persistence\CuttingOptimizer.Persistence.csproj" />
     <ProjectReference Include="..\CuttingOptimizer.Infrastructure\CuttingOptimizer.Infrastructure.csproj" />
     <ProjectReference Include="..\CuttingOptimizer.Shared\CuttingOptimizer.Shared.csproj" />
+    <ProjectReference Include="..\CuttingOptimizer.Ui\CuttingOptimizer.Ui.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

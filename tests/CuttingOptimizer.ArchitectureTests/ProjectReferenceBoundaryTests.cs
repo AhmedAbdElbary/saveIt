@@ -20,12 +20,24 @@ public class ProjectReferenceBoundaryTests
                 "CuttingOptimizer.Application",
                 "CuttingOptimizer.Domain"
             ],
+            ["CuttingOptimizer.Ui"] =
+            [
+                "CuttingOptimizer.Application",
+                "CuttingOptimizer.Domain"
+            ],
+            ["CuttingOptimizer.Web.Wasm"] =
+            [
+                "CuttingOptimizer.Application",
+                "CuttingOptimizer.Domain",
+                "CuttingOptimizer.Ui"
+            ],
             ["CuttingOptimizer.Web"] =
             [
                 "CuttingOptimizer.Application",
                 "CuttingOptimizer.Persistence",
                 "CuttingOptimizer.Infrastructure",
-                "CuttingOptimizer.Shared"
+                "CuttingOptimizer.Shared",
+                "CuttingOptimizer.Ui"
             ],
             ["CuttingOptimizer.Shared"] = [],
             ["CuttingOptimizer.UnitTests"] =
@@ -47,7 +59,9 @@ public class ProjectReferenceBoundaryTests
                 "CuttingOptimizer.Persistence",
                 "CuttingOptimizer.Infrastructure",
                 "CuttingOptimizer.Web",
-                "CuttingOptimizer.Shared"
+                "CuttingOptimizer.Shared",
+                "CuttingOptimizer.Ui",
+                "CuttingOptimizer.Web.Wasm"
             ]
         };
 

@@ -33,6 +33,13 @@
       },
       "cuttingoptimizer.shared": {
         "type": "Project"
+      },
+      "cuttingoptimizer.ui": {
+        "type": "Project",
+        "dependencies": {
+          "CuttingOptimizer.Application": "[1.0.0, )",
+          "CuttingOptimizer.Domain": "[1.0.0, )"
+        }
       }
     }
   }

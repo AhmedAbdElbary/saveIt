@@ -1,0 +1,19 @@
+<section class="execution-policy-card" aria-labelledby="execution-policy-heading">
+    <h2 id="execution-policy-heading">Browser Execution &amp; Cut-Sheet Policy</h2>
+    <dl class="policy-list">
+        <dt>Demand caps</dt>
+        <dd>@Limits.Demand.MaximumDemandRows rows / @Limits.Demand.MaximumExpandedPieces expanded pieces</dd>
+        <dt>Client search ceiling</dt>
+        <dd>Up to @Limits.MaximumCandidateEvaluations evaluations / @Limits.MaximumExecutionTime.TotalSeconds s with cooperative <code>Task.Yield()</code> checkpoints</dd>
+        <dt>Optimality metadata</dt>
+        <dd><code>OptimalityProven = false</code> (bounded deterministic heuristic)</dd>
+        <dt>Cut-sheet output</dt>
+        <dd>Browser-local print-styled HTML/SVG cut sheet (<code>@@media print</code>)</dd>
+    </dl>
+</section>
+
+@code {
+    /// <summary>Client execution limits bounded by Application ceilings.</summary>
+    [Parameter, EditorRequired]
+    public required ServerLimits Limits { get; set; }
+}
