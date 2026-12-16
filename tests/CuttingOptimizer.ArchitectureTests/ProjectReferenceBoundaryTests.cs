@@ -185,6 +185,132 @@ public class ProjectReferenceBoundaryTests
         }
     }
 
+    [Fact]
+    public void Ui_and_wasm_do_not_declare_or_restore_server_or_database_dependencies()
+    {
+        var root = FindRepositoryRoot();
+
+        foreach (var projectName in new[] { "CuttingOptimizer.Ui", "CuttingOptimizer.Web.Wasm" })
+        {
+            var projectPath = FindProjectFile(root, projectName);
+            var projectDirectory = Path.GetDirectoryName(projectPath)
+                ?? throw new InvalidOperationException($"Project directory not found for {projectName}.");
+            var project = XDocument.Load(projectPath).Root
+                ?? throw new InvalidOperationException($"Project file is empty: {projectPath}.");
+
+            var declaredPackages = project
+                .Descendants()
+                .Where(element => element.Name.LocalName is "PackageReference" or "FrameworkReference")
+                .Select(element => (string?)element.Attribute("Include") ?? string.Empty)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .ToArray();
+
+            var lockPackages = ReadLockFilePackageIds(Path.Combine(projectDirectory, "packages.lock.json"));
+            var assetDependencies = ReadAssetFilePackageAndFrameworkIds(
+                Path.Combine(projectDirectory, "obj", "project.assets.json"));
+
+            var violations = FindProhibitedClientGraphDependencies(
+                projectName,
+                declaredPackages
+                    .Concat(lockPackages)
+                    .Concat(assetDependencies)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray());
+
+            Assert.True(
+                violations.Count == 0,
+                string.Join(Environment.NewLine, violations));
+        }
+
+        var npgsqlViolation = FindProhibitedClientGraphDependencies(
+            "CuttingOptimizer.Web.Wasm",
+            ["Npgsql"]);
+        Assert.Single(npgsqlViolation);
+        Assert.Contains("Npgsql", npgsqlViolation[0], StringComparison.Ordinal);
+
+        var aspNetAppViolation = FindProhibitedClientGraphDependencies(
+            "CuttingOptimizer.Ui",
+            ["Microsoft.AspNetCore.App"]);
+        Assert.Single(aspNetAppViolation);
+        Assert.Contains("Microsoft.AspNetCore.App", aspNetAppViolation[0], StringComparison.Ordinal);
+    }
+
+    private static IReadOnlyList<string> ReadLockFilePackageIds(string lockFilePath)
+    {
+        var ids = new List<string>();
+        using var lockFile = JsonDocument.Parse(File.ReadAllText(lockFilePath));
+        foreach (var framework in lockFile.RootElement
+            .GetProperty("dependencies")
+            .EnumerateObject())
+        {
+            foreach (var dependency in framework.Value.EnumerateObject())
+            {
+                ids.Add(dependency.Name);
+            }
+        }
+
+        return ids;
+    }
+
+    private static IReadOnlyList<string> ReadAssetFilePackageAndFrameworkIds(string assetsFilePath)
+    {
+        var ids = new List<string>();
+        using var assetsFile = JsonDocument.Parse(File.ReadAllText(assetsFilePath));
+
+        foreach (var library in assetsFile.RootElement.GetProperty("libraries").EnumerateObject())
+        {
+            var slashIndex = library.Name.IndexOf('/', StringComparison.Ordinal);
+            ids.Add(slashIndex > 0 ? library.Name[..slashIndex] : library.Name);
+        }
+
+        var projectFrameworks = assetsFile.RootElement
+            .GetProperty("project")
+            .GetProperty("frameworks");
+        foreach (var framework in projectFrameworks.EnumerateObject())
+        {
+            if (!framework.Value.TryGetProperty("frameworkReferences", out var frameworkReferences))
+            {
+                continue;
+            }
+
+            foreach (var frameworkReference in frameworkReferences.EnumerateObject())
+            {
+                ids.Add(frameworkReference.Name);
+            }
+        }
+
+        return ids;
+    }
+
+    private static IReadOnlyList<string> FindProhibitedClientGraphDependencies(
+        string projectName,
+        IReadOnlyList<string> dependencyIds)
+    {
+        var violations = new List<string>();
+        foreach (var dependencyId in dependencyIds)
+        {
+            if (IsProhibitedClientGraphDependency(dependencyId))
+            {
+                violations.Add(
+                    $"Boundary violation: '{projectName}' must not declare or restore '{dependencyId}' (TA-040).");
+            }
+        }
+
+        return violations;
+    }
+
+    private static bool IsProhibitedClientGraphDependency(string dependencyId)
+    {
+        return string.Equals(dependencyId, "Microsoft.AspNetCore.App", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(dependencyId, "Microsoft.AspNetCore", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(dependencyId, "Microsoft.AspNetCore.Components.WebAssembly.Server", StringComparison.OrdinalIgnoreCase)
+            || dependencyId.StartsWith("Microsoft.AspNetCore.Server.", StringComparison.OrdinalIgnoreCase)
+            || dependencyId.StartsWith("Microsoft.AspNetCore.Hosting", StringComparison.OrdinalIgnoreCase)
+            || dependencyId.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(dependencyId, "Npgsql", StringComparison.OrdinalIgnoreCase)
+            || dependencyId.StartsWith("Npgsql.", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string FindProjectFile(string root, string projectName)
     {
         var projectDirectory = projectName.EndsWith("Tests", StringComparison.Ordinal)

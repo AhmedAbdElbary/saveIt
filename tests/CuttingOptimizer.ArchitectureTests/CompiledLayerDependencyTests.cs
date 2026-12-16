@@ -216,6 +216,13 @@ public class CompiledLayerDependencyTests
         Assert.Contains("CuttingOptimizer.Ui", uiAspNetServer[0], StringComparison.Ordinal);
         Assert.Contains("Microsoft.AspNetCore.Server.Kestrel.Core", uiAspNetServer[0], StringComparison.Ordinal);
 
+        var wasmAspNetCore = FindClientHostTechnologyViolations(
+            "CuttingOptimizer.Web.Wasm",
+            ["System.Runtime", "Microsoft.AspNetCore"]);
+        Assert.Single(wasmAspNetCore);
+        Assert.Contains("CuttingOptimizer.Web.Wasm", wasmAspNetCore[0], StringComparison.Ordinal);
+        Assert.Contains("Microsoft.AspNetCore", wasmAspNetCore[0], StringComparison.Ordinal);
+
         var wasmServerHost = FindClientHostTechnologyViolations(
             "CuttingOptimizer.Web.Wasm",
             ["System.Runtime", "Microsoft.AspNetCore.Components.WebAssembly.Server"]);
@@ -328,7 +335,8 @@ public class CompiledLayerDependencyTests
 
     private static bool IsAspNetCoreServerHostingAssembly(string assemblyName)
     {
-        return string.Equals(assemblyName, "Microsoft.AspNetCore.App", StringComparison.Ordinal)
+        return string.Equals(assemblyName, "Microsoft.AspNetCore", StringComparison.Ordinal)
+            || string.Equals(assemblyName, "Microsoft.AspNetCore.App", StringComparison.Ordinal)
             || assemblyName.StartsWith("Microsoft.AspNetCore.Hosting", StringComparison.Ordinal)
             || assemblyName.StartsWith("Microsoft.AspNetCore.Server.", StringComparison.Ordinal)
             || assemblyName.StartsWith("Microsoft.AspNetCore.Mvc", StringComparison.Ordinal)

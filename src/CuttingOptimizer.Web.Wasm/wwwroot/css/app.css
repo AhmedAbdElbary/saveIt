@@ -72,10 +72,15 @@ html, body {
 }
 
 #blazor-error-ui .dismiss {
+    background: none;
+    border: 0;
+    color: inherit;
     cursor: pointer;
+    font: inherit;
+    padding: 0.25rem 0.5rem;
     position: absolute;
     right: 0.75rem;
-    top: 0.5rem;
+    top: 0.35rem;
 }
 
 @media print {

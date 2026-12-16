@@ -33,33 +33,7 @@ public class WasmStaticPublishSmokeTests
             await using var server = await StartStaticHostAsync(wwwroot, "/saveIt");
             using var client = server.GetTestClient();
 
-            var rootResponse = await client.GetAsync("/saveIt/");
-            Assert.Equal(HttpStatusCode.OK, rootResponse.StatusCode);
-            var indexHtml = await rootResponse.Content.ReadAsStringAsync();
-            Assert.Contains("<base href=\"/saveIt/\" />", indexHtml, StringComparison.Ordinal);
-
-            var noJekyllResponse = await client.GetAsync("/saveIt/.nojekyll");
-            Assert.Equal(HttpStatusCode.OK, noJekyllResponse.StatusCode);
-
-            var deepLinkResponse = await client.GetAsync("/saveIt/nonexistent/deep-link");
-            Assert.Equal(HttpStatusCode.NotFound, deepLinkResponse.StatusCode);
-            var deepLinkHtml = await deepLinkResponse.Content.ReadAsStringAsync();
-            Assert.Equal(indexHtml, deepLinkHtml);
-
-            foreach (Match match in AssetReferencePattern.Matches(indexHtml))
-            {
-                var assetRef = match.Groups[1].Value;
-                if (string.IsNullOrWhiteSpace(assetRef) || assetRef == "." || assetRef == "/saveIt/")
-                {
-                    continue;
-                }
-
-                var assetUrl = assetRef.StartsWith("/", StringComparison.Ordinal)
-                    ? assetRef
-                    : $"/saveIt/{assetRef}";
-                using var assetResponse = await client.GetAsync(assetUrl);
-                Assert.Equal(HttpStatusCode.OK, assetResponse.StatusCode);
-            }
+            await AssertStaticHostServesBundleAsync(client, wwwroot, "/saveIt");
         }
         finally
         {
@@ -83,14 +57,71 @@ public class WasmStaticPublishSmokeTests
             await using var server = await StartStaticHostAsync(wwwroot, pathBase: null);
             using var client = server.GetTestClient();
 
-            var rootResponse = await client.GetAsync("/");
-            Assert.Equal(HttpStatusCode.OK, rootResponse.StatusCode);
-            var indexHtml = await rootResponse.Content.ReadAsStringAsync();
-            Assert.Contains("<base href=\"/\" />", indexHtml, StringComparison.Ordinal);
+            await AssertStaticHostServesBundleAsync(client, wwwroot, pathBase: string.Empty);
         }
         finally
         {
             DeleteTempDirectory(publishDir);
+        }
+    }
+
+    private static async Task AssertStaticHostServesBundleAsync(
+        HttpClient client,
+        string wwwroot,
+        string pathBase)
+    {
+        var baseHref = string.IsNullOrEmpty(pathBase) ? "/" : $"{pathBase}/";
+        var rootResponse = await client.GetAsync(baseHref);
+        Assert.Equal(HttpStatusCode.OK, rootResponse.StatusCode);
+        var indexHtml = await rootResponse.Content.ReadAsStringAsync();
+        Assert.Contains($"<base href=\"{baseHref}\" />", indexHtml, StringComparison.Ordinal);
+
+        var noJekyllResponse = await client.GetAsync($"{baseHref}.nojekyll");
+        Assert.Equal(HttpStatusCode.OK, noJekyllResponse.StatusCode);
+
+        var deepLinkResponse = await client.GetAsync($"{baseHref}nonexistent/deep-link");
+        Assert.Equal(HttpStatusCode.NotFound, deepLinkResponse.StatusCode);
+        var deepLinkHtml = await deepLinkResponse.Content.ReadAsStringAsync();
+        Assert.Equal(indexHtml, deepLinkHtml);
+
+        foreach (Match match in AssetReferencePattern.Matches(indexHtml))
+        {
+            var assetRef = match.Groups[1].Value;
+            if (string.IsNullOrWhiteSpace(assetRef) || assetRef == "." || assetRef == baseHref)
+            {
+                continue;
+            }
+
+            var assetUrl = assetRef.StartsWith("/", StringComparison.Ordinal)
+                ? assetRef
+                : $"{baseHref}{assetRef}";
+            using var assetResponse = await client.GetAsync(assetUrl);
+            Assert.True(
+                assetResponse.StatusCode == HttpStatusCode.OK,
+                $"Expected 200 OK for '{assetUrl}' but got {assetResponse.StatusCode}.");
+        }
+
+        var frameworkDir = Path.Combine(wwwroot, "_framework");
+        var frameworkFiles = Directory
+            .EnumerateFiles(frameworkDir)
+            .Select(Path.GetFileName)
+            .Where(name => !string.IsNullOrEmpty(name)
+                && !name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase)
+                && !name.EndsWith(".br", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        Assert.Contains(frameworkFiles, name => name!.StartsWith("CuttingOptimizer.Domain.", StringComparison.Ordinal) && name.EndsWith(".wasm", StringComparison.Ordinal));
+        Assert.Contains(frameworkFiles, name => name!.StartsWith("CuttingOptimizer.Application.", StringComparison.Ordinal) && name.EndsWith(".wasm", StringComparison.Ordinal));
+        Assert.Contains(frameworkFiles, name => name!.StartsWith("CuttingOptimizer.Ui.", StringComparison.Ordinal) && name.EndsWith(".wasm", StringComparison.Ordinal));
+        Assert.Contains(frameworkFiles, name => name!.StartsWith("CuttingOptimizer.Web.Wasm.", StringComparison.Ordinal) && name.EndsWith(".wasm", StringComparison.Ordinal));
+
+        foreach (var fileName in frameworkFiles)
+        {
+            var frameworkUrl = $"{baseHref}_framework/{fileName}";
+            using var assetResponse = await client.GetAsync(frameworkUrl);
+            Assert.True(
+                assetResponse.StatusCode == HttpStatusCode.OK,
+                $"Expected 200 OK for boot asset '{frameworkUrl}' but got {assetResponse.StatusCode}.");
         }
     }
 
