@@ -2,8 +2,9 @@
 
 **Issue:** [#40 — Repo Setup and branch policy](https://github.com/AhmedAbdElbary/saveIt/issues/40)
 **Primary scope:** Documentation (`scope:docs`)
-**Status:** Policy and templates implemented in this branch; GitHub availability
-and review enforcement depend on merge/configuration.
+**Status:** Policy and templates merged to `main` (PR #47) and present on
+`develop`; Issue #40 closed. GitHub branch protection and ruleset enforcement
+remain deferred due to private-repository HTTP 403 plan restrictions.
 
 ## Outcome
 
@@ -52,10 +53,15 @@ work only; it does not implement application features.
 ## GitHub enforcement status
 
 The repository is private. During planning, the GitHub rulesets API returned a
-plan restriction and branch-protection reads returned 404. Therefore this plan
-documents the intended review policy but does not assert that GitHub currently
-enforces it. Configure enforcement as a separate follow-up when supported and
-authorized; do not change repository visibility or plan as part of this work.
+plan restriction and branch-protection reads returned 404; subsequent live
+checks on `rulesets`, `branches/main/protection`, and
+`branches/develop/protection` return HTTP 403 (`Upgrade to GitHub Pro or make
+this repository public to enable this feature.`), leaving `main` and `develop`
+unprotected on GitHub. Therefore this plan documents the intended review policy
+and explicitly keeps GitHub branch protection and ruleset enforcement deferred
+rather than asserting that GitHub currently enforces it. Configure enforcement
+as a separate follow-up when supported and authorized; do not change repository
+visibility or plan as part of this work.
 
 ## Assumptions
 
@@ -75,38 +81,38 @@ evidence, not an assumption that protection is active.
 
 ## Acceptance criteria
 
-- [ ] The policy distinguishes `main` and `develop` from per-issue
+- [x] The policy distinguishes `main` and `develop` from per-issue
   `feature`/`bug`/`hotfix` branches.
-- [ ] The branch format is
+- [x] The branch format is
   `<feature|bug|hotfix>/<issue-number>-<short-slug>`, with no more than four
   hyphen-separated words in the slug.
-- [ ] Feature and bug-fix branches start from and merge into `develop`;
+- [x] Feature and bug-fix branches start from and merge into `develop`;
   `develop` is promoted to `main`.
-- [ ] Hotfix branches start from and merge into `main`, then updated `main` is
+- [x] Hotfix branches start from and merge into `main`, then updated `main` is
   merged back into `develop`.
-- [ ] PRs targeting `develop` or `main` require human approval; reviewer
+- [x] PRs targeting `develop` or `main` require human approval; reviewer
   selection belongs to the PR author; Copilot review is requested but
   non-blocking.
-- [ ] After it is merged to the default branch, GitHub offers the Markdown
+- [x] After it is merged to the default branch, GitHub offers the Markdown
   issue template when creating an issue, with a clear title and description.
-- [ ] The issue template prompts for one outcome and why it matters; exactly
+- [x] The issue template prompts for one outcome and why it matters; exactly
   one primary `scope:*`, genuinely affected secondary scopes, owned surfaces,
   and exclusions.
-- [ ] It asks for approved context and accessible references, direct blockers
+- [x] It asks for approved context and accessible references, direct blockers
   and entry conditions, scoped decisions and approval stop conditions, and
   assumption-register IDs or `Assumptions: None identified`.
-- [ ] It prompts for bounded execution chunks; objective, stage-testable
+- [x] It prompts for bounded execution chunks; objective, stage-testable
   acceptance checkboxes including failure/negative cases; focused verification;
   reviewer considerations; and a truthful handoff.
-- [ ] It works across phases and accounts for feature, decision, and
+- [x] It works across phases and accounts for feature, decision, and
   verification ticket expectations; it requires actual issue links and does
   not invent references/defaults or depend on hidden chat context.
-- [ ] Writing an issue does not imply authorization to implement or publish.
-- [ ] After it is merged to the default branch, GitHub offers the PR template;
+- [x] Writing an issue does not imply authorization to implement or publish.
+- [x] After it is merged to the default branch, GitHub offers the PR template;
   it captures the linked issue, scope/change summary, verification evidence,
   deployment risks, work intentionally not done, and reviewer considerations.
-- [ ] Documentation does not claim that GitHub protections are configured.
-- [ ] No application code, visibility change, or plan change is included.
+- [x] Documentation does not claim that GitHub protections are configured.
+- [x] No application code, visibility change, or plan change is included.
 
 ## Verification
 
