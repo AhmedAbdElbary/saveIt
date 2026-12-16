@@ -84,7 +84,7 @@ public sealed record JobResultResponse(
 
 /// <summary>Per-attempt execution audit row preserving unknown execution evidence honestly.</summary>
 public sealed record JobAttemptAuditResponse(
-    [property: JsonPropertyName("attemptId")] Guid AttemptId, [property: JsonPropertyName("attemptNumber")] int AttemptNumber, [property: JsonPropertyName("fenceToken")] long FenceToken,
+    [property: JsonPropertyName("attemptId")] Guid AttemptId, [property: JsonPropertyName("attemptNumber")] int AttemptNumber,
     [property: JsonPropertyName("status")] string Status, [property: JsonPropertyName("executionEvidence")] string ExecutionEvidence, [property: JsonPropertyName("claimedAtUtc")] DateTime ClaimedAtUtc,
     [property: JsonPropertyName("startedAtUtc")] DateTime? StartedAtUtc, [property: JsonPropertyName("closedAtUtc")] DateTime? ClosedAtUtc, [property: JsonPropertyName("executionDuration")] string? ExecutionDuration,
     [property: JsonPropertyName("rawSolverTerminationReason")] string? RawSolverTerminationReason, [property: JsonPropertyName("algorithmName")] string? AlgorithmName,

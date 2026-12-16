@@ -53,24 +53,19 @@ public static class ApiJsonSerialization
         var rootChecked = false;
         while (reader.Read())
         {
-            if (!rootChecked)
-            {
-                rootChecked = true;
-                if (reader.TokenType != JsonTokenType.StartObject) { error = InvalidJson("Request body must be a JSON object."); return true; }
-            }
+            if (!rootChecked) { rootChecked = true; if (reader.TokenType != JsonTokenType.StartObject) { error = InvalidJson("Request body must be a JSON object."); return true; } }
             switch (reader.TokenType)
             {
                 case JsonTokenType.StartObject: frames.Push((true, new HashSet<string>(StringComparer.Ordinal), ResolveChildPath(frames, ref pendingProperty), 0)); break;
                 case JsonTokenType.StartArray: frames.Push((false, null, ResolveChildPath(frames, ref pendingProperty), 0)); break;
                 case JsonTokenType.EndObject or JsonTokenType.EndArray: frames.Pop(); break;
                 case JsonTokenType.PropertyName:
-                    var name = reader.GetString() ?? string.Empty; var current = frames.Peek();
+                    string name;
+                    try { name = reader.GetString() ?? string.Empty; }
+                    catch (InvalidOperationException) { error = InvalidJson("Request payload contains invalid Unicode text."); return true; }
+                    var current = frames.Peek();
                     var propPath = string.IsNullOrEmpty(current.Path) ? name : $"{current.Path}.{name}";
-                    if (!current.Keys!.Add(name))
-                    {
-                        error = InvalidJson("Duplicate JSON properties are not permitted.", [new ApiFieldError(propPath, ApiContractConstants.FieldErrorCodes.DuplicateProperty, "Duplicate JSON property is not permitted.")]);
-                        return true;
-                    }
+                    if (!current.Keys!.Add(name)) { error = InvalidJson("Duplicate JSON properties are not permitted.", [new ApiFieldError(propPath, ApiContractConstants.FieldErrorCodes.DuplicateProperty, "Duplicate JSON property is not permitted.")]); return true; }
                     pendingProperty = name; break;
                 case JsonTokenType.Null:
                     var nullPath = ResolveChildPath(frames, ref pendingProperty);

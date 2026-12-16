@@ -167,6 +167,34 @@ public class ApiContractMappingTests
     }
 
     [Fact]
+    public void Minimal_request_round_trips_and_noncanonical_enums_and_invalid_surrogates_are_rejected()
+    {
+        // Omitted optional settings must serialize without explicit nulls so the minimal DTO round-trips.
+        var minimal = new SubmitJobRequest(1, "mm", "Steel", "Tube",
+            new JobSettingsRequest("100", "3", "ActualCut", null, null, null, "10", null),
+            [new DemandRowRequest("A", "48", 1)]);
+        var minimalJson = ApiJsonSerialization.Serialize(minimal);
+        Assert.DoesNotContain("startTrim", minimalJson);
+        Assert.DoesNotContain("objective", minimalJson);
+        var roundTrip = JobRequestMapper.ValidateAndMapSubmissionJson(
+            Encoding.UTF8.GetBytes(minimalJson), "k1", Guid.NewGuid(), "owner", T0, ServerLimits.Default);
+        Assert.True(roundTrip.IsSuccess);
+
+        foreach (var badKerf in new[] { " 1", "ActualCut,ConservativePerPiece", "actualcut", "1" })
+        {
+            var req = minimal with { Settings = minimal.Settings! with { KerfAccountingMode = badKerf } };
+            var mapped = JobRequestMapper.ValidateAndMapSubmission(req, "k1", Guid.NewGuid(), "owner", T0, ServerLimits.Default);
+            Assert.False(mapped.IsSuccess);
+            Assert.Contains(mapped.Error!.Errors, static e => e.Field == "settings.kerfAccountingMode" && e.Code == ApiContractConstants.FieldErrorCodes.UnsupportedEnumValue);
+        }
+
+        var surrogate = Encoding.UTF8.GetBytes("{\"\\uDEAD\":0}");
+        var badUnicode = JobRequestMapper.ValidateAndMapSubmissionJson(surrogate, "k1", Guid.NewGuid(), "owner", T0, ServerLimits.Default);
+        Assert.False(badUnicode.IsSuccess);
+        Assert.Equal(ApiContractConstants.ErrorCodes.InvalidJson, badUnicode.Error!.ErrorCode);
+    }
+
+    [Fact]
     public void Paging_cursor_codec_and_page_size_enforce_bounds_and_strict_format()
     {
         var cursor = new JobListCursor(T0, Guid.NewGuid());
@@ -303,5 +331,6 @@ public class ApiContractMappingTests
         Assert.Null(auditDto.Attempts[2].ExecutionDuration);
         Assert.Null(auditDto.Attempts[2].AlgorithmName);
         Assert.Null(auditDto.Attempts[2].AlgorithmVersion);
+        Assert.DoesNotContain("fenceToken", ApiJsonSerialization.Serialize(auditDto), StringComparison.OrdinalIgnoreCase);
     }
 }

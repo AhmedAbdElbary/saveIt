@@ -135,7 +135,7 @@ public static class JobRequestMapper
     {
         value = default;
         if (string.IsNullOrWhiteSpace(text)) { errors.Add(new(field, required ? ApiContractConstants.FieldErrorCodes.Required : ApiContractConstants.FieldErrorCodes.UnsupportedEnumValue, "Value is required.")); return false; }
-        if ((text[0] is >= '0' and <= '9' or '-' or '+') || !Enum.TryParse(text, ignoreCase: false, out value) || !Enum.IsDefined(value))
+        if ((text[0] is >= '0' and <= '9' or '-' or '+') || !Enum.TryParse(text, ignoreCase: false, out value) || !Enum.IsDefined(value) || !string.Equals(value.ToString(), text, StringComparison.Ordinal))
             { errors.Add(new(field, ApiContractConstants.FieldErrorCodes.UnsupportedEnumValue, $"Unsupported value '{text}'.")); return false; }
         return true;
     }

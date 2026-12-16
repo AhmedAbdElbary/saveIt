@@ -78,7 +78,7 @@ public static class JobResponseMapper
         ArgumentNullException.ThrowIfNull(audit);
         var limits = new EffectiveExecutionLimitsResponse(audit.EffectiveLimits.CandidateEvaluations, audit.EffectiveLimits.ExecutionTime.ToString("c", CultureInfo.InvariantCulture));
         var attempts = Array.AsReadOnly(audit.Attempts.Select(static a => new JobAttemptAuditResponse(
-            a.AttemptId, a.AttemptNumber, a.FenceToken, a.Status.ToString(), a.ExecutionEvidence.ToString(), a.ClaimedAtUtc, a.StartedAtUtc, a.ClosedAtUtc,
+            a.AttemptId, a.AttemptNumber, a.Status.ToString(), a.ExecutionEvidence.ToString(), a.ClaimedAtUtc, a.StartedAtUtc, a.ClosedAtUtc,
             a.ExecutionDuration?.ToString("c", CultureInfo.InvariantCulture), a.RawSolverTerminationReason?.ToString(), a.AlgorithmName, a.AlgorithmVersion, a.FailureDetail)).ToArray());
         return new JobUsageAuditResponse(ApiContractConstants.SchemaVersion, audit.JobId, audit.IsUsageEligible, audit.InitialStartCommittedAtUtc, audit.TrustedOwner, audit.ExpandedPieceCount,
             audit.Status.ToString(), audit.CommittedTerminationReason?.ToString(), audit.RawSolverTerminationReason?.ToString(), audit.FailureReason?.ToString(),

@@ -12,11 +12,11 @@ public sealed record JobSettingsRequest(
     [property: JsonPropertyName("stockLength")] string? StockLength,
     [property: JsonPropertyName("bladeWidth")] string? BladeWidth,
     [property: JsonPropertyName("kerfAccountingMode")] string? KerfAccountingMode,
-    [property: JsonPropertyName("actualCutBoundaryPolicy")] string? ActualCutBoundaryPolicy,
-    [property: JsonPropertyName("startTrim")] string? StartTrim,
-    [property: JsonPropertyName("endTrim")] string? EndTrim,
+    [property: JsonPropertyName("actualCutBoundaryPolicy"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ActualCutBoundaryPolicy,
+    [property: JsonPropertyName("startTrim"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StartTrim,
+    [property: JsonPropertyName("endTrim"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EndTrim,
     [property: JsonPropertyName("minReusableRemnant")] string? MinReusableRemnant,
-    [property: JsonPropertyName("objective")] string? Objective,
+    [property: JsonPropertyName("objective"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Objective,
     [property: JsonPropertyName("requestedLimits")] RequestedExecutionLimitsRequest? RequestedLimits = null);
 
 /// <summary>Single demanded piece line item in a job submission request.</summary>
