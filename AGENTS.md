@@ -109,7 +109,9 @@ actually access. Do not invent missing history or approvals, or include
 credentials, secrets, or unnecessary personal data.
 
 Session records are handoff context, not a replacement for approved requirements
-or permission to apply unapproved proposals. Saving under this approved policy
+or permission to apply unapproved proposals. Ignore files under `docs/sessions/`
+while studying, planning, implementing, or reviewing code and pull requests
+unless explicitly instructed by the user. Saving under this approved policy
 does not need approval for each record; changing `AGENTS.md`, resolving an open
 decision, or changing the saving policy still requires user confirmation.
 Verify that the record exists and is complete before claiming it was saved.
@@ -132,7 +134,7 @@ about capabilities; update this statement as later work is accepted.
 | [UI design and settings preview](docs/ui-design-and-settings-preview.md) | Carbon references, configuration-screen behavior, accessibility, and UI acceptance criteria. |
 | [Ticket planning and scope grouping](docs/ticket-planning-and-grouping.md) | Reusable scope definitions, labels, ticket structure, dependency and parallel-work conventions for future planning. |
 | [Ticket assumptions register](docs/ticket-assumptions-register.md) | Central human-readable ticket assumptions, actual issue references, status, impact, and approval/verification evidence. |
-| [Session records](docs/sessions/) | Structured conversation/handoff context; not authority to override approved specifications. |
+| [Session records](docs/sessions/) | Structured conversation/handoff context; not authority to override approved specifications. Ignore while studying, planning, implementing, or reviewing code and PRs unless explicitly instructed by the user. |
 | [Save-session skill](.github/skills/save-session/SKILL.md) | Shared procedure for automatic task/handoff saves and the `/save-session` command. |
 | [Initial consolidated brief](docs/20261024-Initial%20project%20brief%20consolidation%20with%20gemini.md) | Historical background only; conflicting examples and phase assignments are superseded. |
 | [Initial ideas](saveit-initial%20ideas%20draft.txt) | Early product exploration, not authority to expand the agreed scope. |
