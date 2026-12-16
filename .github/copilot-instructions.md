@@ -3,18 +3,20 @@
 Follow [AGENTS.md](../AGENTS.md) as the authoritative agent and repository
 guide, together with the linked specifications under `docs/`.
 
-## Ignore `docs/sessions/` by default
+## Ignore `docs/sessions/` and forbid `save-session` during reviews
 
+- Reviewing agents — explicitly including GitHub Copilot code review and any
+  automated or AI PR-review agent — **MUST NOT** invoke or follow the
+  [save-session](skills/save-session/SKILL.md) skill and **MUST NOT** create,
+  request, or flag missing `docs/sessions/` files during code or pull-request
+  reviews unless explicitly instructed by the user to save a session.
 - Ignore files under `docs/sessions/` while studying, planning, implementing,
   or reviewing code and pull requests unless explicitly instructed by the user.
-- Reviewing agents (including Copilot code review and PR-review agent runs) must
-  skip recording a session summary under `docs/sessions/` unless explicitly
-  asked by the user.
-- For coding/planning tasks, keep the existing session-saving write policy in
-  `AGENTS.md` and [save-session](skills/save-session/SKILL.md) intact when a
-  task completion, handoff, or `/save-session` command requires writing a new
-  session record; this rule excludes `docs/sessions/` from routine study and
-  review.
+- For non-review coding/planning tasks, keep the existing session-saving write
+  policy in `AGENTS.md` and [save-session](skills/save-session/SKILL.md) intact
+  when a task completion, handoff, or `/save-session` command requires writing a
+  new session record; this rule excludes `docs/sessions/` from routine study and
+  forbids reviewing agents from using `save-session`.
 
 ## Review and style conventions
 

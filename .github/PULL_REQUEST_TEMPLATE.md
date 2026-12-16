@@ -38,6 +38,8 @@ evidence to review.
   other than the author; a human approval is required before merge.
 - Request Copilot review as non-blocking additional feedback; it does not
   replace human approval.
-- Reviewers and reviewing agents (including Copilot review) must ignore
-  `docs/sessions/` while reviewing pull requests unless explicitly instructed
-  by the user.
+- Reviewers and reviewing agents — explicitly including GitHub Copilot code
+  review and any automated or AI PR-review agent — **MUST NOT** invoke or follow
+  the `save-session` skill, **MUST** ignore `docs/sessions/` while reviewing
+  pull requests, and **MUST NOT** create, request, or flag missing
+  `docs/sessions/` files unless explicitly instructed by the user.
