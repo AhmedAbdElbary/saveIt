@@ -186,6 +186,53 @@ Status: **Approved requirement**, not a new unresolved assumption.
   text/identity approval and invalid TA-015 feasibility assumption remain intact.
   Guide synchronization was confirmed in the 2026-12-15 readiness review.
 
+## TA-012 contract and approval evidence
+
+Owner: [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12);
+affected tickets: [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17),
+[P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20),
+[P1-16 / #15](https://github.com/AhmedAbdElbary/saveIt/issues/15),
+[P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24),
+[P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11),
+[P1-36 / #39](https://github.com/AhmedAbdElbary/saveIt/issues/39).
+
+- Approval evidence: User explicitly approved the TA-012 specification and its
+  implementation plan on 2026-12-16 at 11:17 UTC for
+  [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12).
+- Public states and sub-state representations: Retain the exact 6 public states
+  (`Queued`, `Running`, `Succeeded`, `Failed`, `Cancelled`, `TimedOut`).
+  Retry-pending jobs remain `Queued` with `ActiveAttemptId == null`,
+  `AttemptCount` in `1..2`, `NextAttemptAtUtc != null` (`1s` then `5s`
+  infrastructure backoff), and `IsUsageEligible` preserved from
+  `InitialStartCommittedAtUtc != null`. Claimed-but-unstarted jobs remain
+  `Queued` (transitioning to `Running` only when `CommitComputationStart`
+  commits) with `ActiveAttemptId != null`, incremented `FenceToken`, active
+  30s `LeaseExpiresAtUtc`, `AttemptStatus.Claimed`, and `StartedAtUtc == null`,
+  leaving `IsUsageEligible` unchanged until start commits.
+- No-live-lease finalizer ownership: A job has no live lease when
+  `ActiveAttemptId == null` or `LeaseExpiresAtUtc <= utcNow`. Cancellation
+  without a live lease converges atomically via immediate transaction
+  finalization in `IJobCancellationPort` or worker poll recovery via
+  `IJobRecoveryPort.TryFinalizeLeaseFreeInterruptionAsync`, incrementing
+  `FenceToken`, closing any expired attempt honestly without inventing an
+  attempt or execution duration, preserving `IsUsageEligible`, and never
+  claiming another solver attempt.
+- State/evidence and failure vocabulary: Separate `RawSolverTerminationReason?`
+  from `CommittedTerminationReason`, track `SolverExecutionEvidence`
+  (`NotStarted`, `Unknown`, `Executed`) with null `ExecutionDuration` when
+  not `Executed`, preserve immutable problem/limit/owner/expanded-count/
+  algorithm snapshots, and define `JobFailureReason` (`SolverFailed`,
+  `WorkBudgetExhaustedWithoutPlan`, `InvalidCandidatePlan`,
+  `InfrastructureRetriesExhausted`, `ValidationBudgetExhausted`).
+- Segregated atomic ports: `IJobSubmissionPort`, `IJobExecutionLeasePort`,
+  `IJobCancellationPort`, `IJobFinalizationPort`, `IJobRecoveryPort`, and
+  `IJobQueryPort` in `CuttingOptimizer.Application.Jobs` express atomic
+  capabilities without fake unimplemented methods in downstream adapters.
+- Follow-through: Application lifecycle contracts, segregated ports, and
+  focused `JobLifecycleTests` unit tests cover these rules; SQL predicates
+  (TA-016), validation/finalization expiry policy (TA-017), and recovery
+  classification mechanics (TA-018) remain with their owning tickets.
+
 ## Execution clarifications approved 2026-12-15
 
 The user explicitly approved these decisions individually during the ticket
@@ -234,7 +281,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-009 | [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34) | Candidate-evaluation counting, seed accounting, move enumeration, and cancellation checkpoints are completely specified by the numeric budget. | Pending approval | Approve the deterministic work unit/order/checkpoint schedule; define testable exhaustion before and after a complete incumbent. |
 | TA-010 | [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11); [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24) | Paging cursors/defaults/caps, exact response envelopes, key limits, and machine-error vocabulary are fully frozen. | Pending approval | Settle only the remaining details within the already approved API baseline; do not reopen approved resource/status semantics. |
 | TA-011 | [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19) | Job/attempt/usage mappings can be implemented before their underlying state/evidence contracts exist. | Invalid assumption | Correct contract ownership/dependencies or defer those mappings to their owner; demonstrate compiling interfaces without invented sibling types. |
-| TA-012 | [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12); [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20), [P1-16 / #15](https://github.com/AhmedAbdElbary/saveIt/issues/15), [P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24) | Retry-pending and claimed-but-not-started jobs need no explicit representation/convergence rule. | Pending approval | Specify their representation and finalizer owner while preserving already approved eligibility and cancellation rules. Include no-live-lease cancellation and pre-start claim-crash cases. |
+| TA-012 | [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12); [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20), [P1-16 / #15](https://github.com/AhmedAbdElbary/saveIt/issues/15), [P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24) | Retry-pending and claimed-but-not-started jobs need no explicit representation/convergence rule. | Approved | User approved the TA-012 lifecycle specification on 2026-12-16 at 11:17 UTC for [#12](https://github.com/AhmedAbdElbary/saveIt/issues/12). See [TA-012 contract and approval evidence](#ta-012-contract-and-approval-evidence). |
 | TA-013 | [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14); [P1-12 / #18](https://github.com/AhmedAbdElbary/saveIt/issues/18), [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20) | Relational/JSONB layout, indexes, query adapters, and shared test seeding are implied by an EF migration. | Pending approval | Define storage/query ownership and needed indexes/seed helpers; map approved immutable result/usage contracts without fake implementations. |
 | TA-014 | [P1-11 / #13](https://github.com/AhmedAbdElbary/saveIt/issues/13) | Integration fixture lifetime/isolation and local PostgreSQL setup are already implemented. | Pending verification | Verify the actual checkout; implement isolated PostgreSQL 18 fixtures and assign local-development startup configuration an explicit owner. |
 | TA-015 | [P1-12 / #18](https://github.com/AhmedAbdElbary/saveIt/issues/18); [P1-03 / #6](https://github.com/AhmedAbdElbary/saveIt/issues/6), [P1-04 / #9](https://github.com/AhmedAbdElbary/saveIt/issues/9) | Structural validation alone proves a piece fits a fresh bar under the selected kerf policy. | Invalid assumption | Compose structural validation with shared fresh-bar accounting. Test 99 on 100 with 3 kerf/full policy and conservative 100 on 100 before acceptance, with no job/eligibility. |
