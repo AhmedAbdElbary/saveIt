@@ -42,7 +42,8 @@ public sealed class ApiBoundaryValidation
         {
             try
             {
-                if (ValidateByteLimit(stream.Length) is { } lengthError) { return new(null, lengthError); }
+                var remainingBytes = Math.Max(0, stream.Length - stream.Position);
+                if (ValidateByteLimit(remainingBytes) is { } lengthError) { return new(null, lengthError); }
             }
             catch (NotSupportedException) { }
         }

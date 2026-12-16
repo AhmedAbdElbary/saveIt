@@ -321,6 +321,28 @@ public class HttpBoundaryTests
             AssertProblemEnvelope(streamOverResult.Error!, 413, ApiContractConstants.ErrorCodes.PayloadTooLarge);
         }
 
+        var prefixedExact = new byte[1 + exactBytes.Length];
+        prefixedExact[0] = (byte)' ';
+        Buffer.BlockCopy(exactBytes, 0, prefixedExact, 1, exactBytes.Length);
+        await using (var seekExactStream = new MemoryStream(prefixedExact, writable: false))
+        {
+            seekExactStream.Position = 1;
+            var readExact = await validator.ReadBoundedUtf8Async(seekExactStream);
+            Assert.True(readExact.IsSuccess);
+            Assert.Equal(ApiContractConstants.MaxRequestBodyBytes, readExact.Value!.Length);
+        }
+
+        var prefixedOver = new byte[1 + overBytes.Length];
+        prefixedOver[0] = (byte)' ';
+        Buffer.BlockCopy(overBytes, 0, prefixedOver, 1, overBytes.Length);
+        await using (var seekOverStream = new MemoryStream(prefixedOver, writable: false))
+        {
+            seekOverStream.Position = 1;
+            var readOver = await validator.ReadBoundedUtf8Async(seekOverStream);
+            Assert.False(readOver.IsSuccess);
+            AssertProblemEnvelope(readOver.Error!, 413, ApiContractConstants.ErrorCodes.PayloadTooLarge);
+        }
+
         var validMapped = validator.ValidateJobSubmission(
             Encoding.UTF8.GetBytes(ValidSubmitTemplate), "key-nonhttp-ok", Guid.NewGuid(), DateTime.UtcNow);
         Assert.True(validMapped.IsSuccess);
