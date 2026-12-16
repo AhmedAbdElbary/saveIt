@@ -26,7 +26,7 @@ public sealed class JobAttemptAudit(
     public DateTime? StartedAtUtc { get; } = JobContractGuards.RequireOptionalUtc(startedAtUtc, nameof(startedAtUtc));
     public DateTime? ClosedAtUtc { get; } = JobContractGuards.RequireOptionalUtc(closedAtUtc, nameof(closedAtUtc));
     public SolverExecutionEvidence ExecutionEvidence { get; } =
-        JobContractGuards.ValidateAttemptEvidence(startedAtUtc.HasValue, executionEvidence, executionDuration);
+        JobContractGuards.ValidateAttemptEvidence(startedAtUtc.HasValue, executionEvidence, executionDuration, rawSolverTerminationReason);
     public TimeSpan? ExecutionDuration { get; } = executionDuration;
     public SolverTerminationReason? RawSolverTerminationReason { get; } = rawSolverTerminationReason;
     public string? AlgorithmName { get; } = algorithmName;
@@ -145,12 +145,15 @@ internal static class JobContractGuards
         return string.IsNullOrWhiteSpace(value) ? throw new ArgumentException("Value must not be null or whitespace.", paramName) : value;
     }
 
-    public static SolverExecutionEvidence ValidateAttemptEvidence(bool hasStarted, SolverExecutionEvidence evidence, TimeSpan? executionDuration)
+    public static SolverExecutionEvidence ValidateAttemptEvidence(
+        bool hasStarted, SolverExecutionEvidence evidence, TimeSpan? executionDuration, SolverTerminationReason? rawSolverTerminationReason)
     {
         if (!Enum.IsDefined(evidence)) { throw new ArgumentOutOfRangeException(nameof(evidence)); }
+        if (rawSolverTerminationReason.HasValue && !Enum.IsDefined(rawSolverTerminationReason.Value)) { throw new ArgumentOutOfRangeException(nameof(rawSolverTerminationReason)); }
         if (!hasStarted && evidence != SolverExecutionEvidence.NotStarted) { throw new ArgumentException("Unstarted attempt can only carry NotStarted evidence.", nameof(evidence)); }
         if (hasStarted && evidence == SolverExecutionEvidence.NotStarted) { throw new ArgumentException("Unstarted evidence cannot carry a start timestamp.", nameof(evidence)); }
         if (evidence != SolverExecutionEvidence.Executed && executionDuration.HasValue) { throw new ArgumentException("Execution duration is permitted only when execution is confirmed.", nameof(executionDuration)); }
+        if (evidence != SolverExecutionEvidence.Executed && rawSolverTerminationReason.HasValue) { throw new ArgumentException("Solver termination reason is permitted only when execution is confirmed.", nameof(rawSolverTerminationReason)); }
         if (executionDuration.HasValue && executionDuration.Value < TimeSpan.Zero) { throw new ArgumentOutOfRangeException(nameof(executionDuration)); }
         return evidence;
     }

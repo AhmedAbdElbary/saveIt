@@ -99,6 +99,20 @@ public class JobLifecycleTests
                 Guid.NewGuid(), 1, 1, AttemptStatus.Cancelled, T0, null, T0.AddSeconds(1),
                 SolverExecutionEvidence.Executed, null, null, null, null, null);
         });
+
+        Assert.Throws<ArgumentException>(() =>
+        {
+            return new JobAttemptAudit(
+                Guid.NewGuid(), 1, 1, AttemptStatus.Failed, T0, T0, T0.AddSeconds(1),
+                SolverExecutionEvidence.Unknown, null, SolverTerminationReason.Completed, "HeuristicA", "1.0.0", null);
+        });
+
+        Assert.Throws<ArgumentException>(() =>
+        {
+            return new JobAttemptAudit(
+                Guid.NewGuid(), 1, 1, AttemptStatus.Cancelled, T0, null, T0.AddSeconds(1),
+                SolverExecutionEvidence.NotStarted, null, SolverTerminationReason.Cancelled, null, null, null);
+        });
     }
 
     [Fact]
@@ -287,6 +301,26 @@ public class JobLifecycleTests
         var rewrite = finalized.RecordInterruption(JobInterruptionKind.Cancellation, T0.AddSeconds(6));
         Assert.False(rewrite.IsSuccess);
         Assert.Equal(TransitionFailureReason.AlreadyTerminal, rewrite.FailureReason);
+
+        // Inverse ordering: Cancellation recorded first wins over later Timeout.
+        var inverseAttempt = Guid.NewGuid();
+        var inverseStarted = CreateJob().TryClaimAttempt(inverseAttempt, T0.AddSeconds(1)).Value!
+            .TryCommitStart(inverseAttempt, 1, "HeuristicA", "1.0.0", T0.AddSeconds(2)).Value!;
+        var cancelledFirst = inverseStarted.RecordInterruption(JobInterruptionKind.Cancellation, T0.AddSeconds(3)).Value!;
+        var secondTimeout = cancelledFirst.RecordInterruption(JobInterruptionKind.Timeout, T0.AddSeconds(4));
+
+        Assert.False(secondTimeout.IsSuccess);
+        Assert.Equal(TransitionFailureReason.InterruptionAlreadyRecorded, secondTimeout.FailureReason);
+
+        var inverseFinalized = cancelledFirst.FinalizeTerminalOutcome(
+            inverseAttempt, 1, SolverTerminationReason.TimedOut, null, TimeSpan.FromMilliseconds(25),
+            "HeuristicA", "1.0.0", null, null, T0.AddSeconds(5)).Value!;
+
+        Assert.Equal(JobStatus.Cancelled, inverseFinalized.Status);
+        Assert.Equal(JobTerminationReason.Cancelled, inverseFinalized.CommittedTerminationReason);
+        Assert.Equal(SolverTerminationReason.TimedOut, inverseFinalized.RawSolverTerminationReason);
+        Assert.Equal(SolverExecutionEvidence.Executed, inverseFinalized.Attempts[0].ExecutionEvidence);
+        Assert.Equal(TransitionFailureReason.AlreadyTerminal, inverseFinalized.RecordInterruption(JobInterruptionKind.Timeout, T0.AddSeconds(6)).FailureReason);
     }
 
     [Fact]
@@ -392,7 +426,7 @@ public class JobLifecycleTests
         var sr1 = s1.ReconcileInfrastructureInterruption(s1.ActiveAttemptId, s1.FenceToken, SolverExecutionEvidence.Unknown, null, "crash1", T0.AddSeconds(2)).Value!;
         var s2 = sr1.TryClaimAttempt(Guid.NewGuid(), T0.AddSeconds(3)).Value!;
         s2 = s2.TryCommitStart(s2.ActiveAttemptId!.Value, s2.FenceToken, "HeuristicA", "1.0.0", T0.AddSeconds(4)).Value!;
-        var sr2 = s2.ReconcileInfrastructureInterruption(s2.ActiveAttemptId, s2.FenceToken, SolverExecutionEvidence.Unknown, null, "crash2", T0.AddSeconds(5)).Value!;
+        var sr2 = s2.ReconcileInfrastructureInterruption(s2.ActiveAttemptId, s2.FenceToken, SolverExecutionEvidence.Executed, TimeSpan.FromMilliseconds(42), "infra-after-exec", T0.AddSeconds(5)).Value!;
         var s3 = sr2.TryClaimAttempt(Guid.NewGuid(), T0.AddSeconds(10)).Value!;
         s3 = s3.TryCommitStart(s3.ActiveAttemptId!.Value, s3.FenceToken, "HeuristicA", "1.0.0", T0.AddSeconds(11)).Value!;
         var sr3 = s3.ReconcileInfrastructureInterruption(s3.ActiveAttemptId, s3.FenceToken, SolverExecutionEvidence.Unknown, null, "crash3", T0.AddSeconds(12)).Value!;
@@ -402,6 +436,8 @@ public class JobLifecycleTests
         var exhaustedAudit = sr3.ToUsageAudit();
         Assert.Equal("HeuristicA", exhaustedAudit.AlgorithmName);
         Assert.Equal("1.0.0", exhaustedAudit.AlgorithmVersion);
+        Assert.Equal(SolverExecutionEvidence.Executed, exhaustedAudit.Attempts[1].ExecutionEvidence);
+        Assert.Equal(TimeSpan.FromMilliseconds(42), exhaustedAudit.Attempts[1].ExecutionDuration);
         Assert.All(exhaustedAudit.Attempts, attempt =>
         {
             Assert.Equal("HeuristicA", attempt.AlgorithmName);
