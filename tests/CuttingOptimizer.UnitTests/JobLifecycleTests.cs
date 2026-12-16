@@ -384,6 +384,29 @@ public class JobLifecycleTests
         Assert.Equal(JobFailureReason.InfrastructureRetriesExhausted, r3.FailureReason);
         Assert.Equal(3, r3.AttemptCount);
         Assert.False(r3.IsUsageEligible);
+
+        // Started job exhausting 3 attempts preserves algorithm provenance across closed attempts and usage audit.
+        var startedJob = CreateJob();
+        var s1 = startedJob.TryClaimAttempt(Guid.NewGuid(), T0).Value!;
+        s1 = s1.TryCommitStart(s1.ActiveAttemptId!.Value, s1.FenceToken, "HeuristicA", "1.0.0", T0.AddSeconds(1)).Value!;
+        var sr1 = s1.ReconcileInfrastructureInterruption(s1.ActiveAttemptId, s1.FenceToken, SolverExecutionEvidence.Unknown, null, "crash1", T0.AddSeconds(2)).Value!;
+        var s2 = sr1.TryClaimAttempt(Guid.NewGuid(), T0.AddSeconds(3)).Value!;
+        s2 = s2.TryCommitStart(s2.ActiveAttemptId!.Value, s2.FenceToken, "HeuristicA", "1.0.0", T0.AddSeconds(4)).Value!;
+        var sr2 = s2.ReconcileInfrastructureInterruption(s2.ActiveAttemptId, s2.FenceToken, SolverExecutionEvidence.Unknown, null, "crash2", T0.AddSeconds(5)).Value!;
+        var s3 = sr2.TryClaimAttempt(Guid.NewGuid(), T0.AddSeconds(10)).Value!;
+        s3 = s3.TryCommitStart(s3.ActiveAttemptId!.Value, s3.FenceToken, "HeuristicA", "1.0.0", T0.AddSeconds(11)).Value!;
+        var sr3 = s3.ReconcileInfrastructureInterruption(s3.ActiveAttemptId, s3.FenceToken, SolverExecutionEvidence.Unknown, null, "crash3", T0.AddSeconds(12)).Value!;
+
+        Assert.Equal(JobStatus.Failed, sr3.Status);
+        Assert.Equal(JobFailureReason.InfrastructureRetriesExhausted, sr3.FailureReason);
+        var exhaustedAudit = sr3.ToUsageAudit();
+        Assert.Equal("HeuristicA", exhaustedAudit.AlgorithmName);
+        Assert.Equal("1.0.0", exhaustedAudit.AlgorithmVersion);
+        Assert.All(exhaustedAudit.Attempts, attempt =>
+        {
+            Assert.Equal("HeuristicA", attempt.AlgorithmName);
+            Assert.Equal("1.0.0", attempt.AlgorithmVersion);
+        });
     }
 
     [Fact]
@@ -431,6 +454,11 @@ public class JobLifecycleTests
         Assert.Null(recoveredTimeout.Attempts[0].ExecutionDuration);
         Assert.Equal("HeuristicA", recoveredTimeout.Attempts[0].AlgorithmName);
         Assert.Equal("1.0.0", recoveredTimeout.Attempts[0].AlgorithmVersion);
+        var timeoutAudit = recoveredTimeout.ToUsageAudit();
+        Assert.Equal("HeuristicA", timeoutAudit.AlgorithmName);
+        Assert.Equal("1.0.0", timeoutAudit.AlgorithmVersion);
+        Assert.Equal("HeuristicA", timeoutAudit.Attempts[0].AlgorithmName);
+        Assert.Equal("1.0.0", timeoutAudit.Attempts[0].AlgorithmVersion);
     }
 
     [Fact]
@@ -491,6 +519,10 @@ public class JobLifecycleTests
         {
             return new CommitStartCommand(job.JobId, attempt1, 1, " ", "1.0.0", T0);
         });
+        Assert.Throws<ArgumentException>(() =>
+        {
+            return new CommitStartCommand(job.JobId, attempt1, 1, "HeuristicA", "", T0);
+        });
 
         var claimed = job.TryClaimAttempt(attempt1, T0.AddSeconds(1)).Value!;
         Assert.Throws<ArgumentException>(() =>
@@ -509,8 +541,29 @@ public class JobLifecycleTests
             attempt1, 1, SolverTerminationReason.Completed, plan, null, "WrongAlg", null, null, null, T0.AddSeconds(3)).FailureReason);
         Assert.Equal(TransitionFailureReason.InvalidPlan, startedMatchingAlg.FinalizeTerminalOutcome(
             attempt1, 1, SolverTerminationReason.Completed, plan, null, null, "9.9.9", null, null, T0.AddSeconds(3)).FailureReason);
+        Assert.Equal(TransitionFailureReason.InvalidPlan, startedMatchingAlg.FinalizeTerminalOutcome(
+            attempt1, 1, SolverTerminationReason.WorkBudgetExhausted, plan, null, null, null, null, null, T0.AddSeconds(3)).FailureReason);
+        Assert.Equal(TransitionFailureReason.InvalidPlan, startedMatchingAlg.FinalizeTerminalOutcome(
+            attempt1, 1, null, plan, null, null, null, null, null, T0.AddSeconds(3)).FailureReason);
         Assert.Equal(TransitionFailureReason.InvalidState, startedMatchingAlg.FinalizeTerminalOutcome(
             attempt1, 1, SolverTerminationReason.Failed, null, null, "WrongAlg", null, null, null, T0.AddSeconds(3)).FailureReason);
+
+        // Unstarted retry closed after an earlier started attempt does not copy attempt 1 algorithm into attempt 2 audit.
+        var afterCrash = startedMatchingAlg.ReconcileInfrastructureInterruption(
+            attempt1, 1, SolverExecutionEvidence.Unknown, null, "crash", T0.AddSeconds(3)).Value!;
+        var attempt2 = Guid.NewGuid();
+        var claimedRetry = afterCrash.TryClaimAttempt(attempt2, T0.AddSeconds(4)).Value!;
+        var pendingCancel = claimedRetry.RecordInterruption(JobInterruptionKind.Cancellation, T0.AddSeconds(5)).Value!;
+        var finalizedRetryCancel = pendingCancel.FinalizeTerminalOutcome(
+            attempt2, claimedRetry.FenceToken, null, null, null, null, null, null, "Cancelled before retry start", T0.AddSeconds(6)).Value!;
+
+        var retryAudit = finalizedRetryCancel.ToUsageAudit();
+        Assert.Equal("HeuristicA", retryAudit.AlgorithmName);
+        Assert.Equal("1.0.0", retryAudit.AlgorithmVersion);
+        Assert.Equal("HeuristicA", retryAudit.Attempts[0].AlgorithmName);
+        Assert.Equal("1.0.0", retryAudit.Attempts[0].AlgorithmVersion);
+        Assert.Null(retryAudit.Attempts[1].AlgorithmName);
+        Assert.Null(retryAudit.Attempts[1].AlgorithmVersion);
     }
 
     private static OptimizationJobState CreateJob()

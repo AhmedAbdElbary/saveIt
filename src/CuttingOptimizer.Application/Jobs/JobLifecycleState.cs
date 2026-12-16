@@ -199,6 +199,11 @@ public sealed record OptimizationJobState
             return Fail(TransitionFailureReason.InvalidPlan, "Validated plan does not match the accepted problem.");
         }
 
+        if (validatedPlan is not null && validatedPlan.SolverTerminationReason.HasValue && rawSolverTerminationReason != validatedPlan.SolverTerminationReason)
+        {
+            return Fail(TransitionFailureReason.InvalidPlan, "Solver termination reason does not match the validated plan.");
+        }
+
         var outcome = ResolveTerminalOutcome(rawSolverTerminationReason, validatedPlan, explicitFailureReason);
         if (!outcome.IsValid) { return Fail(TransitionFailureReason.InvalidPlan, outcome.ErrorMessage!); }
         if (!active.StartedAtUtc.HasValue && outcome.Status == JobStatus.Succeeded)
@@ -221,17 +226,19 @@ public sealed record OptimizationJobState
             return Fail(TransitionFailureReason.InvalidState, evidenceError!);
         }
 
-        var resolvedName = algorithmName ?? validatedPlan?.AlgorithmName ?? active.AlgorithmName ?? AlgorithmName;
-        var resolvedVersion = algorithmVersion ?? validatedPlan?.AlgorithmVersion ?? active.AlgorithmVersion ?? AlgorithmVersion;
+        var attemptAlgorithmName = algorithmName ?? validatedPlan?.AlgorithmName ?? active.AlgorithmName;
+        var attemptAlgorithmVersion = algorithmVersion ?? validatedPlan?.AlgorithmVersion ?? active.AlgorithmVersion;
         var closed = active.WithClosed(
             MapAttemptStatus(outcome.Status), utcNow, evidence, executionDuration,
-            rawSolverTerminationReason, resolvedName, resolvedVersion, failureDetail);
+            rawSolverTerminationReason, attemptAlgorithmName, attemptAlgorithmVersion, failureDetail);
 
         return Ok(this with
         {
             Status = outcome.Status, CommittedTerminationReason = outcome.Reason,
             RawSolverTerminationReason = rawSolverTerminationReason, FailureReason = outcome.FailureReason,
-            AlgorithmName = resolvedName, AlgorithmVersion = resolvedVersion, ActiveAttemptId = null,
+            AlgorithmName = attemptAlgorithmName ?? AlgorithmName,
+            AlgorithmVersion = attemptAlgorithmVersion ?? AlgorithmVersion,
+            ActiveAttemptId = null,
             LeaseExpiresAtUtc = null, NextAttemptAtUtc = null, RetainedPlan = outcome.RetainedPlan,
             UpdatedAtUtc = utcNow, CompletedAtUtc = utcNow, Attempts = ReplaceLastAttempt(Attempts, closed)
         });
