@@ -248,6 +248,43 @@ public class ApiContractMappingTests
     }
 
     [Fact]
+    public void Non_positive_requested_limits_return_out_of_range_in_both_identity_and_admission_while_ceiling_violations_return_limit_exceeded()
+    {
+        var baseReq = new SubmitJobRequest(1, "mm", "Steel", "Tube",
+            new JobSettingsRequest("100", "3", "ActualCut", "RequireFullKerf", "0", "0", "10", "BarsThenWaste"),
+            [new DemandRowRequest("A", "48", 1)]);
+
+        foreach (var (evals, time) in new[] { (0L, "00:00:00"), (-5L, "-00:00:01") })
+        {
+            var req = baseReq with { Settings = baseReq.Settings! with { RequestedLimits = new RequestedExecutionLimitsRequest(evals, time) } };
+            var identity = JobRequestMapper.TryExtractSubmissionIdentity(req, "k1");
+            var admission = JobRequestMapper.ValidateAndMapSubmission(req, "k1", Guid.NewGuid(), "owner", T0, ServerLimits.Default);
+
+            Assert.False(identity.IsSuccess);
+            Assert.False(admission.IsSuccess);
+            Assert.Equal(ApiContractConstants.FieldErrorCodes.OutOfRange,
+                Assert.Single(identity.Error!.Errors, static e => e.Field == "settings.requestedLimits.candidateEvaluations").Code);
+            Assert.Equal(ApiContractConstants.FieldErrorCodes.OutOfRange,
+                Assert.Single(identity.Error.Errors, static e => e.Field == "settings.requestedLimits.executionTime").Code);
+            Assert.Equal(ApiContractConstants.FieldErrorCodes.OutOfRange,
+                Assert.Single(admission.Error!.Errors, static e => e.Field == "settings.requestedLimits.candidateEvaluations").Code);
+            Assert.Equal(ApiContractConstants.FieldErrorCodes.OutOfRange,
+                Assert.Single(admission.Error.Errors, static e => e.Field == "settings.requestedLimits.executionTime").Code);
+        }
+
+        var overCeiling = baseReq with
+        {
+            Settings = baseReq.Settings! with { RequestedLimits = new RequestedExecutionLimitsRequest(1_000_001, "00:00:11") }
+        };
+        var overResult = JobRequestMapper.ValidateAndMapSubmission(overCeiling, "k1", Guid.NewGuid(), "owner", T0, ServerLimits.Default);
+        Assert.False(overResult.IsSuccess);
+        Assert.Equal(ApiContractConstants.FieldErrorCodes.LimitExceeded,
+            Assert.Single(overResult.Error!.Errors, static e => e.Field == "settings.requestedLimits.candidateEvaluations").Code);
+        Assert.Equal(ApiContractConstants.FieldErrorCodes.LimitExceeded,
+            Assert.Single(overResult.Error.Errors, static e => e.Field == "settings.requestedLimits.executionTime").Code);
+    }
+
+    [Fact]
     public void Paging_cursor_codec_and_page_size_enforce_bounds_and_strict_format()
     {
         var cursor = new JobListCursor(T0, Guid.NewGuid());

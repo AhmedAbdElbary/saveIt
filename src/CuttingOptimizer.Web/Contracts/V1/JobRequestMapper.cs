@@ -133,15 +133,22 @@ public static class JobRequestMapper
             if (!req.CandidateEvaluations.HasValue || !hasTime) { return null; }
             requestedLimits = new RequestedExecutionLimits(req.CandidateEvaluations.Value, time);
         }
-        if (serverLimits is null)
+        if (requestedLimits is not null)
         {
-            if (requestedLimits is not null && requestedLimits.CandidateEvaluations <= 0) { errors.Add(new("settings.requestedLimits.candidateEvaluations", ApiContractConstants.FieldErrorCodes.OutOfRange, "Candidate evaluations must be positive.")); }
-            if (requestedLimits is not null && requestedLimits.ExecutionTime <= TimeSpan.Zero) { errors.Add(new("settings.requestedLimits.executionTime", ApiContractConstants.FieldErrorCodes.OutOfRange, "Execution time must be positive.")); }
-            return null;
+            if (requestedLimits.CandidateEvaluations <= 0) { errors.Add(new("settings.requestedLimits.candidateEvaluations", ApiContractConstants.FieldErrorCodes.OutOfRange, "Candidate evaluations must be positive.")); }
+            if (requestedLimits.ExecutionTime <= TimeSpan.Zero) { errors.Add(new("settings.requestedLimits.executionTime", ApiContractConstants.FieldErrorCodes.OutOfRange, "Execution time must be positive.")); }
         }
+        if (serverLimits is null) { return null; }
         var result = EffectiveExecutionLimits.Create(requestedLimits, serverLimits);
         if (result.IsSuccess) { return result.Value; }
-        foreach (var err in result.Errors) { errors.Add(NormalizeDomainError(err)); }
+        foreach (var err in result.Errors)
+        {
+            if (requestedLimits is not null &&
+                ((err.Field == "requestedLimits.candidateEvaluations" && requestedLimits.CandidateEvaluations <= 0) ||
+                 (err.Field == "requestedLimits.executionTime" && requestedLimits.ExecutionTime <= TimeSpan.Zero)))
+            { continue; }
+            errors.Add(NormalizeDomainError(err));
+        }
         return null;
     }
 
