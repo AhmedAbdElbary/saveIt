@@ -71,9 +71,11 @@ Save structured session summaries under `docs/sessions/`:
 - Whenever the user invokes `/save-session` or asks to save the current context.
 
 Do not create a new record for every clarification message. Saving a summary is
-not itself another task requiring a second automatic save. These are agent-driven
-saves, not shutdown hooks; do not promise recovery of context lost through an
-abrupt close or an unannounced reset.
+not itself another task requiring a second automatic save. Reviewing agents
+(including Copilot code review and PR-review agent runs) must skip creating
+session records under `docs/sessions/` unless explicitly requested by the user.
+These are agent-driven saves, not shutdown hooks; do not promise recovery of
+context lost through an abrupt close or an unannounced reset.
 
 Use the repository skill
 [save-session](.github/skills/save-session/SKILL.md) as the shared procedure.

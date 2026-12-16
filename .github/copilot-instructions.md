@@ -7,10 +7,14 @@ guide, together with the linked specifications under `docs/`.
 
 - Ignore files under `docs/sessions/` while studying, planning, implementing,
   or reviewing code and pull requests unless explicitly instructed by the user.
-- Keep the existing session-saving write policy in `AGENTS.md` and
-  [save-session](skills/save-session/SKILL.md) intact when a task completion,
-  handoff, or `/save-session` command requires writing a new session record;
-  this rule only excludes `docs/sessions/` from routine study and review.
+- Reviewing agents (including Copilot code review and PR-review agent runs) must
+  skip recording a session summary under `docs/sessions/` unless explicitly
+  asked by the user.
+- For coding/planning tasks, keep the existing session-saving write policy in
+  `AGENTS.md` and [save-session](skills/save-session/SKILL.md) intact when a
+  task completion, handoff, or `/save-session` command requires writing a new
+  session record; this rule excludes `docs/sessions/` from routine study and
+  review.
 
 ## Review and style conventions
 

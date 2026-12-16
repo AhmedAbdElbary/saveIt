@@ -19,6 +19,9 @@ changed, or checks performed.
   and before a handoff/context reset when that opportunity is visible.
 - Do not save on every clarification or recursively save again just because
   creating a session record completed.
+- Reviewing agents (including Copilot code review and PR-review agent runs) must
+  skip recording a session summary under `docs/sessions/` unless explicitly
+  asked by the user.
 - Work in the current checkout only. Do not read another checkout or unrelated
   session history to manufacture a complete transcript.
 
