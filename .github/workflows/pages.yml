@@ -13,8 +13,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 jobs:
   build-and-verify:
@@ -310,6 +308,10 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     needs: build-and-verify
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     concurrency:
       group: pages-deploy
       cancel-in-progress: false
