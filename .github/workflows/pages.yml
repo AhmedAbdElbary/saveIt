@@ -95,6 +95,7 @@ jobs:
                   ".js": "application/javascript",
                   ".mjs": "application/javascript",
                   ".css": "text/css",
+                  ".svg": "image/svg+xml",
                   ".dat": "application/octet-stream",
                   ".html": "text/html; charset=utf-8",
               }
@@ -158,7 +159,7 @@ jobs:
           trap 'kill "$server_pid" 2>/dev/null || true; rm -rf "$work_dir"' EXIT
 
           for i in $(seq 1 20); do
-            if curl -fsS "http://127.0.0.1:8299/saveIt/" >/dev/null && curl -fsS "http://127.0.0.1:8300/" >/dev/null; then
+            if curl -fsS "http://127.0.0.1:8299/saveIt/" >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:8300/" >/dev/null 2>&1; then
               break
             fi
             sleep 0.25
