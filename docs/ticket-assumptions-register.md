@@ -308,30 +308,54 @@ affected tickets: [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/
   implement the Application guard, verified by `JobLifecycleTests` and
   `ApiContractMappingTests`.
 
-## TA-040 scope approval and pending implementation decisions
+## TA-040 contract and approval evidence
 
 Owner: [P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63);
 other affected ticket: [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3) (`TA-003`).
 
-- Approved scope and placement (2026-12-16): User approved adding `P1-38` as
+- Scope and placement approval (`2026-12-16`): User approved adding `P1-38` as
   an additive post-integration Phase 1 deliverable for standalone GitHub Pages
   compatibility via a static Blazor WebAssembly edition reusing
   `CuttingOptimizer.Domain` and `CuttingOptimizer.Application` directly
   in-browser (zero ASP.NET Core backend, PostgreSQL 18, or authoritative
-  billing/usage dependency). The server-hosted Phase 1 application remains
-  intact, and `P1-38 / #63` does **not** block Batch 1, Batch 2, or server-side
-  final acceptance [P1-33 / #37](https://github.com/AhmedAbdElbary/saveIt/issues/37).
-- Pending implementation decisions (Status: `Pending approval` before coding `#63`):
-  1. Expanding the approved `TA-003` project-reference matrix for the new
-     Blazor WebAssembly static host project (and a shared Razor UI library if
-     needed) while keeping `Domain` and `Shared` dependency-free and server
-     `ProjectReferenceBoundaryTests` intact.
-  2. Client-side solver execution budget and cooperative UI yielding strategy
-     (responsive cancellation without freezing the browser thread).
-  3. Browser-local cut-sheet export/print mechanism (standalone client-side
-     output vs browser print/SVG without server reporting dependencies).
-  4. GitHub Pages deployment target, repository visibility, and GitHub Actions
-     Pages workflow permissions.
+  billing/usage dependency). Server-hosted Phase 1 (`CuttingOptimizer.Web`,
+  PostgreSQL 18, durable jobs, `/api/v1`, usage records) remains intact, and
+  `P1-38 / #63` does **not** block Batch 1, Batch 2, or server-side final
+  acceptance [P1-33 / #37](https://github.com/AhmedAbdElbary/saveIt/issues/37).
+- Implementation approvals (`2026-12-16 18:12 UTC`):
+  1. **`TA-003` project-reference matrix expansion:** Add `CuttingOptimizer.Ui`
+     (`Microsoft.NET.Sdk.Razor` -> `CuttingOptimizer.Application` +
+     `CuttingOptimizer.Domain`) and `CuttingOptimizer.Web.Wasm`
+     (`Microsoft.NET.Sdk.BlazorWebAssembly` -> `CuttingOptimizer.Ui` +
+     `CuttingOptimizer.Application` + `CuttingOptimizer.Domain`), add
+     `CuttingOptimizer.Ui` reference to `CuttingOptimizer.Web`, keep `Domain`
+     and `Shared` dependency-free, and update `ProjectReferenceBoundaryTests`
+     and `CompiledLayerDependencyTests` in `CuttingOptimizer.ArchitectureTests`
+     to enforce all 11 projects (8 production, 3 test) and forbid
+     `Persistence`, `Infrastructure`, `Web`, EF Core, `Npgsql`, and ASP.NET Core
+     server-hosting dependencies in `CuttingOptimizer.Ui` and
+     `CuttingOptimizer.Web.Wasm`.
+  2. **Client-side execution budget & cooperative yielding:** Bounded browser
+     limits within server ceilings (`250,000` default candidate evaluations,
+     `10s` client search budget), cooperative `Task.Yield()` checkpoints so
+     cancellation stays responsive on the browser UI thread, persistent
+     "Local Browser Mode" disclosure, and truthful `OptimalityProven = false` +
+     termination metadata.
+  3. **Browser-local cut-sheet output:** Browser-native `@media print`
+     HTML/SVG cut sheet (`window.print()` / Save as PDF) without server PDF
+     endpoints or SkiaSharp WASM native binaries.
+  4. **GitHub Pages publish workflow:** `.github/workflows/pages.yml` using
+     pinned `.NET SDK 10.0.403`, `--locked-mode` restore, Release publish with
+     `<base href="/saveIt/" />` transform, `404.html` SPA fallback, and
+     `.nojekyll`, with live `deploy-pages` gated on `workflow_dispatch` (while
+     `AhmedAbdElbary/saveIt` currently has `private: true` and `has_pages: false`).
+- Phase A vs Phase B follow-through: Phase A scaffolds `CuttingOptimizer.Ui`,
+  `CuttingOptimizer.Web.Wasm`, updated `CuttingOptimizer.ArchitectureTests`,
+  static-bundle verification tests, and `.github/workflows/pages.yml` against
+  the 8-ticket Shared Foundation (`Domain` + `Application`). Phase B integrates
+  the Carbon UI shell (`#23`), live preview (`#25`, `#27`), portable settings
+  JSON (`#22`, `#36`), bounded yielding 1D solver (`#5`), and browser print cut
+  sheet once those prerequisites land on `develop`.
 
 ## Execution clarifications approved 2026-12-15
 
@@ -372,7 +396,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | --- | --- | --- | --- | --- |
 | TA-001 | [P1-00 / #7](https://github.com/AhmedAbdElbary/saveIt/issues/7); all downstream tickets | Local revised documents can be read by independent GitHub agents before they are published. | Invalid assumption | Initial publication 41da746; 408785d updated the guide and roadmap for PostgreSQL. Verify subsequent decisions against the execution revision and live tracker, never an unpublished checkout. |
 | TA-002 | [P1-00 / #7](https://github.com/AhmedAbdElbary/saveIt/issues/7); all downstream tickets | Synchronizing only PostgreSQL/files-only wording is sufficient to reconcile the old specifications. | Invalid assumption | Synchronize all approved decisions, including units, budgets, interruption precedence, heuristic, API, Carbon, PDF, and deployment. Older open-decision lists must not reopen settled choices. |
-| TA-003 | [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14), [architecture tests / #61](https://github.com/AhmedAbdElbary/saveIt/issues/61) | The complete permitted project-reference matrix is already specified by the high-level dependency direction. | Approved | The user approved the exact P1-01 matrix in that implementation session: Domain→none; Application→Domain; Persistence→Application+Domain; Infrastructure→Application+Domain; Web→Application+Persistence+Infrastructure+Shared; Shared→none; UnitTests→Domain+Application; IntegrationTests→Web+Persistence+Infrastructure+Shared. Under #61 (2026-12-16), the user approved adding ArchitectureTests→Domain+Application+Persistence+Infrastructure+Web+Shared (no test-to-test or reverse references). Executable boundary assertions in `CuttingOptimizer.ArchitectureTests` enforce all nine projects and compiled layer isolation. |
+| TA-003 | [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14), [architecture tests / #61](https://github.com/AhmedAbdElbary/saveIt/issues/61), [P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63) | The complete permitted project-reference matrix is already specified by the high-level dependency direction. | Approved | The user approved the exact P1-01 matrix in that implementation session: Domain→none; Application→Domain; Persistence→Application+Domain; Infrastructure→Application+Domain; Web→Application+Persistence+Infrastructure+Shared; Shared→none; UnitTests→Domain+Application; IntegrationTests→Web+Persistence+Infrastructure+Shared. Under #61 (2026-12-16), the user approved adding ArchitectureTests→Domain+Application+Persistence+Infrastructure+Web+Shared. Under #63 / TA-040 (2026-12-16 18:12 UTC), the user approved adding `CuttingOptimizer.Ui`→Application+Domain, `CuttingOptimizer.Web.Wasm`→Ui+Application+Domain, adding `Ui` to `Web`, and updating `ArchitectureTests` across all 11 projects. |
 | TA-004 | [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3); [P1-11 / #13](https://github.com/AhmedAbdElbary/saveIt/issues/13), [P1-22 / #23](https://github.com/AhmedAbdElbary/saveIt/issues/23), [P1-27 / #32](https://github.com/AhmedAbdElbary/saveIt/issues/32) | Exact selected SDK/package/native-asset versions are compatible with the approved toolchain. | Pending verification | P1-01 pins SDK 10.0.403 (verified against official .NET 10 release metadata) and test packages Microsoft.AspNetCore.Mvc.Testing 10.0.14, Microsoft.NET.Test.Sdk 18.11.0, xunit 2.9.3, and xunit.runner.visualstudio 4.0.1 (verified against official NuGet version feeds); locked restore, Release build, and all scaffold tests passed on Windows and in hosted Linux CI on `ubuntu-24.04` ([run 40910259556](https://github.com/AhmedAbdElbary/saveIt/actions/runs/40910259556)). P1-11 container/native assets and other downstream ticket packages still require their own verification. |
 | TA-005 | [P1-02 / #8](https://github.com/AhmedAbdElbary/saveIt/issues/8); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26) | Accepted decimal syntax and formatting details beyond exact mm/cm/m conversion are settled. | Approved | User approved the strict grammar with "proceed" on 2026-11-03 at 10:39 UTC and the exact formatting contract with "yes" at 10:47 UTC in the #8 / PR #49 conversation. See [TA-005 contract and evidence](#ta-005-contract-and-approval-evidence); verification results belong in the PR handoff. |
 | TA-006 | [P1-03 / #6](https://github.com/AhmedAbdElbary/saveIt/issues/6); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11) | Identifier/text grammar, casing/whitespace handling, Unicode counting, and validator structure require explicit decisions beyond maximum lengths. | Approved | The 2026-11-04 user conversation approves names/IDs, Unicode code-point limits, base-validator variations, and folder structure. See [TA-006 contract and evidence](#ta-006-contract-and-approval-evidence). This does not approve HTTP error vocabulary or additional control-character filtering. |
@@ -409,7 +433,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-037 | [P1-36 / #39](https://github.com/AhmedAbdElbary/saveIt/issues/39); [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-28 / #33](https://github.com/AhmedAbdElbary/saveIt/issues/33) | Read/query services exist merely because schema and mutation adapters were implemented. | Invalid assumption | P1-09 defines the query ports and P1-36 implements them; HTTP mapping consumes accepted adapters rather than inventing missing services. |
 | TA-038 | [Phase 1 tracker / #2](https://github.com/AhmedAbdElbary/saveIt/issues/2); all execution groups in the [published batch plan](https://github.com/AhmedAbdElbary/saveIt/issues/2#issuecomment-6445110153) | Assigning batch labels makes unfinished prerequisite work available or removes real integration dependencies. | Invalid assumption | The user approved 8 shared-foundation tickets, two parallel batches of 13 and 8, and 7 final-integration tickets, preserving existing criteria/blockers. Verify the live graph and real foundation artifacts before handoff; do not infer implementation completion from labels or issue closure. |
 | TA-039 | [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12); [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14), [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17) | Attempt IDs across a logical job's full retry history must be uniquely enforced rather than assumed unique by callers. | Approved | User approved per-job `AttemptId` uniqueness on 2026-12-16 at 12:49 UTC and `TransitionFailureReason.DuplicateAttemptId` precedence at 12:50 UTC. See [TA-039 contract and approval evidence](#ta-039-contract-and-approval-evidence). Flagged for persistence enforcement in #14 and #17. |
-| TA-040 | [P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63); [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3) | Adding a standalone GitHub Pages Blazor WebAssembly static edition requires expanding `TA-003` and settling client-side execution budget/yielding, browser-local cut-sheet export/print, and GitHub Pages visibility/workflow permissions. | Pending approval | User approved additive scope & post-integration Phase 1 placement on 2026-12-16 (`#63` does not block Batch 1, Batch 2, or `#37`). Remaining implementation choices in [TA-040](#ta-040-scope-approval-and-pending-implementation-decisions) require explicit user approval before coding `#63`. |
+| TA-040 | [P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63); [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3) | Adding a standalone GitHub Pages Blazor WebAssembly static edition requires expanding `TA-003` and settling client-side execution budget/yielding, browser-local cut-sheet export/print, and GitHub Pages visibility/workflow permissions. | Approved | User approved additive scope & post-integration Phase 1 placement and all four `TA-040` implementation choices on 2026-12-16 at 18:12 UTC (`#63` does not block Batch 1, Batch 2, or `#37`). See [TA-040 contract and approval evidence](#ta-040-contract-and-approval-evidence). |
 
 ### Execution-group approval and evidence
 

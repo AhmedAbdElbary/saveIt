@@ -1,0 +1,76 @@
+@page "/"
+@inject ServerLimits ClientLimits
+
+<PageTitle>SaveIt — Local Browser Mode</PageTitle>
+
+<h1>SaveIt 1D Cutting Optimizer</h1>
+
+<p>
+    Standalone static Blazor WebAssembly host running directly in your browser.
+    No backend server or database connection is required.
+</p>
+
+<section class="smoke-card" aria-labelledby="domain-check-heading">
+    <h2 id="domain-check-heading">In-Browser Domain &amp; Application Check</h2>
+    <div class="field-row">
+        <label for="length-input">Test exact metric length (mm)</label>
+        <input id="length-input" type="text" @bind="lengthInput" @bind:event="oninput" />
+        <button type="button" @onclick="ValidateInput">Validate via Domain</button>
+    </div>
+    <p class="status-output" role="status">@validationSummary</p>
+</section>
+
+<BrowserExecutionPolicyCard Limits="ClientLimits" />
+
+<section class="pending-note" aria-labelledby="phase-b-heading">
+    <h2 id="phase-b-heading">Phase B Integration Pending</h2>
+    <p>
+        Full Carbon Design System styling, live indicative settings preview,
+        portable settings JSON import/export, bounded 1D solver execution, and
+        print-styled cut sheets will be wired after prerequisites
+        (#5, #22, #23, #25, #27, #36) integrate on <code>develop</code>.
+    </p>
+</section>
+
+@code {
+    private string lengthInput = "2400";
+    private string validationSummary = string.Empty;
+
+    protected override void OnInitialized()
+    {
+        ValidateInput();
+    }
+
+    private void ValidateInput()
+    {
+        try
+        {
+            var stockLength = LengthOperations.Parse(lengthInput, LengthUnit.Millimeter, allowZero: false);
+            var bladeWidth = LengthOperations.Parse("3", LengthUnit.Millimeter, allowZero: true);
+            var minReusable = LengthOperations.Parse("200", LengthUnit.Millimeter, allowZero: true);
+            var settings = new CuttingSettings(
+                LengthUnit.Millimeter,
+                stockLength,
+                bladeWidth,
+                KerfAccountingMode.ActualCut,
+                minReusable);
+            var piece = new RequiredPiece("L1", LengthOperations.Parse("600", LengthUnit.Millimeter, allowZero: false), 2);
+            var result = CuttingProblemFactory.Create("Steel", "RHS 40x40", settings, [piece], ClientLimits.Demand);
+
+            if (result.IsSuccess && result.Value is { } problem)
+            {
+                validationSummary =
+                    $"Valid structural problem: stock = {LengthOperations.Format(problem.Settings.StockLength)} mm " +
+                    $"({problem.Settings.StockLength.InternalValue} internal units), 1 demand row.";
+            }
+            else
+            {
+                validationSummary = string.Join("; ", result.Errors.Select(static error => $"{error.Field}: {error.Reason}"));
+            }
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentOutOfRangeException or OverflowException)
+        {
+            validationSummary = $"Invalid length '{lengthInput}': {ex.Message}";
+        }
+    }
+}

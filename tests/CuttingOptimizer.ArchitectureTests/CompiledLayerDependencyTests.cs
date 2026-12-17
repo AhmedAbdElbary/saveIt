@@ -13,6 +13,8 @@ public class CompiledLayerDependencyTests
         "CuttingOptimizer.Application",
         "CuttingOptimizer.Persistence",
         "CuttingOptimizer.Infrastructure",
+        "CuttingOptimizer.Ui",
+        "CuttingOptimizer.Web.Wasm",
         "CuttingOptimizer.Web",
         "CuttingOptimizer.Shared"
     ];
@@ -35,12 +37,24 @@ public class CompiledLayerDependencyTests
                 "CuttingOptimizer.Application",
                 "CuttingOptimizer.Domain"
             },
+            ["CuttingOptimizer.Ui"] = new(StringComparer.Ordinal)
+            {
+                "CuttingOptimizer.Application",
+                "CuttingOptimizer.Domain"
+            },
+            ["CuttingOptimizer.Web.Wasm"] = new(StringComparer.Ordinal)
+            {
+                "CuttingOptimizer.Ui",
+                "CuttingOptimizer.Application",
+                "CuttingOptimizer.Domain"
+            },
             ["CuttingOptimizer.Web"] = new(StringComparer.Ordinal)
             {
                 "CuttingOptimizer.Application",
                 "CuttingOptimizer.Persistence",
                 "CuttingOptimizer.Infrastructure",
                 "CuttingOptimizer.Shared",
+                "CuttingOptimizer.Ui",
                 "CuttingOptimizer.Domain"
             },
             ["CuttingOptimizer.Shared"] = new(StringComparer.Ordinal)
@@ -52,8 +66,14 @@ public class CompiledLayerDependencyTests
         "CuttingOptimizer.Application"
     ];
 
+    private static readonly string[] ClientAssemblies =
+    [
+        "CuttingOptimizer.Ui",
+        "CuttingOptimizer.Web.Wasm"
+    ];
+
     [Fact]
-    public void All_six_production_assemblies_are_present_and_readable()
+    public void All_production_assemblies_are_present_and_readable()
     {
         foreach (var assemblyName in ProductionAssemblies)
         {
@@ -83,6 +103,20 @@ public class CompiledLayerDependencyTests
         {
             var references = ReadAssemblyReferences(assemblyName);
             var violations = FindCoreTechnologyViolations(assemblyName, references);
+
+            Assert.True(
+                violations.Count == 0,
+                string.Join(Environment.NewLine, violations));
+        }
+    }
+
+    [Fact]
+    public void Ui_and_wasm_do_not_depend_on_ef_core_or_aspnetcore_server_hosting()
+    {
+        foreach (var assemblyName in ClientAssemblies)
+        {
+            var references = ReadAssemblyReferences(assemblyName);
+            var violations = FindClientHostTechnologyViolations(assemblyName, references);
 
             Assert.True(
                 violations.Count == 0,
@@ -153,6 +187,62 @@ public class CompiledLayerDependencyTests
             "CuttingOptimizer.Persistence",
             ["System.Runtime"]);
         Assert.Empty(permittedUnusedDeclaredRefs);
+
+        var wasmToPersistence = FindInternalBoundaryViolations(
+            "CuttingOptimizer.Web.Wasm",
+            ["System.Runtime", "CuttingOptimizer.Persistence"]);
+        Assert.Single(wasmToPersistence);
+        Assert.Contains("CuttingOptimizer.Web.Wasm", wasmToPersistence[0], StringComparison.Ordinal);
+        Assert.Contains("CuttingOptimizer.Persistence", wasmToPersistence[0], StringComparison.Ordinal);
+
+        var uiToWeb = FindInternalBoundaryViolations(
+            "CuttingOptimizer.Ui",
+            ["System.Runtime", "CuttingOptimizer.Web"]);
+        Assert.Single(uiToWeb);
+        Assert.Contains("CuttingOptimizer.Ui", uiToWeb[0], StringComparison.Ordinal);
+        Assert.Contains("CuttingOptimizer.Web", uiToWeb[0], StringComparison.Ordinal);
+
+        var wasmEfCore = FindClientHostTechnologyViolations(
+            "CuttingOptimizer.Web.Wasm",
+            ["System.Runtime", "Microsoft.EntityFrameworkCore"]);
+        Assert.Single(wasmEfCore);
+        Assert.Contains("CuttingOptimizer.Web.Wasm", wasmEfCore[0], StringComparison.Ordinal);
+        Assert.Contains("Microsoft.EntityFrameworkCore", wasmEfCore[0], StringComparison.Ordinal);
+
+        var uiAspNetServer = FindClientHostTechnologyViolations(
+            "CuttingOptimizer.Ui",
+            ["System.Runtime", "Microsoft.AspNetCore.Server.Kestrel.Core"]);
+        Assert.Single(uiAspNetServer);
+        Assert.Contains("CuttingOptimizer.Ui", uiAspNetServer[0], StringComparison.Ordinal);
+        Assert.Contains("Microsoft.AspNetCore.Server.Kestrel.Core", uiAspNetServer[0], StringComparison.Ordinal);
+
+        var wasmAspNetCore = FindClientHostTechnologyViolations(
+            "CuttingOptimizer.Web.Wasm",
+            ["System.Runtime", "Microsoft.AspNetCore"]);
+        Assert.Single(wasmAspNetCore);
+        Assert.Contains("CuttingOptimizer.Web.Wasm", wasmAspNetCore[0], StringComparison.Ordinal);
+        Assert.Contains("Microsoft.AspNetCore", wasmAspNetCore[0], StringComparison.Ordinal);
+
+        var wasmServerHost = FindClientHostTechnologyViolations(
+            "CuttingOptimizer.Web.Wasm",
+            ["System.Runtime", "Microsoft.AspNetCore.Components.WebAssembly.Server"]);
+        Assert.Single(wasmServerHost);
+        Assert.Contains("CuttingOptimizer.Web.Wasm", wasmServerHost[0], StringComparison.Ordinal);
+        Assert.Contains("Microsoft.AspNetCore.Components.WebAssembly.Server", wasmServerHost[0], StringComparison.Ordinal);
+
+        var uiComponentsServer = FindClientHostTechnologyViolations(
+            "CuttingOptimizer.Ui",
+            ["System.Runtime", "Microsoft.AspNetCore.Components.Server"]);
+        Assert.Single(uiComponentsServer);
+        Assert.Contains("CuttingOptimizer.Ui", uiComponentsServer[0], StringComparison.Ordinal);
+        Assert.Contains("Microsoft.AspNetCore.Components.Server", uiComponentsServer[0], StringComparison.Ordinal);
+
+        var wasmComponentsEndpoints = FindClientHostTechnologyViolations(
+            "CuttingOptimizer.Web.Wasm",
+            ["System.Runtime", "Microsoft.AspNetCore.Components.Endpoints"]);
+        Assert.Single(wasmComponentsEndpoints);
+        Assert.Contains("CuttingOptimizer.Web.Wasm", wasmComponentsEndpoints[0], StringComparison.Ordinal);
+        Assert.Contains("Microsoft.AspNetCore.Components.Endpoints", wasmComponentsEndpoints[0], StringComparison.Ordinal);
     }
 
     private static IReadOnlyList<string> ReadAssemblyReferences(string assemblyName)
@@ -230,6 +320,46 @@ public class CompiledLayerDependencyTests
         }
 
         return violations;
+    }
+
+    private static IReadOnlyList<string> FindClientHostTechnologyViolations(
+        string sourceAssembly,
+        IReadOnlyList<string> referencedAssemblies)
+    {
+        var violations = new List<string>();
+
+        foreach (var target in referencedAssemblies)
+        {
+            if (IsEfCoreAssembly(target))
+            {
+                violations.Add(
+                    $"Boundary violation: '{sourceAssembly}' must not emit a compiled dependency on '{target}'. " +
+                    $"Rule: Client browser isolation forbids EF Core / database provider dependencies in '{sourceAssembly}'.");
+            }
+            else if (IsAspNetCoreServerHostingAssembly(target))
+            {
+                violations.Add(
+                    $"Boundary violation: '{sourceAssembly}' must not emit a compiled dependency on '{target}'. " +
+                    $"Rule: Client browser isolation forbids ASP.NET Core server-hosting dependencies in '{sourceAssembly}'.");
+            }
+        }
+
+        return violations;
+    }
+
+    private static bool IsAspNetCoreServerHostingAssembly(string assemblyName)
+    {
+        return string.Equals(assemblyName, "Microsoft.AspNetCore", StringComparison.Ordinal)
+            || string.Equals(assemblyName, "Microsoft.AspNetCore.App", StringComparison.Ordinal)
+            || assemblyName.StartsWith("Microsoft.AspNetCore.Hosting", StringComparison.Ordinal)
+            || assemblyName.StartsWith("Microsoft.AspNetCore.Server.", StringComparison.Ordinal)
+            || assemblyName.StartsWith("Microsoft.AspNetCore.Mvc", StringComparison.Ordinal)
+            || assemblyName.StartsWith("Microsoft.AspNetCore.Http", StringComparison.Ordinal)
+            || assemblyName.StartsWith("Microsoft.AspNetCore.Builder", StringComparison.Ordinal)
+            || assemblyName.StartsWith("Microsoft.AspNetCore.Routing", StringComparison.Ordinal)
+            || assemblyName.StartsWith("Microsoft.AspNetCore.Components.Server", StringComparison.Ordinal)
+            || assemblyName.StartsWith("Microsoft.AspNetCore.Components.Endpoints", StringComparison.Ordinal)
+            || string.Equals(assemblyName, "Microsoft.AspNetCore.Components.WebAssembly.Server", StringComparison.Ordinal);
     }
 
     private static bool IsJsonSerializerAssembly(string assemblyName)

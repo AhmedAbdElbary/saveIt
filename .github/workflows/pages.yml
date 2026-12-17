@@ -1,0 +1,340 @@
+name: GitHub Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - develop
+      - main
+  pull_request:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: pages-verify-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.403
+      - name: Restore locked dependencies
+        run: dotnet restore CuttingOptimizer.sln --locked-mode
+      - name: Publish standalone Blazor WebAssembly bundle for /saveIt/
+        run: dotnet publish src/CuttingOptimizer.Web.Wasm/CuttingOptimizer.Web.Wasm.csproj --configuration Release --no-restore -p:WasmBaseHref=/saveIt/ --output publish/pages
+      - name: Publish standalone Blazor WebAssembly bundle for /
+        run: dotnet publish src/CuttingOptimizer.Web.Wasm/CuttingOptimizer.Web.Wasm.csproj --configuration Release --no-restore --output publish/pages-root
+      - name: Verify static GitHub Pages bundle layout and subpath serving
+        run: |
+          set -euo pipefail
+          test -f publish/pages/wwwroot/.nojekyll
+          test -f publish/pages/wwwroot/index.html
+          test -f publish/pages/wwwroot/404.html
+          cmp -s publish/pages/wwwroot/index.html publish/pages/wwwroot/404.html
+          grep -q '<base href="/saveIt/" />' publish/pages/wwwroot/index.html
+
+          test -f publish/pages-root/wwwroot/.nojekyll
+          test -f publish/pages-root/wwwroot/index.html
+          test -f publish/pages-root/wwwroot/404.html
+          cmp -s publish/pages-root/wwwroot/index.html publish/pages-root/wwwroot/404.html
+          grep -q '<base href="/" />' publish/pages-root/wwwroot/index.html
+
+          js_file=$(find publish/pages/wwwroot/_framework -maxdepth 1 -name 'blazor.webassembly*.js' | head -n 1)
+          test -n "$js_file"
+          js_name=$(basename "$js_file")
+
+          stage_dir=$(mktemp -d)
+          ln -s "$PWD/publish/pages/wwwroot" "$stage_dir/saveIt"
+          python3 -m http.server 8199 --directory "$stage_dir" >/dev/null 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; rm -rf "$stage_dir"' EXIT
+
+          for i in $(seq 1 20); do
+            if curl -fsS "http://127.0.0.1:8199/saveIt/" >/dev/null; then
+              break
+            fi
+            sleep 0.25
+          done
+
+          curl -fsS "http://127.0.0.1:8199/saveIt/" | grep -q '<base href="/saveIt/" />'
+          curl -fsS "http://127.0.0.1:8199/saveIt/404.html" | grep -q '<base href="/saveIt/" />'
+          curl -fsSI "http://127.0.0.1:8199/saveIt/.nojekyll" >/dev/null
+          curl -fsSI "http://127.0.0.1:8199/saveIt/css/app.css" >/dev/null
+          curl -fsSI "http://127.0.0.1:8199/saveIt/_framework/$js_name" >/dev/null
+      - name: Verify Blazor WebAssembly startup in headless Chromium
+        run: |
+          set -euo pipefail
+          work_dir=$(mktemp -d)
+          trap 'rm -rf "$work_dir"' EXIT
+
+          cat > "$work_dir/serve_pages.py" <<'PYEOF'
+          import functools
+          import http.server
+          import os
+          import sys
+          import threading
+          import urllib.parse
+
+          class GitHubPagesHandler(http.server.SimpleHTTPRequestHandler):
+              def __init__(self, *args, base_prefix="", **kwargs):
+                  self.base_prefix = base_prefix
+                  super().__init__(*args, **kwargs)
+
+              extensions_map = {
+                  **http.server.SimpleHTTPRequestHandler.extensions_map,
+                  ".wasm": "application/wasm",
+                  ".js": "application/javascript",
+                  ".mjs": "application/javascript",
+                  ".css": "text/css",
+                  ".svg": "image/svg+xml",
+                  ".dat": "application/octet-stream",
+                  ".html": "text/html; charset=utf-8",
+              }
+
+              def translate_path(self, path):
+                  parsed = urllib.parse.urlsplit(path).path
+                  if self.base_prefix:
+                      if parsed == self.base_prefix or parsed.startswith(self.base_prefix + "/"):
+                          parsed = parsed[len(self.base_prefix):] or "/"
+                      else:
+                          return os.path.join(self.directory, "__outside_prefix__")
+                  return super().translate_path(parsed)
+
+              def do_GET(self):
+                  parsed = urllib.parse.urlsplit(self.path).path
+                  if self.base_prefix and parsed == self.base_prefix:
+                      self.send_response(302)
+                      self.send_header("Location", self.base_prefix + "/")
+                      self.end_headers()
+                      return
+
+                  fs_path = self.translate_path(self.path)
+                  if os.path.isdir(fs_path):
+                      index_file = os.path.join(fs_path, "index.html")
+                      if os.path.exists(index_file):
+                          return super().do_GET()
+
+                  if os.path.exists(fs_path) and not os.path.isdir(fs_path):
+                      return super().do_GET()
+
+                  fallback = os.path.join(self.directory, "404.html")
+                  if os.path.exists(fallback):
+                      with open(fallback, "rb") as f:
+                          body = f.read()
+                      self.send_response(404)
+                      self.send_header("Content-Type", "text/html; charset=utf-8")
+                      self.send_header("Content-Length", str(len(body)))
+                      self.end_headers()
+                      self.wfile.write(body)
+                      return
+
+                  self.send_error(404)
+
+              def log_message(self, format, *args):
+                  pass
+
+          def serve(port, directory, prefix):
+              handler = functools.partial(GitHubPagesHandler, directory=directory, base_prefix=prefix)
+              httpd = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+              httpd.serve_forever()
+
+          t1 = threading.Thread(target=serve, args=(8299, sys.argv[1], "/saveIt"), daemon=True)
+          t2 = threading.Thread(target=serve, args=(8300, sys.argv[2], ""), daemon=True)
+          t1.start()
+          t2.start()
+          threading.Event().wait()
+          PYEOF
+
+          python3 "$work_dir/serve_pages.py" "$PWD/publish/pages/wwwroot" "$PWD/publish/pages-root/wwwroot" &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; rm -rf "$work_dir"' EXIT
+
+          for i in $(seq 1 20); do
+            if curl -fsS "http://127.0.0.1:8299/saveIt/" >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:8300/" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.25
+          done
+
+          chrome_path="$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)"
+          if [ -n "$chrome_path" ]; then
+            npm install --prefix "$work_dir" --no-save playwright-core >/dev/null
+            pw_pkg="$work_dir/node_modules/playwright-core"
+          else
+            npm install --prefix "$work_dir" --no-save playwright >/dev/null
+            "$work_dir/node_modules/.bin/playwright" install chromium >/dev/null
+            pw_pkg="$work_dir/node_modules/playwright"
+          fi
+
+          cat > "$work_dir/smoke.mjs" <<'JSEOF'
+          import { createRequire } from 'node:module';
+          const require = createRequire(import.meta.url);
+          const { chromium } = require(process.env.PW_PKG);
+
+          const launchOptions = {
+            headless: true,
+            args: ['--no-sandbox', '--disable-dev-shm-usage'],
+          };
+          if (process.env.CHROME_PATH) {
+            launchOptions.executablePath = process.env.CHROME_PATH;
+          }
+
+          const browser = await chromium.launch(launchOptions);
+          try {
+            const verifyRoute = async ({ url, expectedStatus, expectedHeading, testInteractive }) => {
+              const context = await browser.newContext();
+              const page = await context.newPage();
+              const pageErrors = [];
+              const consoleErrors = [];
+              const failedAssets = [];
+              const backendRequests = [];
+
+              page.on('pageerror', (err) => {
+                pageErrors.push(err.message);
+              });
+              page.on('console', (msg) => {
+                if (msg.type() === 'error') {
+                  const text = msg.text();
+                  const loc = msg.location()?.url || '';
+                  if (expectedStatus === 404 && loc === url && text.includes('404')) {
+                    return;
+                  }
+                  consoleErrors.push(`${text} (${loc})`);
+                }
+              });
+              page.on('request', (req) => {
+                if (req.url().includes('/api/v1')) {
+                  backendRequests.push(req.url());
+                }
+              });
+              page.on('response', (res) => {
+                const req = res.request();
+                if (req.resourceType() === 'document' && res.url() === url) {
+                  return;
+                }
+                if (res.status() >= 400) {
+                  failedAssets.push(`${res.status()} ${res.url()} (${req.resourceType()})`);
+                }
+              });
+
+              const response = await page.goto(url, { waitUntil: 'networkidle', timeout: 60000 });
+              if (!response || response.status() !== expectedStatus) {
+                throw new Error(`Expected HTTP ${expectedStatus} for ${url}, got ${response?.status()}`);
+              }
+
+              await page.waitForSelector('h1', { timeout: 30000 });
+              const heading = await page.textContent('h1');
+              if (!heading || !heading.includes(expectedHeading)) {
+                throw new Error(`Expected heading '${expectedHeading}' on ${url}, got '${heading}'`);
+              }
+
+              await page.waitForSelector('.local-mode-banner', { timeout: 15000 });
+              const banner = await page.textContent('.local-mode-banner');
+              if (!banner || !banner.includes('Local Browser Mode')) {
+                throw new Error(`Missing Local Browser Mode disclosure on ${url}`);
+              }
+
+              if (testInteractive) {
+                await page.waitForFunction(
+                  () => document.querySelector('.status-output')?.textContent?.includes('3840000 internal units'),
+                  null,
+                  { timeout: 30000 }
+                );
+                await page.fill('#length-input', '1200.5');
+                await page.click('button:has-text("Validate via Domain")');
+                await page.waitForFunction(
+                  () => document.querySelector('.status-output')?.textContent?.includes('1920800 internal units'),
+                  null,
+                  { timeout: 15000 }
+                );
+              }
+
+              await context.close();
+
+              if (backendRequests.length > 0) {
+                throw new Error(`Unexpected backend API requests on ${url}: ${backendRequests.join('; ')}`);
+              }
+              if (failedAssets.length > 0) {
+                throw new Error(`Failed static assets on ${url}: ${failedAssets.join('; ')}`);
+              }
+              if (pageErrors.length > 0) {
+                throw new Error(`Uncaught page errors on ${url}: ${pageErrors.join('; ')}`);
+              }
+              if (consoleErrors.length > 0) {
+                throw new Error(`Console errors on ${url}: ${consoleErrors.join('; ')}`);
+              }
+            };
+
+            await verifyRoute({
+              url: 'http://127.0.0.1:8299/saveIt/',
+              expectedStatus: 200,
+              expectedHeading: 'SaveIt 1D Cutting Optimizer',
+              testInteractive: true,
+            });
+            await verifyRoute({
+              url: 'http://127.0.0.1:8299/saveIt/nonexistent-deep-link',
+              expectedStatus: 404,
+              expectedHeading: 'Not Found',
+              testInteractive: false,
+            });
+            await verifyRoute({
+              url: 'http://127.0.0.1:8300/',
+              expectedStatus: 200,
+              expectedHeading: 'SaveIt 1D Cutting Optimizer',
+              testInteractive: true,
+            });
+            await verifyRoute({
+              url: 'http://127.0.0.1:8300/nonexistent-deep-link',
+              expectedStatus: 404,
+              expectedHeading: 'Not Found',
+              testInteractive: false,
+            });
+          } finally {
+            await browser.close();
+          }
+          console.log('Headless Chromium Blazor WASM smoke checks passed for /saveIt/ and /.');
+          JSEOF
+
+          CHROME_PATH="$chrome_path" PW_PKG="$pw_pkg" node "$work_dir/smoke.mjs"
+
+  deploy-pages:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build-and-verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.403
+      - name: Restore locked dependencies
+        run: dotnet restore CuttingOptimizer.sln --locked-mode
+      - name: Publish standalone Blazor WebAssembly bundle for /saveIt/
+        run: dotnet publish src/CuttingOptimizer.Web.Wasm/CuttingOptimizer.Web.Wasm.csproj --configuration Release --no-restore -p:WasmBaseHref=/saveIt/ --output publish/pages
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: publish/pages/wwwroot
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
