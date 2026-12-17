@@ -245,6 +245,24 @@ public class ProjectReferenceBoundaryTests
             ["Microsoft.AspNetCore.Components.Endpoints"]);
         Assert.Single(componentsEndpointsViolation);
         Assert.Contains("Microsoft.AspNetCore.Components.Endpoints", componentsEndpointsViolation[0], StringComparison.Ordinal);
+
+        var mvcCoreViolation = FindProhibitedClientGraphDependencies(
+            "CuttingOptimizer.Web.Wasm",
+            ["Microsoft.AspNetCore.Mvc.Core"]);
+        Assert.Single(mvcCoreViolation);
+        Assert.Contains("Microsoft.AspNetCore.Mvc.Core", mvcCoreViolation[0], StringComparison.Ordinal);
+
+        var httpAbstractionsViolation = FindProhibitedClientGraphDependencies(
+            "CuttingOptimizer.Ui",
+            ["Microsoft.AspNetCore.Http.Abstractions"]);
+        Assert.Single(httpAbstractionsViolation);
+        Assert.Contains("Microsoft.AspNetCore.Http.Abstractions", httpAbstractionsViolation[0], StringComparison.Ordinal);
+
+        var routingViolation = FindProhibitedClientGraphDependencies(
+            "CuttingOptimizer.Web.Wasm",
+            ["Microsoft.AspNetCore.Routing"]);
+        Assert.Single(routingViolation);
+        Assert.Contains("Microsoft.AspNetCore.Routing", routingViolation[0], StringComparison.Ordinal);
     }
 
     private static IReadOnlyList<string> ReadLockFilePackageIds(string lockFilePath)
@@ -320,6 +338,10 @@ public class ProjectReferenceBoundaryTests
             || dependencyId.StartsWith("Microsoft.AspNetCore.Components.Endpoints", StringComparison.OrdinalIgnoreCase)
             || dependencyId.StartsWith("Microsoft.AspNetCore.Server.", StringComparison.OrdinalIgnoreCase)
             || dependencyId.StartsWith("Microsoft.AspNetCore.Hosting", StringComparison.OrdinalIgnoreCase)
+            || dependencyId.StartsWith("Microsoft.AspNetCore.Mvc", StringComparison.OrdinalIgnoreCase)
+            || dependencyId.StartsWith("Microsoft.AspNetCore.Http", StringComparison.OrdinalIgnoreCase)
+            || dependencyId.StartsWith("Microsoft.AspNetCore.Builder", StringComparison.OrdinalIgnoreCase)
+            || dependencyId.StartsWith("Microsoft.AspNetCore.Routing", StringComparison.OrdinalIgnoreCase)
             || dependencyId.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.OrdinalIgnoreCase)
             || string.Equals(dependencyId, "Npgsql", StringComparison.OrdinalIgnoreCase)
             || dependencyId.StartsWith("Npgsql.", StringComparison.OrdinalIgnoreCase);
