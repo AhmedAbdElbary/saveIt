@@ -297,14 +297,17 @@ scoped approvals together determine readiness.
 | Jobs | `scope:jobs` | P1-09, P1-12, P1-15, P1-16 |
 | Database | `scope:db` | P1-10, P1-13, P1-14, P1-36 |
 | Configuration | `scope:configuration` | P1-19, P1-20 |
-| UI | `scope:ui` | P1-22, P1-23, P1-24, P1-25, P1-26, P1-34 |
+| UI | `scope:ui` | P1-22, P1-23, P1-24, P1-25, P1-26, P1-34, P1-38 |
 | Reporting | `scope:reporting` | P1-27, P1-28 |
 | Tests/verification | `scope:tests` | P1-11, P1-29, P1-30, P1-31, P1-33 |
 | Operations | `scope:ops` | P1-32 |
 | Usage/audit (secondary) | `scope:usage` | P1-09, P1-10, P1-13, P1-14, P1-16, P1-17, P1-26, P1-30, P1-36 |
+| Build/CI (secondary) | `scope:build` | P1-38 |
+| Operations (secondary) | `scope:ops` | P1-38 |
 
-Use the grouping guide and assumption register for all 37 work packages,
-including the three bounded integration tickets added after review (P1-34/35/36).
+Use the grouping guide and assumption register for all 38 work packages,
+including the three bounded integration tickets added after review (P1-34/35/36)
+and the additive post-integration GitHub Pages deliverable (P1-38).
 Each live issue carries its primary/secondary scope, assumptions and direct
 prerequisites. Package numbers are stable identifiers, not an execution sequence.
 
@@ -884,6 +887,51 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   reread or success-shaped fallback on database failure.
 - Scoped decisions: SQL/query implementation within P1-08's approved page contract.
 
+### P1-38 - Enable standalone Blazor WebAssembly deployment for GitHub Pages
+
+- Depends on: P1-07, P1-20, P1-21, P1-22, P1-24, P1-34. Additive post-integration
+  deliverable (`stage:integration`); does NOT block Batch 1, Batch 2, or
+  server-side final acceptance `P1-33 / #37`.
+- Deliverable/scope: Primary `scope:ui`, secondary `scope:build`, `scope:ops`.
+  Additive standalone static Blazor WebAssembly edition hosted on GitHub Pages
+  that reuses `CuttingOptimizer.Domain` and `CuttingOptimizer.Application`
+  directly in-browser (zero backend server, PostgreSQL, or authoritative usage
+  dependency), while keeping the server-hosted Phase 1 application
+  (`CuttingOptimizer.Web` + PostgreSQL 18 + durable jobs + authoritative usage)
+  completely intact. Excludes modifying or replacing server-hosted Phase 1
+  runtime/persistence, duplicating cutting/accounting logic in JS/UI, or
+  blocking `#37`.
+- Chunks:
+  1. Obtain user approval for `TA-040` (`TA-003` project-reference matrix expansion
+     for the Blazor WASM host project + shared Razor UI library if needed,
+     client-side execution budget/cooperative UI yielding strategy, browser-local
+     cut-sheet export/print mechanism, and GitHub Pages visibility/workflow
+     prerequisites).
+  2. Scaffold the Blazor WebAssembly static host with subpath `<base href>`
+     support (`/saveIt/` and `/`), SPA `404.html` fallback, `.nojekyll`, and
+     explicit "Local Browser Mode (no server persistence or billing)" UI disclosure.
+  3. Wire client-side settings, indicative preview, portable settings JSON
+     import/export, bounded in-browser 1D optimization with cooperative
+     cancellation, and browser-local cut-sheet export/print.
+  4. Add GitHub Actions static publish/deploy workflow (pinned `.NET SDK 10.0.403`,
+     `--locked-mode`, Release publish verification, subpath asset check) and
+     automated static-host verification tests.
+- Acceptance: explicit `TA-040` approval recorded before implementation;
+  published static bundle runs independently on GitHub Pages (`/saveIt/` and
+  `/`) with SPA `404.html` + `.nojekyll` and zero runtime backend/DB calls;
+  in-browser validation, indicative preview, accounting, plan validation, and
+  deterministic optimization reuse `Domain` and `Application` directly; portable
+  settings JSON import/export works locally; bounded optimization supports
+  cooperative cancellation without freezing UI and displays `OptimalityProven = false`
+  + termination metadata; browser-only disclosure is explicit and server-hosted
+  `CuttingOptimizer.Web`, PostgreSQL, and `ProjectReferenceBoundaryTests` remain
+  intact; pinned SDK `10.0.403` `--locked-mode` workflow and automated static-host
+  verification pass with zero missing assets or console errors.
+- Review: zero duplicated cutting/accounting rules, zero regressions in
+  server-hosted projects/tests, strict adherence to approved `TA-003` update, no
+  fabricated server/usage claims in browser mode, and working `/saveIt/` routing.
+- Scoped decisions: `TA-040` (`Pending approval` before coding).
+
 ## Direct dependency graph
 
 The following JSON is the canonical direct-edge list for issue linking and
@@ -927,7 +975,8 @@ acyclic/readiness validation. The tracker itself is not a work package.
   "P1-33": ["P1-29", "P1-30", "P1-31", "P1-32"],
   "P1-34": ["P1-20", "P1-23"],
   "P1-35": ["P1-08"],
-  "P1-36": ["P1-08", "P1-09", "P1-10"]
+  "P1-36": ["P1-08", "P1-09", "P1-10"],
+  "P1-38": ["P1-07", "P1-20", "P1-21", "P1-22", "P1-24", "P1-34"]
 }
 ```
 
@@ -943,6 +992,7 @@ numbers. Semicolons separate suggested waves, not extra blocking edges.
 | Backend (13) | 06, 11; 07, 10; 12, 13, 36; 14; 15; 16, 17; 18; 30 | All eight foundation outputs accepted together. |
 | Settings, preview and rendering (8) | 19, 22, 21, 27; 20, 23; 24, 34 | Same accepted foundation revision as backend. |
 | Integration (7) | 25, 28, 32; 26, 31; 29; 33 | Both complete batches integrated and accepted. |
+| Additive post-integration (1) | 38 | Direct prerequisites (07, 20, 21, 22, 24, 34) accepted on `develop`; `TA-040` approved. Does not block Batch 1, Batch 2, or 33. |
 
 Record the common commit, approved interfaces, actual build/test evidence and
 known limitations before each handoff. Branch from `develop`, verify the
@@ -967,9 +1017,9 @@ budget expiry (TA-017), and preview DTO conventions (TA-023).
 
 Live tracker: [Phase 1 implementation tracker](https://github.com/AhmedAbdElbary/saveIt/issues/2).
 Milestone: [Phase 1: Internal foundation and workflow](https://github.com/AhmedAbdElbary/saveIt/milestone/1).
-All 37 work tickets and the tracker belong to this milestone; no due date is set.
+All 38 work tickets (37 core server-hosted packages plus additive `P1-38`) and the tracker belong to this milestone; no due date is set.
 The repository also has the approved roadmap's Phase 2, Phase 3 and Phase 4 milestones.
-All 37 work packages are created. Scope labels organize ownership; actual blocking edges follow the direct graph.
+All 37 core Phase 1 work packages and the additive post-integration `P1-38` package are created. Scope labels organize ownership; actual blocking edges follow the direct graph. `P1-38` does not block Batch 1, Batch 2, or server-side final acceptance `P1-33 / #37`.
 
 | Plan ID | GitHub ticket | Primary scope | Direct prerequisite tickets |
 | --- | --- | --- | --- |
@@ -1010,6 +1060,7 @@ All 37 work packages are created. Scope labels organize ownership; actual blocki
 | P1-34 | [#36](https://github.com/AhmedAbdElbary/saveIt/issues/36) | ui | #22, #26 |
 | P1-35 | [#38](https://github.com/AhmedAbdElbary/saveIt/issues/38) | api | #11 |
 | P1-36 | [#39](https://github.com/AhmedAbdElbary/saveIt/issues/39) | db | #11, #12, #14 |
+| P1-38 | [#63](https://github.com/AhmedAbdElbary/saveIt/issues/63) | ui | #5, #22, #27, #23, #25, #36 |
 
 P1-19 approval is required for the portable adapter (P1-20) and its file
 actions (P1-34), not for the in-memory form or preview. Manual job control

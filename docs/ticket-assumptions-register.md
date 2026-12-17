@@ -384,7 +384,7 @@ readiness review. They specify contracts, not evidence of implementation.
 
 ## Current ticket reference state
 
-All 37 Phase 1 work issues have been created and are indexed in the
+All 37 core Phase 1 work issues and the additive post-integration GitHub Pages issue ([P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63)) have been created and are indexed in the
 [implementation plan](phase-1-implementation-plan.md) and its live GitHub tracker.
 The links in each row below are actual issue numbers verified from GitHub;
 planning IDs remain visible so they cannot be confused with issue numbers.

@@ -233,6 +233,18 @@ public class ProjectReferenceBoundaryTests
             ["Microsoft.AspNetCore.App"]);
         Assert.Single(aspNetAppViolation);
         Assert.Contains("Microsoft.AspNetCore.App", aspNetAppViolation[0], StringComparison.Ordinal);
+
+        var componentsServerViolation = FindProhibitedClientGraphDependencies(
+            "CuttingOptimizer.Ui",
+            ["Microsoft.AspNetCore.Components.Server"]);
+        Assert.Single(componentsServerViolation);
+        Assert.Contains("Microsoft.AspNetCore.Components.Server", componentsServerViolation[0], StringComparison.Ordinal);
+
+        var componentsEndpointsViolation = FindProhibitedClientGraphDependencies(
+            "CuttingOptimizer.Web.Wasm",
+            ["Microsoft.AspNetCore.Components.Endpoints"]);
+        Assert.Single(componentsEndpointsViolation);
+        Assert.Contains("Microsoft.AspNetCore.Components.Endpoints", componentsEndpointsViolation[0], StringComparison.Ordinal);
     }
 
     private static IReadOnlyList<string> ReadLockFilePackageIds(string lockFilePath)
@@ -304,6 +316,8 @@ public class ProjectReferenceBoundaryTests
         return string.Equals(dependencyId, "Microsoft.AspNetCore.App", StringComparison.OrdinalIgnoreCase)
             || string.Equals(dependencyId, "Microsoft.AspNetCore", StringComparison.OrdinalIgnoreCase)
             || string.Equals(dependencyId, "Microsoft.AspNetCore.Components.WebAssembly.Server", StringComparison.OrdinalIgnoreCase)
+            || dependencyId.StartsWith("Microsoft.AspNetCore.Components.Server", StringComparison.OrdinalIgnoreCase)
+            || dependencyId.StartsWith("Microsoft.AspNetCore.Components.Endpoints", StringComparison.OrdinalIgnoreCase)
             || dependencyId.StartsWith("Microsoft.AspNetCore.Server.", StringComparison.OrdinalIgnoreCase)
             || dependencyId.StartsWith("Microsoft.AspNetCore.Hosting", StringComparison.OrdinalIgnoreCase)
             || dependencyId.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.OrdinalIgnoreCase)

@@ -63,6 +63,7 @@ html, body {
     background: #fff1f1;
     border-top: 2px solid #da1e28;
     bottom: 0;
+    box-sizing: border-box;
     display: none;
     left: 0;
     padding: 0.6rem 1.25rem;

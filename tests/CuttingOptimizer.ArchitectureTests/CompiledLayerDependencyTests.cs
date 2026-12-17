@@ -229,6 +229,20 @@ public class CompiledLayerDependencyTests
         Assert.Single(wasmServerHost);
         Assert.Contains("CuttingOptimizer.Web.Wasm", wasmServerHost[0], StringComparison.Ordinal);
         Assert.Contains("Microsoft.AspNetCore.Components.WebAssembly.Server", wasmServerHost[0], StringComparison.Ordinal);
+
+        var uiComponentsServer = FindClientHostTechnologyViolations(
+            "CuttingOptimizer.Ui",
+            ["System.Runtime", "Microsoft.AspNetCore.Components.Server"]);
+        Assert.Single(uiComponentsServer);
+        Assert.Contains("CuttingOptimizer.Ui", uiComponentsServer[0], StringComparison.Ordinal);
+        Assert.Contains("Microsoft.AspNetCore.Components.Server", uiComponentsServer[0], StringComparison.Ordinal);
+
+        var wasmComponentsEndpoints = FindClientHostTechnologyViolations(
+            "CuttingOptimizer.Web.Wasm",
+            ["System.Runtime", "Microsoft.AspNetCore.Components.Endpoints"]);
+        Assert.Single(wasmComponentsEndpoints);
+        Assert.Contains("CuttingOptimizer.Web.Wasm", wasmComponentsEndpoints[0], StringComparison.Ordinal);
+        Assert.Contains("Microsoft.AspNetCore.Components.Endpoints", wasmComponentsEndpoints[0], StringComparison.Ordinal);
     }
 
     private static IReadOnlyList<string> ReadAssemblyReferences(string assemblyName)
@@ -343,6 +357,8 @@ public class CompiledLayerDependencyTests
             || assemblyName.StartsWith("Microsoft.AspNetCore.Http", StringComparison.Ordinal)
             || assemblyName.StartsWith("Microsoft.AspNetCore.Builder", StringComparison.Ordinal)
             || assemblyName.StartsWith("Microsoft.AspNetCore.Routing", StringComparison.Ordinal)
+            || assemblyName.StartsWith("Microsoft.AspNetCore.Components.Server", StringComparison.Ordinal)
+            || assemblyName.StartsWith("Microsoft.AspNetCore.Components.Endpoints", StringComparison.Ordinal)
             || string.Equals(assemblyName, "Microsoft.AspNetCore.Components.WebAssembly.Server", StringComparison.Ordinal);
     }
 

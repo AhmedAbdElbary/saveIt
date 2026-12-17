@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -16,6 +17,10 @@ public class WasmStaticPublishSmokeTests
     private static readonly Regex AssetReferencePattern = new(
         @"(?:src|href)=""([^""]+)""",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex ImportMapPattern = new(
+        @"<script\s+type=""importmap""[^>]*>(.*?)</script>",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Singleline);
 
     [Fact]
     public async Task Published_wasm_bundle_serves_subpath_assets_and_404_fallback()
@@ -101,27 +106,101 @@ public class WasmStaticPublishSmokeTests
                 $"Expected 200 OK for '{assetUrl}' but got {assetResponse.StatusCode}.");
         }
 
-        var frameworkDir = Path.Combine(wwwroot, "_framework");
-        var frameworkFiles = Directory
-            .EnumerateFiles(frameworkDir)
-            .Select(Path.GetFileName)
-            .Where(name => !string.IsNullOrEmpty(name)
-                && !name.EndsWith(".gz", StringComparison.OrdinalIgnoreCase)
-                && !name.EndsWith(".br", StringComparison.OrdinalIgnoreCase))
-            .ToArray();
+        var importMapMatch = ImportMapPattern.Match(indexHtml);
+        Assert.True(importMapMatch.Success, "Expected <script type=\"importmap\"> in index.html.");
+        using var importMapDoc = JsonDocument.Parse(importMapMatch.Groups[1].Value);
+        var imports = importMapDoc.RootElement.GetProperty("imports");
+        var dotnetModuleRelativePath = imports.GetProperty("./_framework/dotnet.js").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(dotnetModuleRelativePath));
+        var normalizedDotnetPath = dotnetModuleRelativePath!.TrimStart('.', '/');
 
-        Assert.Contains(frameworkFiles, name => name!.StartsWith("CuttingOptimizer.Domain.", StringComparison.Ordinal) && name.EndsWith(".wasm", StringComparison.Ordinal));
-        Assert.Contains(frameworkFiles, name => name!.StartsWith("CuttingOptimizer.Application.", StringComparison.Ordinal) && name.EndsWith(".wasm", StringComparison.Ordinal));
-        Assert.Contains(frameworkFiles, name => name!.StartsWith("CuttingOptimizer.Ui.", StringComparison.Ordinal) && name.EndsWith(".wasm", StringComparison.Ordinal));
-        Assert.Contains(frameworkFiles, name => name!.StartsWith("CuttingOptimizer.Web.Wasm.", StringComparison.Ordinal) && name.EndsWith(".wasm", StringComparison.Ordinal));
+        var dotnetJsResponse = await client.GetAsync($"{baseHref}{normalizedDotnetPath}");
+        Assert.True(
+            dotnetJsResponse.StatusCode == HttpStatusCode.OK,
+            $"Expected 200 OK for '{baseHref}{normalizedDotnetPath}' but got {dotnetJsResponse.StatusCode}.");
+        var dotnetJsContent = await dotnetJsResponse.Content.ReadAsStringAsync();
 
-        foreach (var fileName in frameworkFiles)
+        var manifestJson = ExtractEmbeddedBootManifestJson(dotnetJsContent);
+        using var manifestDoc = JsonDocument.Parse(manifestJson);
+        Assert.Equal("CuttingOptimizer.Web.Wasm", manifestDoc.RootElement.GetProperty("mainAssemblyName").GetString());
+
+        var resources = manifestDoc.RootElement.GetProperty("resources");
+        var manifestResourceNames = CollectManifestResourceNames(resources);
+        Assert.NotEmpty(manifestResourceNames);
+
+        var assemblies = resources.GetProperty("assembly");
+        var assemblyVirtualPaths = assemblies
+            .EnumerateArray()
+            .Select(entry => entry.GetProperty("virtualPath").GetString())
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.Contains("CuttingOptimizer.Domain.wasm", assemblyVirtualPaths);
+        Assert.Contains("CuttingOptimizer.Application.wasm", assemblyVirtualPaths);
+        Assert.Contains("CuttingOptimizer.Ui.wasm", assemblyVirtualPaths);
+        Assert.Contains("CuttingOptimizer.Web.Wasm.wasm", assemblyVirtualPaths);
+
+        foreach (var resourceName in manifestResourceNames)
         {
-            var frameworkUrl = $"{baseHref}_framework/{fileName}";
-            using var assetResponse = await client.GetAsync(frameworkUrl);
+            var resourcePath = Path.Combine(wwwroot, "_framework", resourceName);
+            Assert.True(File.Exists(resourcePath), $"Manifest resource missing on disk: {resourcePath}");
+
+            var resourceUrl = $"{baseHref}_framework/{resourceName}";
+            using var resourceResponse = await client.GetAsync(resourceUrl);
             Assert.True(
-                assetResponse.StatusCode == HttpStatusCode.OK,
-                $"Expected 200 OK for boot asset '{frameworkUrl}' but got {assetResponse.StatusCode}.");
+                resourceResponse.StatusCode == HttpStatusCode.OK,
+                $"Expected 200 OK for manifest boot resource '{resourceUrl}' but got {resourceResponse.StatusCode}.");
+            var bytes = await resourceResponse.Content.ReadAsByteArrayAsync();
+            Assert.NotEmpty(bytes);
+        }
+    }
+
+    private static string ExtractEmbeddedBootManifestJson(string dotnetJsContent)
+    {
+        const string startMarker = "/*json-start*/";
+        const string endMarker = "/*json-end*/";
+
+        var startIndex = dotnetJsContent.IndexOf(startMarker, StringComparison.Ordinal);
+        Assert.True(startIndex >= 0, "Expected /*json-start*/ boot manifest marker in dotnet.js.");
+        var jsonStart = startIndex + startMarker.Length;
+        var endIndex = dotnetJsContent.IndexOf(endMarker, jsonStart, StringComparison.Ordinal);
+        Assert.True(endIndex > jsonStart, "Expected /*json-end*/ boot manifest marker in dotnet.js.");
+
+        return dotnetJsContent[jsonStart..endIndex];
+    }
+
+    private static IReadOnlyList<string> CollectManifestResourceNames(JsonElement resources)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        CollectResourceNamesRecursive(resources, names);
+        return names.OrderBy(name => name, StringComparer.Ordinal).ToArray();
+    }
+
+    private static void CollectResourceNamesRecursive(JsonElement element, HashSet<string> names)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            if (element.TryGetProperty("name", out var nameProperty)
+                && nameProperty.ValueKind == JsonValueKind.String)
+            {
+                var name = nameProperty.GetString();
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    names.Add(name);
+                }
+            }
+
+            foreach (var property in element.EnumerateObject())
+            {
+                CollectResourceNamesRecursive(property.Value, names);
+            }
+        }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                CollectResourceNamesRecursive(item, names);
+            }
         }
     }
 
