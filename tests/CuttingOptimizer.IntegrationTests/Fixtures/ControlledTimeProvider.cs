@@ -5,6 +5,9 @@ public sealed class ControlledTimeProvider : TimeProvider
     public static readonly DateTimeOffset DefaultInitialUtc =
         new(2026, 12, 22, 0, 0, 0, TimeSpan.Zero);
 
+    // Used when the caller suppressed flow, so callbacks do not see the advancing caller's context.
+    private static readonly ExecutionContext EmptyExecutionContext = CaptureEmptyExecutionContext();
+
     private readonly Lock _gate = new();
     private DateTimeOffset _utcNow;
     private readonly List<ControlledTimer> _timers = [];
@@ -144,6 +147,19 @@ public sealed class ControlledTimeProvider : TimeProvider
         }
     }
 
+    private static ExecutionContext CaptureEmptyExecutionContext()
+    {
+        ExecutionContext? context = null;
+        var thread = new Thread(() =>
+        {
+            context = ExecutionContext.Capture();
+        });
+        thread.UnsafeStart();
+        thread.Join();
+
+        return context ?? throw new InvalidOperationException("Could not capture an empty execution context.");
+    }
+
     private static void ValidateDuration(TimeSpan value, string paramName)
     {
         if (value < TimeSpan.Zero && value != Timeout.InfiniteTimeSpan)
@@ -189,8 +205,7 @@ public sealed class ControlledTimeProvider : TimeProvider
 
         while (true)
         {
-            TimerCallback? callback;
-            object? state;
+            ControlledTimer? dueTimer;
 
             lock (_gate)
             {
@@ -199,7 +214,7 @@ public sealed class ControlledTimeProvider : TimeProvider
                     return _utcNow;
                 }
 
-                if (!TryDequeueNextDueTimerLocked(targetTicks, out callback, out state, out var fireTicks))
+                if (!TryDequeueNextDueTimerLocked(targetTicks, out dueTimer, out var fireTicks))
                 {
                     if (targetTicks > _utcNow.UtcTicks)
                     {
@@ -215,7 +230,7 @@ public sealed class ControlledTimeProvider : TimeProvider
                 }
             }
 
-            callback!(state);
+            dueTimer!.InvokeCallback();
         }
     }
 
@@ -264,8 +279,7 @@ public sealed class ControlledTimeProvider : TimeProvider
         ControlledTimer triggerTimer,
         long triggerScheduleVersion)
     {
-        TimerCallback? callback;
-        object? state;
+        ControlledTimer? dueTimer;
 
         while (true)
         {
@@ -282,30 +296,27 @@ public sealed class ControlledTimeProvider : TimeProvider
                     // Reset stopped the flush before this zero-due timer was reached; fire it once now
                     // unless a callback already ran, changed, or disposed it.
                     triggerTimer.DueTicks = NextPeriodicDueTicks(_utcNow.UtcTicks, triggerTimer.PeriodTicks);
-                    callback = triggerTimer.Callback;
-                    state = triggerTimer.State;
                     break;
                 }
 
-                if (!TryDequeueNextDueTimerLocked(maxTicks, out callback, out state, out _))
+                if (!TryDequeueNextDueTimerLocked(maxTicks, out dueTimer, out _))
                 {
                     return;
                 }
             }
 
-            callback!(state);
+            dueTimer!.InvokeCallback();
         }
 
-        callback!(state);
+        triggerTimer.InvokeCallback();
     }
 
     private bool TryDequeueNextDueTimerLocked(
         long maxTicks,
-        out TimerCallback? callback,
-        out object? state,
+        out ControlledTimer? nextTimer,
         out long fireTicks)
     {
-        ControlledTimer? nextTimer = null;
+        nextTimer = null;
         for (var i = 0; i < _timers.Count; i++)
         {
             var candidate = _timers[i];
@@ -324,8 +335,6 @@ public sealed class ControlledTimeProvider : TimeProvider
 
         if (nextTimer is null)
         {
-            callback = null;
-            state = null;
             fireTicks = 0;
             return false;
         }
@@ -336,14 +345,15 @@ public sealed class ControlledTimeProvider : TimeProvider
         // Reschedule before releasing _gate so re-entrant Change/Dispose inside the callback wins.
         nextTimer.DueTicks = NextPeriodicDueTicks(fireTicks, nextTimer.PeriodTicks);
 
-        callback = nextTimer.Callback;
-        state = nextTimer.State;
         return true;
     }
 
     private sealed class ControlledTimer : ITimer
     {
         private readonly ControlledTimeProvider _provider;
+        private readonly TimerCallback _callback;
+        private readonly object? _state;
+        private readonly ExecutionContext _executionContext;
 
         public ControlledTimer(
             ControlledTimeProvider provider,
@@ -352,14 +362,11 @@ public sealed class ControlledTimeProvider : TimeProvider
             long sequence)
         {
             _provider = provider;
-            Callback = callback;
-            State = state;
+            _callback = callback;
+            _state = state;
+            _executionContext = ExecutionContext.Capture() ?? EmptyExecutionContext;
             Sequence = sequence;
         }
-
-        public TimerCallback Callback { get; }
-
-        public object? State { get; }
 
         public long Sequence { get; }
 
@@ -371,6 +378,17 @@ public sealed class ControlledTimeProvider : TimeProvider
         public long ScheduleVersion { get; set; }
 
         public bool Disposed { get; set; }
+
+        public void InvokeCallback()
+        {
+            ExecutionContext.Run(
+                _executionContext,
+                _ =>
+                {
+                    _callback(_state);
+                },
+                state: null);
+        }
 
         public bool Change(TimeSpan dueTime, TimeSpan period)
         {

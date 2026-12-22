@@ -656,6 +656,57 @@ public sealed class PostgreSqlFixtureTests
         Assert.Equal(1, firings);
     }
 
+    [Theory]
+    [InlineData(false, "registration")]
+    [InlineData(true, null)]
+    public void Controlled_time_provider_runs_callbacks_in_the_registration_execution_context(
+        bool suppressFlow,
+        string? expectedValue)
+    {
+        var clock = new ControlledTimeProvider();
+        var ambient = new AsyncLocal<string?>();
+        var observed = new List<string?>();
+
+        ITimer RegisterTimer(TimeSpan dueTime)
+        {
+            return clock.CreateTimer(
+                _ =>
+                {
+                    observed.Add(ambient.Value);
+                    ambient.Value = "callback";
+                },
+                state: null,
+                dueTime,
+                Timeout.InfiniteTimeSpan);
+        }
+
+        ambient.Value = "registration";
+        ITimer timer;
+        if (suppressFlow)
+        {
+            using (ExecutionContext.SuppressFlow())
+            {
+                timer = RegisterTimer(TimeSpan.FromSeconds(1));
+            }
+        }
+        else
+        {
+            timer = RegisterTimer(TimeSpan.FromSeconds(1));
+        }
+
+        using (timer)
+        {
+            ambient.Value = "caller";
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.Equal("caller", ambient.Value);
+
+            timer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+            Assert.Equal("caller", ambient.Value);
+        }
+
+        Assert.Equal([expectedValue, expectedValue], observed);
+    }
+
     [Fact]
     public async Task Postgres_fault_seam_injects_scripted_faults_and_recovers_on_subsequent_attempt()
     {
