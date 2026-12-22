@@ -1,4 +1,3 @@
-using System.Net.Http.Headers;
 using CuttingOptimizer.Shared.Contracts.V1;
 using CuttingOptimizer.Web.Contracts.V1;
 
@@ -14,22 +13,9 @@ public sealed class ApiV1EndpointBinding
         _validation = validation ?? throw new ArgumentNullException(nameof(validation));
     }
 
-    public async Task<BoundaryValidationResult<byte[]>> ReadJsonBodyAsync(HttpContext context, CancellationToken cancellationToken = default)
+    public Task<BoundaryValidationResult<byte[]>> ReadJsonBodyAsync(HttpContext context, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(context);
-        if (_validation.ValidateByteLimit(context.Request.ContentLength ?? 0) is { } sizeError)
-        {
-            return new(null, ApiProblemDetailsMapper.WithRequestContext(sizeError, context));
-        }
-
-        if (!IsJsonOrAbsentContentType(context.Request.ContentType))
-        {
-            var mediaError = ApiProblemDetailsMapper.FromStatusCode(StatusCodes.Status415UnsupportedMediaType, context.Request.Path.Value);
-            return new(null, ApiProblemDetailsMapper.WithRequestContext(mediaError, context));
-        }
-
-        var readResult = await _validation.ReadBoundedUtf8Async(context.Request.Body, context.Request.ContentLength, cancellationToken);
-        return readResult.IsSuccess ? readResult : new(null, ApiProblemDetailsMapper.WithRequestContext(readResult.Error!, context));
+        return ApiV1JsonBodyReader.ReadJsonBodyAsync(context, cancellationToken);
     }
 
     public async Task<BoundaryValidationResult<T>> BindStrictJsonAsync<T>(HttpContext context, CancellationToken cancellationToken = default) where T : class
@@ -62,13 +48,5 @@ public sealed class ApiV1EndpointBinding
         var idempotencyKey = hasHeader ? values[0] : null;
         var mapped = _validation.ValidateJobSubmission(bodyResult.Value!, idempotencyKey, jobId, submittedAtUtc);
         return mapped.IsSuccess ? mapped : new(null, null, ApiProblemDetailsMapper.WithRequestContext(mapped.Error!, context));
-    }
-
-    private static bool IsJsonOrAbsentContentType(string? contentType)
-    {
-        if (string.IsNullOrWhiteSpace(contentType)) { return true; }
-        if (!MediaTypeHeaderValue.TryParse(contentType, out var parsed) || parsed.MediaType is null) { return false; }
-        return string.Equals(parsed.MediaType, "application/json", StringComparison.OrdinalIgnoreCase)
-            || parsed.MediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase);
     }
 }

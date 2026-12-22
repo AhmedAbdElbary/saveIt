@@ -22,28 +22,58 @@ public static class ApiJsonSerialization
     /// <summary>Deserializes a submission payload while enforcing duplicate-key and strict schema rules.</summary>
     public static bool TryDeserializeSubmitJobRequest(ReadOnlySpan<byte> utf8Json, out SubmitJobRequest? request, out ApiProblemDetails? error)
     {
-        request = null;
-        if (utf8Json.IsEmpty) { error = InvalidJson("Request body must not be empty."); return false; }
-        try
-        {
-            if (ScanForDuplicateOrNullProperties(utf8Json, out error)) { return false; }
-            request = JsonSerializer.Deserialize<SubmitJobRequest>(utf8Json, StrictOptions);
-            if (request is null) { error = InvalidJson("Request body must be a JSON object."); return false; }
-            error = null; return true;
-        }
-        catch (JsonException ex)
-        {
-            var path = string.IsNullOrEmpty(ex.Path) || ex.Path == "$" ? string.Empty
-                : (ex.Path.StartsWith("$.", StringComparison.Ordinal) ? ex.Path[2..] : ex.Path.TrimStart('$'));
-            var isUnknown = ex.Message.Contains("could not be mapped", StringComparison.OrdinalIgnoreCase);
-            var code = isUnknown ? ApiContractConstants.FieldErrorCodes.UnknownProperty : ApiContractConstants.FieldErrorCodes.InvalidFormat;
-            error = InvalidJson("Request payload failed strict JSON parsing.", string.IsNullOrEmpty(path) ? Array.Empty<ApiFieldError>()
-                : [new ApiFieldError(path, code, isUnknown ? "Unknown JSON property is not permitted." : "JSON value is invalid for this field.")]);
-            return false;
-        }
+        return TryDeserializeStrict(utf8Json, out request, out error);
+    }
+
+    /// <summary>Deserializes a preview payload while enforcing duplicate-key and strict schema rules.</summary>
+    public static bool TryDeserializePreviewRequest(ReadOnlySpan<byte> utf8Json, out PreviewRequest? request, out ApiProblemDetails? error)
+    {
+        return TryDeserializeStrict(utf8Json, out request, out error);
     }
 
     public static string Serialize<T>(T value) { return JsonSerializer.Serialize(value, StrictOptions); }
+
+    private static bool TryDeserializeStrict<T>(ReadOnlySpan<byte> utf8Json, out T? value, out ApiProblemDetails? error) where T : class
+    {
+        value = null;
+        if (utf8Json.IsEmpty)
+        {
+            error = InvalidJson("Request body must not be empty.");
+            return false;
+        }
+
+        try
+        {
+            if (ScanForDuplicateOrNullProperties(utf8Json, out error))
+            {
+                return false;
+            }
+
+            value = JsonSerializer.Deserialize<T>(utf8Json, StrictOptions);
+            if (value is null)
+            {
+                error = InvalidJson("Request body must be a JSON object.");
+                return false;
+            }
+
+            error = null;
+            return true;
+        }
+        catch (JsonException ex)
+        {
+            var path = string.IsNullOrEmpty(ex.Path) || ex.Path == "$"
+                ? string.Empty
+                : (ex.Path.StartsWith("$.", StringComparison.Ordinal) ? ex.Path[2..] : ex.Path.TrimStart('$'));
+            var isUnknown = ex.Message.Contains("could not be mapped", StringComparison.OrdinalIgnoreCase);
+            var code = isUnknown ? ApiContractConstants.FieldErrorCodes.UnknownProperty : ApiContractConstants.FieldErrorCodes.InvalidFormat;
+            error = InvalidJson(
+                "Request payload failed strict JSON parsing.",
+                string.IsNullOrEmpty(path)
+                    ? Array.Empty<ApiFieldError>()
+                    : [new ApiFieldError(path, code, isUnknown ? "Unknown JSON property is not permitted." : "JSON value is invalid for this field.")]);
+            return false;
+        }
+    }
 
     private static bool ScanForDuplicateOrNullProperties(ReadOnlySpan<byte> utf8Json, out ApiProblemDetails? error)
     {
