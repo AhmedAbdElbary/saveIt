@@ -634,6 +634,9 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
 - Review: API schema approval did not approve this format; no silent defaults,
   database profile, changed resolution, or automatic version migration.
 - Scoped decisions: this entire deliberately deferred file contract.
+  Approved on `2026-12-22` (`TA-020`, `QD-048`–`QD-050`): see
+  [Portable settings JSON contract (v1)](portable-settings-contract.md).
+  Implementation remains in P1-20 (`#22`) and transport in P1-34 (`#36`).
 
 ### P1-20 - Implement stateless settings file import/export
 
@@ -1012,6 +1015,91 @@ budget expiry (TA-017), and preview DTO conventions (TA-023).
 - "No dependency edge" does not promise zero merge conflicts. Name the files
   owned by each active ticket, keep fixtures isolated, and communicate an
   interface change before changing a prerequisite contract.
+
+## Visual roadmap by execution track
+
+The 8 Shared Foundation tickets (`#3, #8, #6, #9, #4, #12, #11, #38`),
+`#61` (`CuttingOptimizer.ArchitectureTests`), and `#63` Phase A (`Web.Wasm` /
+`Ui` scaffold) are integrated on `develop` (`1321625e7f2d23909f4aa33dcaaaa3d2b04cbf49`).
+
+**Legend & ready now:**
+- **Green nodes (`ready`):** Unblocked Batch 1 / Batch 2 entry points (`#10`, `#14` once `#13` lands, `#21`, `#23`, `#27`, `#32`).
+- **Amber nodes (`active`):** Currently `In progress` (`#13` PostgreSQL fixtures, `#63` Phase A merged / Phase B waiting).
+- **Default / dotted:** Downstream batch/integration work (`solid` = blocking edge; `dotted` = additive non-blocking Phase B path for `#63`).
+
+### Track 1 — Batch 1: Solver, PostgreSQL, Jobs & APIs (13 tickets)
+
+```mermaid
+flowchart LR
+    classDef ready fill:#e6f4ea,stroke:#1e8e3e,color:#0d652d
+    classDef active fill:#fef7e0,stroke:#f9ab00,color:#b06000
+
+    I10["#10 / P1-06: Solver seeds"]:::ready --> I5["#5 / P1-07: Bounded heuristic"]
+    I13["#13 / P1-11: PG fixtures (In progress)"]:::active --> I14["#14 / P1-10: PG schema & migrations (blocked on #13)"]
+    I14 --> I18["#18 / P1-12: Durable submit"]
+    I14 --> I17["#17 / P1-13: Claims & leases"]
+    I14 --> I39["#39 / P1-36: Read queries"]
+    I14 --> I20["#20 / P1-14: Interruption & finalization"]
+    I17 --> I20
+    I5 --> I16["#16 / P1-15: Hosted worker"]
+    I18 --> I16
+    I17 --> I16
+    I20 --> I16
+    I16 --> I15["#15 / P1-16: Crash & retries"]
+    I18 --> I19["#19 / P1-17: Job APIs"]
+    I16 --> I19
+    I39 --> I19
+    I19 --> I24["#24 / P1-18: Cancel API & races"]
+    I20 --> I24
+    I15 --> I24
+    I15 --> I35["#35 / P1-30: Crash/race tests"]
+    I24 --> I35
+```
+
+### Track 2 — Batch 2: Settings, Carbon UI, Preview & PDF (8 tickets)
+
+```mermaid
+flowchart LR
+    classDef ready fill:#e6f4ea,stroke:#1e8e3e,color:#0d652d
+
+    I21["#21 / P1-19: Portable JSON decision"]:::ready --> I22["#22 / P1-20: Settings file adapter"]
+    I23["#23 / P1-22: Carbon shell & CI"]:::ready --> I26["#26 / P1-23: Settings form"]
+    I22 --> I36["#36 / P1-34: Settings file UI actions"]
+    I26 --> I36
+    I27["#27 / P1-21: Preview evaluation"]:::ready --> I25["#25 / P1-24: Live preview UI"]
+    I26 --> I25
+    I32["#32 / P1-27: SkiaSharp PDF renderer"]:::ready
+```
+
+### Track 3 — Final Integration (7 tickets) + Additive Phase B (`#63`)
+
+```mermaid
+flowchart LR
+    classDef active fill:#fef7e0,stroke:#f9ab00,color:#b06000
+
+    B1["Batch 1 accepted (13 tickets)"]
+    B2["Batch 2 accepted (8 tickets)"]
+
+    B1 --> I33["#33 / P1-28: Saved-result PDF API"]
+    B2 --> I33
+    B1 --> I31["#31 / P1-25: Job-control UI"]
+    B2 --> I31
+    B1 --> I30["#30 / P1-32: Docker/Compose ops"]
+    B2 --> I30
+
+    I33 --> I29
+    I33 --> I34["#34 / P1-31: Capacity & budgets"]
+    I31 --> I28["#28 / P1-29: Playwright E2E & a11y"]
+    I29 --> I28
+    I33 --> I28
+
+    I28 --> I37["#37 / P1-33: Phase 1 acceptance gate"]
+    I34 --> I37
+    I30 --> I37
+
+    B1 -.->|"Phase B waits on #5"| I63["#63 / P1-38: GitHub Pages WASM (Phase A merged at 1321625)"]:::active
+    B2 -.->|"Phase B waits on #22,#23,#25,#27,#36"| I63
+```
 
 ## GitHub index
 
