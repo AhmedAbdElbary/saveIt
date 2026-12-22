@@ -725,13 +725,18 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         if (slice.IncludeDiagram)
         {
             y += CutSheetLayoutConstants.BarDiagramTopGap;
-            DrawBarDiagram(canvas, bar, report.Unit, left + 8f, y, width - 16f - CutSheetLayoutConstants.OverhangIndicatorWidth - 4f, CutSheetLayoutConstants.BarDiagramHeight, fonts);
+            var hasEnlargedCue = DrawBarDiagram(canvas, bar, report.Unit, left + 8f, y, width - 16f - CutSheetLayoutConstants.OverhangIndicatorWidth - 4f, CutSheetLayoutConstants.BarDiagramHeight, fonts);
             y += CutSheetLayoutConstants.BarDiagramHeight + CutSheetLayoutConstants.BarDiagramBottomGap;
 
             var acctLine = $"Stock: {FormatLen(bar.StockLength, unit)}  =  StartTrim {FormatLen(bar.StartTrim, unit)}  +  "
                 + $"EndTrim {FormatLen(bar.EndTrim, unit)}  +  Pieces {FormatLen(bar.PiecesLength, unit)}  +  "
                 + $"AccountedKerf {FormatLen(bar.AccountedKerf, unit)}  +  Remaining {FormatLen(bar.RemainingLength, unit)}  |  "
                 + $"Usable: {FormatLen(bar.UsableLength, unit)}  |  Discarded: {FormatLen(bar.DiscardedLength, unit)}";
+            if (hasEnlargedCue)
+            {
+                acctLine += "  |  * Enlarged cue(s) not to scale";
+            }
+
             DrawText(canvas, acctLine, left + 8f, y + 8.5f, fonts.Small, CutSheetLayoutConstants.TextSecondary);
             y += CutSheetLayoutConstants.BarAccountingLineHeight + 4f;
         }
@@ -742,7 +747,7 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         return cardRect.Bottom;
     }
 
-    private static void DrawBarDiagram(
+    private static bool DrawBarDiagram(
         SKCanvas canvas,
         CutSheetBar bar,
         LengthUnit unit,
@@ -752,8 +757,8 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         float height,
         FontSet fonts)
     {
-        var stockTotal = (double)bar.StockLength.InternalValue;
-        var scale = totalDrawWidth / stockTotal;
+        var stockTotal = bar.StockLength.InternalValue;
+        var hasEnlargedCue = false;
 
         var outerRect = new SKRect(x, y, x + totalDrawWidth, y + height);
         using (var bg = CreateFillPaint(CutSheetLayoutConstants.SurfaceWhite))
@@ -761,15 +766,25 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
             canvas.DrawRect(outerRect, bg);
         }
 
-        var cursorX = x;
+        long cumulative = 0;
 
         // Start trim segment.
         if (bar.StartTrim.InternalValue > 0)
         {
-            var trimW = Math.Max(CutSheetLayoutConstants.MinVisibleSegmentWidth, (float)(bar.StartTrim.InternalValue * scale));
-            var trimRect = new SKRect(cursorX, y, Math.Min(cursorX + trimW, outerRect.Right), y + height);
-            DrawTrimSegment(canvas, trimRect, "T", fonts);
-            cursorX = trimRect.Right;
+            var trimStart = PhysicalBoundaryX(x, totalDrawWidth, cumulative, stockTotal);
+            cumulative += bar.StartTrim.InternalValue;
+            var trimEnd = PhysicalBoundaryX(x, totalDrawWidth, cumulative, stockTotal);
+            var trimRect = new SKRect(trimStart, y, trimEnd, y + height);
+            if (trimRect.Width > 0f)
+            {
+                DrawTrimSegment(canvas, trimRect, "T", fonts);
+            }
+
+            if (trimRect.Width < CutSheetLayoutConstants.MinVisibleSegmentWidth)
+            {
+                DrawEnlargedSegmentCue(canvas, outerRect, (trimStart + trimEnd) / 2f, CutSheetLayoutConstants.MinVisibleSegmentWidth, CutSheetLayoutConstants.TrimStroke);
+                hasEnlargedCue = true;
+            }
         }
 
         // Pieces and accounted kerf.
@@ -778,34 +793,52 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         for (var i = 0; i < bar.Placements.Count; i++)
         {
             var p = bar.Placements[i];
-            var pieceW = Math.Max(CutSheetLayoutConstants.MinVisibleSegmentWidth, (float)(p.Length.InternalValue * scale));
-            var pieceRect = new SKRect(cursorX, y, Math.Min(cursorX + pieceW, outerRect.Right), y + height);
+            var pieceStart = PhysicalBoundaryX(x, totalDrawWidth, cumulative, stockTotal);
+            cumulative += p.Length.InternalValue;
+            var pieceEnd = PhysicalBoundaryX(x, totalDrawWidth, cumulative, stockTotal);
+            var pieceRect = new SKRect(pieceStart, y, pieceEnd, y + height);
             var fill = i % 2 == 0 ? CutSheetLayoutConstants.PieceFillA : CutSheetLayoutConstants.PieceFillB;
 
-            using (var fillPaint = CreateFillPaint(fill))
+            if (pieceRect.Width > 0f)
             {
-                canvas.DrawRect(pieceRect, fillPaint);
+                using (var fillPaint = CreateFillPaint(fill))
+                {
+                    canvas.DrawRect(pieceRect, fillPaint);
+                }
+
+                using (var strokePaint = CreateStrokePaint(CutSheetLayoutConstants.PieceStroke, 0.8f))
+                {
+                    canvas.DrawRect(pieceRect, strokePaint);
+                }
+
+                DrawPieceLabelInside(canvas, pieceRect, p, fonts);
             }
 
-            using (var strokePaint = CreateStrokePaint(CutSheetLayoutConstants.PieceStroke, 0.8f))
+            if (pieceRect.Width < CutSheetLayoutConstants.MinVisibleSegmentWidth)
             {
-                canvas.DrawRect(pieceRect, strokePaint);
+                DrawEnlargedSegmentCue(canvas, outerRect, (pieceStart + pieceEnd) / 2f, CutSheetLayoutConstants.MinVisibleSegmentWidth, CutSheetLayoutConstants.PieceStroke);
+                hasEnlargedCue = true;
             }
-
-            DrawPieceLabelInside(canvas, pieceRect, p, fonts);
-            cursorX = pieceRect.Right;
 
             if (p.AccountedKerf.InternalValue > 0)
             {
-                var kerfW = Math.Max(CutSheetLayoutConstants.MinVisibleKerfWidth, (float)(p.AccountedKerf.InternalValue * scale));
-                var kerfRight = Math.Min(cursorX + kerfW, outerRect.Right);
-                var kerfRect = new SKRect(cursorX, y, kerfRight, y + height);
-                using (var kerfPaint = CreateFillPaint(CutSheetLayoutConstants.KerfFill))
+                var kerfStart = PhysicalBoundaryX(x, totalDrawWidth, cumulative, stockTotal);
+                cumulative += p.AccountedKerf.InternalValue;
+                var kerfEnd = PhysicalBoundaryX(x, totalDrawWidth, cumulative, stockTotal);
+                var kerfRect = new SKRect(kerfStart, y, kerfEnd, y + height);
+                if (kerfRect.Width > 0f)
                 {
-                    canvas.DrawRect(kerfRect, kerfPaint);
+                    using (var kerfPaint = CreateFillPaint(CutSheetLayoutConstants.KerfFill))
+                    {
+                        canvas.DrawRect(kerfRect, kerfPaint);
+                    }
                 }
 
-                cursorX = kerfRect.Right;
+                if (kerfRect.Width < CutSheetLayoutConstants.MinVisibleKerfWidth)
+                {
+                    DrawEnlargedSegmentCue(canvas, outerRect, (kerfStart + kerfEnd) / 2f, CutSheetLayoutConstants.MinVisibleKerfWidth, CutSheetLayoutConstants.KerfFill);
+                    hasEnlargedCue = true;
+                }
             }
 
             if (p.IsExactFitZeroKerf)
@@ -819,44 +852,51 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
             }
         }
 
-        // Remainder segment (reusable remnant or scrap).
-        var endTrimWidth = bar.EndTrim.InternalValue > 0
-            ? Math.Max(CutSheetLayoutConstants.MinVisibleSegmentWidth, (float)(bar.EndTrim.InternalValue * scale))
-            : 0f;
-        var usableRightEdge = Math.Max(cursorX, outerRect.Right - endTrimWidth);
-
-        if (bar.RemainingLength.InternalValue > 0 && usableRightEdge > cursorX)
+        // Remainder segment (reusable remnant or scrap) derived from cumulative physical lengths.
+        var usableRightEdge = PhysicalBoundaryX(x, totalDrawWidth, stockTotal - bar.EndTrim.InternalValue, stockTotal);
+        if (bar.RemainingLength.InternalValue > 0)
         {
-            var remRect = new SKRect(cursorX, y, usableRightEdge, y + height);
+            var remStart = PhysicalBoundaryX(x, totalDrawWidth, cumulative, stockTotal);
+            cumulative += bar.RemainingLength.InternalValue;
+            var remEnd = PhysicalBoundaryX(x, totalDrawWidth, cumulative, stockTotal);
+            var remRect = new SKRect(remStart, y, remEnd, y + height);
             var isReusable = bar.ReusableRemnantLength.InternalValue > 0;
-            using (var fill = CreateFillPaint(isReusable ? CutSheetLayoutConstants.RemnantFill : CutSheetLayoutConstants.ScrapFill))
-            {
-                canvas.DrawRect(remRect, fill);
-            }
-
             var strokeColor = isReusable ? CutSheetLayoutConstants.RemnantStroke : CutSheetLayoutConstants.ScrapStroke;
-            if (!isReusable)
-            {
-                DrawHatch(canvas, remRect, strokeColor, 5f);
-            }
 
-            using (var stroke = CreateStrokePaint(strokeColor, 0.9f))
+            if (remRect.Width > 0f)
             {
-                canvas.DrawRect(remRect, stroke);
-                if (isReusable && remRect.Width > 6f && remRect.Height > 6f)
+                using (var fill = CreateFillPaint(isReusable ? CutSheetLayoutConstants.RemnantFill : CutSheetLayoutConstants.ScrapFill))
                 {
-                    canvas.DrawRect(new SKRect(remRect.Left + 2f, remRect.Top + 2f, remRect.Right - 2f, remRect.Bottom - 2f), stroke);
+                    canvas.DrawRect(remRect, fill);
+                }
+
+                if (!isReusable)
+                {
+                    DrawHatch(canvas, remRect, strokeColor, 5f);
+                }
+
+                using (var stroke = CreateStrokePaint(strokeColor, 0.9f))
+                {
+                    canvas.DrawRect(remRect, stroke);
+                    if (isReusable && remRect.Width > 6f && remRect.Height > 6f)
+                    {
+                        canvas.DrawRect(new SKRect(remRect.Left + 2f, remRect.Top + 2f, remRect.Right - 2f, remRect.Bottom - 2f), stroke);
+                    }
+                }
+
+                var cue = isReusable ? $"R {LengthOperations.Format(bar.ReusableRemnantLength)}" : $"S {LengthOperations.Format(bar.ScrapLength)}";
+                if (remRect.Width >= fonts.SmallBold.MeasureText(cue) + (LabelPadding * 2f))
+                {
+                    var tx = remRect.Left + (remRect.Width - fonts.SmallBold.MeasureText(cue)) / 2f;
+                    DrawText(canvas, cue, tx, remRect.MidY + 2.5f, fonts.SmallBold, strokeColor);
                 }
             }
 
-            var cue = isReusable ? $"R {LengthOperations.Format(bar.ReusableRemnantLength)}" : $"S {LengthOperations.Format(bar.ScrapLength)}";
-            if (remRect.Width >= fonts.SmallBold.MeasureText(cue) + (LabelPadding * 2f))
+            if (remRect.Width < CutSheetLayoutConstants.MinVisibleSegmentWidth)
             {
-                var tx = remRect.Left + (remRect.Width - fonts.SmallBold.MeasureText(cue)) / 2f;
-                DrawText(canvas, cue, tx, remRect.MidY + 2.5f, fonts.SmallBold, strokeColor);
+                DrawEnlargedSegmentCue(canvas, outerRect, (remStart + remEnd) / 2f, CutSheetLayoutConstants.MinVisibleSegmentWidth, strokeColor);
+                hasEnlargedCue = true;
             }
-
-            cursorX = remRect.Right;
         }
 
         // Exact-fit zero-kerf dashed boundary cue.
@@ -884,10 +924,19 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         }
 
         // End trim segment.
-        if (bar.EndTrim.InternalValue > 0 && outerRect.Right > usableRightEdge)
+        if (bar.EndTrim.InternalValue > 0 && outerRect.Right >= usableRightEdge)
         {
             var endTrimRect = new SKRect(usableRightEdge, y, outerRect.Right, y + height);
-            DrawTrimSegment(canvas, endTrimRect, "T", fonts);
+            if (endTrimRect.Width > 0f)
+            {
+                DrawTrimSegment(canvas, endTrimRect, "T", fonts);
+            }
+
+            if (endTrimRect.Width < CutSheetLayoutConstants.MinVisibleSegmentWidth)
+            {
+                DrawEnlargedSegmentCue(canvas, outerRect, (usableRightEdge + outerRect.Right) / 2f, CutSheetLayoutConstants.MinVisibleSegmentWidth, CutSheetLayoutConstants.TrimStroke);
+                hasEnlargedCue = true;
+            }
         }
 
         // Outer border drawn cleanly on top.
@@ -895,6 +944,8 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         {
             canvas.DrawRect(outerRect, border);
         }
+
+        return hasEnlargedCue;
     }
 
     private static void DrawTrimSegment(SKCanvas canvas, SKRect rect, string cue, FontSet fonts)
@@ -1265,6 +1316,28 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         }
 
         return count;
+    }
+
+    private static float PhysicalBoundaryX(float originX, float totalDrawWidth, long cumulativeInternalUnits, long stockInternalUnits)
+    {
+        if (stockInternalUnits <= 0)
+        {
+            return originX;
+        }
+
+        var fraction = Math.Clamp((double)cumulativeInternalUnits / stockInternalUnits, 0d, 1d);
+        return originX + (float)(fraction * totalDrawWidth);
+    }
+
+    private static void DrawEnlargedSegmentCue(SKCanvas canvas, SKRect outerRect, float centerX, float minWidth, SKColor color)
+    {
+        // Enlarged tick sits below the physical bar so it stays visible without moving segment boundaries.
+        var half = minWidth / 2f;
+        var cueLeft = Math.Clamp(centerX - half, outerRect.Left, Math.Max(outerRect.Left, outerRect.Right - minWidth));
+        var cueRight = Math.Min(outerRect.Right, cueLeft + minWidth);
+        var cueRect = new SKRect(cueLeft, outerRect.Bottom + 1f, cueRight, outerRect.Bottom + 4f);
+        using var cuePaint = CreateFillPaint(color);
+        canvas.DrawRect(cueRect, cuePaint);
     }
 
     private sealed class FontSet : IDisposable

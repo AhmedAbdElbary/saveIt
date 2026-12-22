@@ -512,6 +512,89 @@ public class SkiaCutSheetPdfRendererTests
     }
 
     [Fact]
+    public void Render_thousand_tiny_pieces_preserves_physical_remainder_and_marks_enlarged_cues_not_to_scale()
+    {
+        const int pieceCount = 1000;
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("10000", LengthUnit.Millimeter),
+            Parse("0", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("100", LengthUnit.Millimeter));
+
+        var demand = new RequiredPiece[] { new("TINY", Parse("1", LengthUnit.Millimeter), pieceCount) };
+        var placements = new CandidatePlacement[pieceCount];
+        for (var i = 0; i < pieceCount; i++)
+        {
+            placements[i] = new CandidatePlacement("TINY", i, Parse("1", LengthUnit.Millimeter));
+        }
+
+        var problem = CuttingProblemFactory.Create("Steel", "Shim", settings, demand).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(problem, [new(placements)], "Heuristic", "1.0.0")).Value!;
+
+        var doc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+
+        using var pdf = PdfDocument.Open(doc.ToArray());
+        var page2Text = pdf.GetPage(2).Text;
+
+        // 1,000 x 1 mm pieces consume 10% (74.4 pt) of the 744 pt diagram; 9,000 mm remainder must occupy 90% (669.6 pt).
+        Assert.Contains("R 9000", page2Text, StringComparison.Ordinal);
+        Assert.Contains("not to scale", page2Text, StringComparison.OrdinalIgnoreCase);
+
+        // Verify the "R 9000" label is centered in the physical 90% remainder region (around x = 44 + 74.4 + 334.8 = 453 pt).
+        var r9000Words = pdf.GetPage(2).GetWords()
+            .Where(static w =>
+            {
+                return w.Text == "9000";
+            })
+            .ToList();
+        Assert.Contains(r9000Words, static w =>
+        {
+            return w.BoundingBox.Left > 300.0 && w.BoundingBox.Right < 600.0;
+        });
+    }
+
+    [Fact]
+    public void Render_tiny_trim_and_kerf_marks_enlarged_cues_without_shifting_piece_boundary()
+    {
+        // S=10000, Ts=1, Te=1, K=3, minReusable=10; piece=4995 + kerf=3 + remainder=5000.
+        // Piece is 49.95% of bar (371.6 pt); trim (0.074 pt) and kerf (0.223 pt) are below min visible width.
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("10000", LengthUnit.Millimeter),
+            Parse("3", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("10", LengthUnit.Millimeter),
+            startTrim: Parse("1", LengthUnit.Millimeter),
+            endTrim: Parse("1", LengthUnit.Millimeter));
+
+        var problem = CuttingProblemFactory.Create(
+            "Steel",
+            "Long Bar",
+            settings,
+            [new("MAIN", Parse("4995", LengthUnit.Millimeter), 1)]).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(
+                problem,
+                [new([new("MAIN", 0, Parse("4995", LengthUnit.Millimeter))])],
+                "Heuristic",
+                "1.0.0")).Value!;
+
+        var doc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+
+        using var pdf = PdfDocument.Open(doc.ToArray());
+        var page2Text = pdf.GetPage(2).Text;
+
+        Assert.Contains("R 5000", page2Text, StringComparison.Ordinal);
+        Assert.Contains("not to scale", page2Text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Render_aggregate_totals_over_ten_kilometers_format_without_overflow_or_rounding()
     {
         var settings = new CuttingSettings(
