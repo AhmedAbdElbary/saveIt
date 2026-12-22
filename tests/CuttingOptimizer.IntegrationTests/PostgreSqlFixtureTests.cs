@@ -236,6 +236,111 @@ public sealed class PostgreSqlFixtureTests
     }
 
     [Fact]
+    public async Task Controlled_time_provider_drives_task_delay_and_cancellation_token_source_without_sleeping()
+    {
+        var clock = new ControlledTimeProvider();
+
+        var delayTask = Task.Delay(TimeSpan.FromHours(1), clock);
+        Assert.False(delayTask.IsCompleted);
+
+        clock.Advance(TimeSpan.FromHours(1) - TimeSpan.FromTicks(1));
+        Assert.False(delayTask.IsCompleted);
+
+        clock.Advance(TimeSpan.FromTicks(1));
+        Assert.True(delayTask.IsCompletedSuccessfully);
+        await delayTask;
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(30), clock);
+        Assert.False(cts.IsCancellationRequested);
+
+        clock.Advance(TimeSpan.FromMinutes(29));
+        Assert.False(cts.IsCancellationRequested);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.True(cts.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task Controlled_time_provider_handles_periodic_change_dispose_ordering_and_reentrancy()
+    {
+        var start = new DateTimeOffset(2026, 12, 22, 10, 0, 0, TimeSpan.Zero);
+        var clock = new ControlledTimeProvider(start);
+        var events = new List<string>();
+
+        using var immediateTimer = clock.CreateTimer(
+            _ => events.Add($"zero@{(clock.GetUtcNow() - start).TotalSeconds:0}"),
+            state: null,
+            dueTime: TimeSpan.Zero,
+            period: Timeout.InfiniteTimeSpan);
+        Assert.Equal(["zero@0"], events);
+
+        ITimer? dynamicTimer = null;
+        ITimer? targetToDispose = null;
+        ITimer? targetToChange = null;
+
+        using var periodicTimer = clock.CreateTimer(
+            _ =>
+            {
+                var elapsed = (clock.GetUtcNow() - start).TotalSeconds;
+                events.Add($"periodic@{elapsed:0}");
+
+                if (elapsed == 10)
+                {
+                    dynamicTimer = clock.CreateTimer(
+                        _ => events.Add($"dynamic@{(clock.GetUtcNow() - start).TotalSeconds:0}"),
+                        state: null,
+                        dueTime: TimeSpan.FromSeconds(3),
+                        period: Timeout.InfiniteTimeSpan);
+                    targetToDispose?.Dispose();
+                    targetToChange?.Change(TimeSpan.FromSeconds(5), Timeout.InfiniteTimeSpan);
+                }
+            },
+            state: null,
+            dueTime: TimeSpan.FromSeconds(10),
+            period: TimeSpan.FromSeconds(10));
+
+        targetToDispose = clock.CreateTimer(
+            _ => events.Add($"disposed@{(clock.GetUtcNow() - start).TotalSeconds:0}"),
+            state: null,
+            dueTime: TimeSpan.FromSeconds(18),
+            period: Timeout.InfiniteTimeSpan);
+
+        targetToChange = clock.CreateTimer(
+            _ => events.Add($"changed@{(clock.GetUtcNow() - start).TotalSeconds:0}"),
+            state: null,
+            dueTime: TimeSpan.FromSeconds(40),
+            period: Timeout.InfiniteTimeSpan);
+
+        using var infiniteTimer = clock.CreateTimer(
+            _ => events.Add("infinite"),
+            state: null,
+            dueTime: Timeout.InfiniteTimeSpan,
+            period: TimeSpan.FromSeconds(1));
+
+        clock.Advance(TimeSpan.FromSeconds(25));
+
+        Assert.Equal(
+            [
+                "zero@0",
+                "periodic@10",
+                "dynamic@13",
+                "changed@15",
+                "periodic@20"
+            ],
+            events);
+
+        dynamicTimer?.Dispose();
+        await targetToDispose.DisposeAsync();
+        Assert.False(targetToDispose.Change(TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan));
+
+        periodicTimer.Dispose();
+        Assert.False(periodicTimer.Change(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)));
+
+        clock.AdvanceTo(start.AddSeconds(60));
+        Assert.Equal(5, events.Count);
+    }
+
+    [Fact]
     public async Task Postgres_fault_seam_injects_scripted_faults_and_recovers_on_subsequent_attempt()
     {
         await using var db = await _fixture.CreateDatabaseAsync();
