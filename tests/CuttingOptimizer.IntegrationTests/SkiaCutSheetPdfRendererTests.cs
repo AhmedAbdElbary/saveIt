@@ -379,6 +379,50 @@ public class SkiaCutSheetPdfRendererTests
     }
 
     [Fact]
+    public void Render_first_bar_overflowing_legend_page_moves_or_splits_without_entering_footer()
+    {
+        // Non-interrupted geometry (pt, top-down): bodyTop=82, BodyBottom=535, usable=453.
+        // Pattern heading=16.54, legend+gap=30 -> legend page capacity=406.46, fresh page capacity=436.46.
+        // Single-bar chrome=107, row=13.5:
+        //   22 rows -> 404.0 (just fits on legend page)
+        //   24 rows -> 431.0 (overflows legend page, just fits intact on fresh page)
+        //   25 rows -> 444.5 (overflows fresh page, must split with header repeated)
+        var doc22 = RenderSingleBarWithPlacements(22);
+        AssertNoPlacementTextInFooter(doc22);
+        using (var pdf22 = PdfDocument.Open(doc22.ToArray()))
+        {
+            Assert.Equal(2, pdf22.NumberOfPages);
+            Assert.Contains("Bar 1 (index 0)", pdf22.GetPage(2).Text, StringComparison.Ordinal);
+        }
+
+        var doc24 = RenderSingleBarWithPlacements(24);
+        AssertNoPlacementTextInFooter(doc24);
+        using (var pdf24 = PdfDocument.Open(doc24.ToArray()))
+        {
+            Assert.Equal(3, pdf24.NumberOfPages);
+            Assert.Contains("Bar 1 (index 0)", pdf24.GetPage(3).Text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Placements (continued)", ExtractAllText(pdf24), StringComparison.Ordinal);
+            for (var seq = 1; seq <= 24; seq++)
+            {
+                Assert.Contains($"#{seq}", pdf24.GetPage(3).Text, StringComparison.Ordinal);
+            }
+        }
+
+        var doc25 = RenderSingleBarWithPlacements(25);
+        AssertNoPlacementTextInFooter(doc25);
+        using (var pdf25 = PdfDocument.Open(doc25.ToArray()))
+        {
+            Assert.Equal(3, pdf25.NumberOfPages);
+            var text = ExtractAllText(pdf25);
+            Assert.Contains("Bar 1 (index 0) — Placements (continued)", text, StringComparison.Ordinal);
+            for (var seq = 1; seq <= 25; seq++)
+            {
+                Assert.Contains($"#{seq}", text, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
     public void Render_aggregate_totals_over_ten_kilometers_format_without_overflow_or_rounding()
     {
         var settings = new CuttingSettings(
@@ -435,6 +479,52 @@ public class SkiaCutSheetPdfRendererTests
         {
             renderer.Render(model, cts.Token);
         });
+    }
+
+    private static CutSheetPdfDocument RenderSingleBarWithPlacements(int pieceCount)
+    {
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("1000", LengthUnit.Millimeter),
+            Parse("0", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("0", LengthUnit.Millimeter));
+
+        var demand = new RequiredPiece[] { new("P", Parse("10", LengthUnit.Millimeter), pieceCount) };
+        var placements = new CandidatePlacement[pieceCount];
+        for (var i = 0; i < pieceCount; i++)
+        {
+            placements[i] = new CandidatePlacement("P", i, Parse("10", LengthUnit.Millimeter));
+        }
+
+        var problem = CuttingProblemFactory.Create("Steel", "Bar", settings, demand).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(problem, [new(placements)], "Heuristic", "1.0.0")).Value!;
+
+        return new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+    }
+
+    private static void AssertNoPlacementTextInFooter(CutSheetPdfDocument doc)
+    {
+        // PdfPig uses bottom-up coordinates; footer area starts at Margin (36) + FooterHeight (24) = 60 pt from bottom.
+        const double bodyBottomPdfY = 36.0 + 24.0;
+        using var pdf = PdfDocument.Open(doc.ToArray());
+        for (var p = 1; p <= pdf.NumberOfPages; p++)
+        {
+            var page = pdf.GetPage(p);
+            foreach (var word in page.GetWords())
+            {
+                // Check placement/row tokens (and anything above the footer text itself) against bodyBottom.
+                if (word.Text.StartsWith("#", StringComparison.Ordinal))
+                {
+                    Assert.True(
+                        word.BoundingBox.Bottom >= bodyBottomPdfY - 0.5,
+                        $"Page {p}: placement '{word.Text}' extends into footer (bottom={word.BoundingBox.Bottom:F2}, bodyBottom={bodyBottomPdfY:F2}).");
+                }
+            }
+        }
     }
 
     private static Length Parse(string text, LengthUnit unit)

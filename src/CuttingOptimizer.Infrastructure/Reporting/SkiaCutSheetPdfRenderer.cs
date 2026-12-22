@@ -140,11 +140,12 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         }
 
         // Start cutting patterns on a fresh page with legend at the top.
+        var patternHeaderHeight = GetPatternHeaderHeight();
+        var freshPatternPageCapacity = usableHeight - patternHeaderHeight;
         var patternPage = new CutSheetPagePlan();
         patternPage.IncludeLegend = true;
         patternPage.PatternHeaderTitle = "Cutting Patterns";
-        var cursorY = bodyTop + CutSheetLayoutConstants.HeadingFontSize * CutSheetLayoutConstants.LineHeightFactor
-            + 4f + CutSheetLayoutConstants.LegendHeight + CutSheetLayoutConstants.SectionGap;
+        var cursorY = bodyTop + patternHeaderHeight + CutSheetLayoutConstants.LegendHeight + CutSheetLayoutConstants.SectionGap;
         pages.Add(patternPage);
 
         var singleBarChromeHeight = CutSheetLayoutConstants.BarCardHeaderHeight
@@ -171,16 +172,13 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
                 continue;
             }
 
-            // If card fits on a fresh full page, move it intact to a new page.
-            if (totalCardHeight <= usableHeight)
+            // If card fits on a fresh full page (accounting for its heading), move it intact to a new page.
+            if (totalCardHeight <= freshPatternPageCapacity)
             {
-                if (patternPage.BarSlices.Count > 0)
-                {
-                    patternPage = new CutSheetPagePlan();
-                    patternPage.PatternHeaderTitle = "Cutting Patterns (continued)";
-                    pages.Add(patternPage);
-                    cursorY = bodyTop + CutSheetLayoutConstants.HeadingFontSize * CutSheetLayoutConstants.LineHeightFactor + 6f;
-                }
+                patternPage = new CutSheetPagePlan();
+                patternPage.PatternHeaderTitle = "Cutting Patterns (continued)";
+                pages.Add(patternPage);
+                cursorY = bodyTop + patternHeaderHeight;
 
                 patternPage.BarSlices.Add(new BarSlice(bar, 0, bar.Placements.Count, includeDiagram: true, isContinuation: false));
                 cursorY += totalCardHeight + CutSheetLayoutConstants.SectionGap;
@@ -188,12 +186,13 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
             }
 
             // Very large bar: emit header + diagram + initial rows, then split table cleanly across pages.
-            if (patternPage.BarSlices.Count > 0)
+            if (patternPage.BarSlices.Count > 0
+                || (patternPage.IncludeLegend && singleBarChromeHeight + CutSheetLayoutConstants.TableRowHeight > remainingOnPage))
             {
                 patternPage = new CutSheetPagePlan();
                 patternPage.PatternHeaderTitle = "Cutting Patterns (continued)";
                 pages.Add(patternPage);
-                cursorY = bodyTop + CutSheetLayoutConstants.HeadingFontSize * CutSheetLayoutConstants.LineHeightFactor + 6f;
+                cursorY = bodyTop + patternHeaderHeight;
             }
 
             var placedIdx = 0;
@@ -215,7 +214,7 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
                 patternPage = new CutSheetPagePlan();
                 patternPage.PatternHeaderTitle = $"Cutting Patterns — Bar {bar.BarIndex + 1} (index {bar.BarIndex}) (continued)";
                 pages.Add(patternPage);
-                cursorY = bodyTop + CutSheetLayoutConstants.HeadingFontSize * CutSheetLayoutConstants.LineHeightFactor + 6f;
+                cursorY = bodyTop + patternHeaderHeight;
 
                 var availRows = Math.Max(0f, CutSheetLayoutConstants.BodyBottom - cursorY - continuationChromeHeight);
                 var take = Math.Min(
@@ -348,7 +347,7 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
                 cursorY + CutSheetLayoutConstants.HeadingFontSize,
                 fonts.Heading,
                 CutSheetLayoutConstants.TextPrimary);
-            cursorY += CutSheetLayoutConstants.HeadingFontSize * CutSheetLayoutConstants.LineHeightFactor + 4f;
+            cursorY += GetPatternHeaderHeight();
         }
 
         if (pagePlan.IncludeLegend)
@@ -1172,6 +1171,11 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
     private static string FormatTotal(long internalUnits, LengthUnit unit)
     {
         return $"{LengthTotalFormatter.FormatInternalUnits(internalUnits, unit)} {unit.Symbol}";
+    }
+
+    private static float GetPatternHeaderHeight()
+    {
+        return CutSheetLayoutConstants.HeadingFontSize * CutSheetLayoutConstants.LineHeightFactor + 4f;
     }
 
     private sealed class FontSet : IDisposable
