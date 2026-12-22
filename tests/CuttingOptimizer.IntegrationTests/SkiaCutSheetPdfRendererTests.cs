@@ -703,8 +703,8 @@ public class SkiaCutSheetPdfRendererTests
                 "Heuristic",
                 "1.0.0")).Value!;
 
-        var doc = new SkiaCutSheetPdfRenderer().Render(
-            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+        var report = CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed));
+        var doc = new SkiaCutSheetPdfRenderer().Render(report);
 
         AssertNoPlacementTextInFooter(doc);
 
@@ -730,6 +730,20 @@ public class SkiaCutSheetPdfRendererTests
             $"Accounting line/note overflowed card inner right edge (right={maxWordRight:F2}, cardInnerRight={cardInnerRight:F2}).");
 
         Assert.Contains("Enlarged cue(s) not to scale", page.Text, StringComparison.Ordinal);
+
+        // A length must stay whole on one line: its label and full value share a baseline.
+        var words = page.GetWords().ToList();
+        var discardedLabel = Assert.Single(words, static w =>
+        {
+            return w.Text == "Discarded:";
+        });
+        var discardedText = LengthOperations.Format(report.Bars[0].DiscardedLength);
+        Assert.Contains(words, w =>
+        {
+            return w.Text == discardedText
+                && Math.Abs(w.BoundingBox.Bottom - discardedLabel.BoundingBox.Bottom) < 1.5
+                && w.BoundingBox.Left > discardedLabel.BoundingBox.Right;
+        });
 
         // Confirm enlarged cue ticks stay above (clear of) the accounting text.
         // Diagram bottom in PdfPig bottom-up coords: 595 - (82 + 16.54 + 20 + 10 + 22 + 6 + 32) = 406.46 pt; ticks end at 402.46 pt.
