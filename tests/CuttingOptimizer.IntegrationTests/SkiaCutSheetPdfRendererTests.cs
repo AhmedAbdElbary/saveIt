@@ -1,0 +1,503 @@
+using System.Text;
+using CuttingOptimizer.Application.Execution;
+using CuttingOptimizer.Application.Jobs;
+using CuttingOptimizer.Application.Reporting;
+using CuttingOptimizer.Domain;
+using CuttingOptimizer.Domain.Cutting;
+using CuttingOptimizer.Domain.Settings;
+using CuttingOptimizer.Infrastructure.Reporting;
+using UglyToad.PdfPig;
+
+namespace CuttingOptimizer.IntegrationTests;
+
+public class SkiaCutSheetPdfRendererTests
+{
+    private static readonly DateTime FixedCommittedAtUtc = new(2026, 12, 22, 8, 30, 0, DateTimeKind.Utc);
+    private static readonly Guid FixedJobId = Guid.Parse("7f8d9c0b-1a2b-3c4d-5e6f-001122334455");
+
+    [Fact]
+    public void Render_actual_cut_full_kerf_exact_fit_and_near_fit_produces_semantic_pdf()
+    {
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("100", LengthUnit.Millimeter),
+            Parse("3", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("10", LengthUnit.Millimeter),
+            boundaryPolicy: ActualCutBoundaryPolicy.RequireFullKerf,
+            objective: OptimizationObjective.BarsThenWaste);
+
+        var demand = new RequiredPiece[]
+        {
+            new("EXACT", Parse("100", LengthUnit.Millimeter), 1),
+            new("A48", Parse("48", LengthUnit.Millimeter), 1),
+            new("B49", Parse("49", LengthUnit.Millimeter), 1)
+        };
+
+        var problem = CuttingProblemFactory.Create("Steel", "Flat Bar", settings, demand).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(
+                problem,
+                [
+                    new([new("EXACT", 0, Parse("100", LengthUnit.Millimeter))]),
+                    new([new("A48", 0, Parse("48", LengthUnit.Millimeter)), new("B49", 0, Parse("49", LengthUnit.Millimeter))])
+                ],
+                "PortfolioHeuristic",
+                "1.0.0",
+                SolverTerminationReason.Completed)).Value!;
+
+        var renderer = new SkiaCutSheetPdfRenderer();
+        var model = CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed));
+        var doc = renderer.Render(model);
+
+        Assert.Equal(CutSheetPdfDocument.PdfContentType, doc.ContentType);
+        Assert.Equal($"cut-sheet-{FixedJobId:D}.pdf", doc.SuggestedFileName);
+        Assert.True(doc.PageCount >= 2);
+        AssertStartsWithPdfHeader(doc.Content.Span);
+
+        using var pdf = PdfDocument.Open(doc.ToArray());
+        Assert.Equal(doc.PageCount, pdf.NumberOfPages);
+        Assert.Contains($"Cut Sheet - {FixedJobId:D}", pdf.Information.Title, StringComparison.Ordinal);
+
+        var allText = ExtractAllText(pdf);
+        AssertContainsAll(
+            allText,
+            FixedJobId.ToString("D"),
+            "Succeeded",
+            "Completed",
+            "ActualCut",
+            "RequireFullKerf",
+            "BarsThenWaste",
+            "Optimality proven",
+            "false",
+            "PortfolioHeuristic",
+            "Exact fit (0 kerf, ActualCut)",
+            "EXACT",
+            "A48",
+            "B49",
+            "200 mm",
+            "197 mm",
+            "3 mm");
+
+        var fontNames = ExtractFontNames(pdf);
+        Assert.Contains(fontNames, static name =>
+        {
+            return name.Contains("IBMPlexSans", StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
+    [Fact]
+    public void Render_partial_kerf_overhang_distinguishes_blade_width_from_accounted_kerf()
+    {
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("100", LengthUnit.Millimeter),
+            Parse("3", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("0", LengthUnit.Millimeter),
+            boundaryPolicy: ActualCutBoundaryPolicy.AllowPartialKerfAtStockEnd);
+
+        var problem = CuttingProblemFactory.Create("Aluminum", "Extrusion", settings, [new("OVERHANG-99", Parse("99", LengthUnit.Millimeter), 1)]).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(
+                problem,
+                [new([new("OVERHANG-99", 0, Parse("99", LengthUnit.Millimeter))])],
+                "Heuristic",
+                "1.0.0",
+                SolverTerminationReason.Completed)).Value!;
+
+        var doc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+
+        using var pdf = PdfDocument.Open(doc.ToArray());
+        var text = ExtractAllText(pdf);
+
+        AssertContainsAll(
+            text,
+            "AllowPartialKerfAtStockEnd",
+            "Blade width: 3 mm",
+            "Accounted kerf: 1 mm",
+            "Partial kerf overhang: 2 mm beyond stock end",
+            "blade overhang outside usable stock is not charged");
+    }
+
+    [Fact]
+    public void Render_conservative_trims_and_sixty_thirty_five_objective_tradeoff()
+    {
+        // Fixture: S=120, Ts=5, Te=5; [50, 54]; K=3 conservative -> 104 pieces + 6 kerf + 10 trims.
+        var trimmedSettings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("120", LengthUnit.Millimeter),
+            Parse("3", LengthUnit.Millimeter),
+            KerfAccountingMode.ConservativePerPiece,
+            Parse("5", LengthUnit.Millimeter),
+            startTrim: Parse("5", LengthUnit.Millimeter),
+            endTrim: Parse("5", LengthUnit.Millimeter));
+        var trimmedProblem = CuttingProblemFactory.Create(
+            "Steel",
+            "Angle",
+            trimmedSettings,
+            [new("P50", Parse("50", LengthUnit.Millimeter), 1), new("P54", Parse("54", LengthUnit.Millimeter), 1)]).Value!;
+        var trimmedPlan = CuttingPlanValidator.Validate(
+            trimmedProblem,
+            CuttingPlanCandidate.FromProblem(
+                trimmedProblem,
+                [new([new("P50", 0, Parse("50", LengthUnit.Millimeter)), new("P54", 0, Parse("54", LengthUnit.Millimeter))])],
+                "Heuristic",
+                "1.0.0")).Value!;
+
+        var trimmedDoc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(trimmedPlan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+        using (var pdf = PdfDocument.Open(trimmedDoc.ToArray()))
+        {
+            AssertContainsAll(
+                ExtractAllText(pdf),
+                "ConservativePerPiece",
+                "Usable stock: 110 mm",
+                "104 mm",
+                "6 mm",
+                "10 mm",
+                "120 mm",
+                "Not reported");
+        }
+
+        // Fixture: S=100, K=0, trims=0, threshold=10; [60, 35] -> WasteThenBars uses 2 bars with 40/65 reusable remnants.
+        var wasteSettings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("100", LengthUnit.Millimeter),
+            Parse("0", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("10", LengthUnit.Millimeter),
+            objective: OptimizationObjective.WasteThenBars);
+        var wasteProblem = CuttingProblemFactory.Create(
+            "Brass",
+            "Rod",
+            wasteSettings,
+            [new("A60", Parse("60", LengthUnit.Millimeter), 1), new("B35", Parse("35", LengthUnit.Millimeter), 1)]).Value!;
+        var twoBarPlan = CuttingPlanValidator.Validate(
+            wasteProblem,
+            CuttingPlanCandidate.FromProblem(
+                wasteProblem,
+                [new([new("A60", 0, Parse("60", LengthUnit.Millimeter))]), new([new("B35", 0, Parse("35", LengthUnit.Millimeter))])],
+                "Heuristic",
+                "1.0.0")).Value!;
+
+        var wasteDoc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(twoBarPlan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+        using (var pdf = PdfDocument.Open(wasteDoc.ToArray()))
+        {
+            AssertContainsAll(
+                ExtractAllText(pdf),
+                "WasteThenBars",
+                "Reusable remnants: 105 mm",
+                "Discarded material: 0 mm",
+                "Remnant [R]: 40 mm",
+                "Remnant [R]: 65 mm");
+        }
+    }
+
+    [Fact]
+    public void Render_interrupted_plans_preserve_cancelled_and_timed_out_status_and_raw_stop()
+    {
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("100", LengthUnit.Millimeter),
+            Parse("0", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("0", LengthUnit.Millimeter));
+        var problem = CuttingProblemFactory.Create("Steel", "Bar", settings, [new("P1", Parse("50", LengthUnit.Millimeter), 1)]).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(
+                problem,
+                [new([new("P1", 0, Parse("50", LengthUnit.Millimeter))])],
+                "Heuristic",
+                "1.0.0",
+                SolverTerminationReason.Completed)).Value!;
+
+        var cancelledDoc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(
+                Wrap(plan, JobStatus.Cancelled, JobTerminationReason.Cancelled, SolverTerminationReason.Completed)));
+        using (var pdf = PdfDocument.Open(cancelledDoc.ToArray()))
+        {
+            AssertContainsAll(
+                ExtractAllText(pdf),
+                "INTERRUPTED RESULT",
+                "STATUS: Cancelled",
+                "NOT A COMPLETED SUCCESS",
+                "Committed winning reason: Cancelled",
+                "Raw solver stop reason: Completed");
+        }
+
+        var timedOutDoc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(
+                Wrap(plan, JobStatus.TimedOut, JobTerminationReason.TimedOut, SolverTerminationReason.TimedOut)));
+        using (var pdf = PdfDocument.Open(timedOutDoc.ToArray()))
+        {
+            AssertContainsAll(
+                ExtractAllText(pdf),
+                "INTERRUPTED RESULT",
+                "STATUS: TimedOut",
+                "Committed winning reason: TimedOut",
+                "Raw solver stop reason: TimedOut");
+        }
+    }
+
+    [Fact]
+    public void Render_non_ascii_material_and_profile_covered_by_ibm_plex_sans_extract_losslessly()
+    {
+        var material = "Stahl-ÄÖÜ / Сталь / Ατσάλι";
+        var profile = "Rohr (Ø42×3) — café";
+        var settings = new CuttingSettings(
+            LengthUnit.Centimeter,
+            Parse("100", LengthUnit.Centimeter),
+            Parse("0.3", LengthUnit.Centimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("10", LengthUnit.Centimeter));
+        var problem = CuttingProblemFactory.Create(material, profile, settings, [new("L1", Parse("50", LengthUnit.Centimeter), 1)]).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(problem, [new([new("L1", 0, Parse("50", LengthUnit.Centimeter))])], "Heuristic", "1.0.0")).Value!;
+
+        var doc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+
+        using var pdf = PdfDocument.Open(doc.ToArray());
+        var text = ExtractAllText(pdf);
+        AssertContainsAll(text, "ÄÖÜ", "Сталь", "Ατσάλι", "Ø42×3", "café", "cm");
+    }
+
+    [Fact]
+    public void Render_unsupported_glyph_throws_explicit_exception_naming_code_point()
+    {
+        // CJK U+92FC ('鋼') is outside IBM Plex Sans Extended Latin / Cyrillic / Greek coverage.
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("100", LengthUnit.Millimeter),
+            Parse("0", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("0", LengthUnit.Millimeter));
+        var problem = CuttingProblemFactory.Create("鋼材", "Tube", settings, [new("P1", Parse("50", LengthUnit.Millimeter), 1)]).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(problem, [new([new("P1", 0, Parse("50", LengthUnit.Millimeter))])], "Heuristic", "1.0.0")).Value!;
+
+        var ex = Assert.Throws<CutSheetRenderingException>(() =>
+        {
+            new SkiaCutSheetPdfRenderer().Render(
+                CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+        });
+
+        Assert.Contains("U+92FC", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("material", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Render_many_bars_paginates_cleanly_without_clipping_and_numbers_all_pages()
+    {
+        const int barCount = 32;
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("1000", LengthUnit.Millimeter),
+            Parse("3", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("50", LengthUnit.Millimeter));
+
+        var demand = new RequiredPiece[barCount];
+        var bars = new CandidateBar[barCount];
+        for (var i = 0; i < barCount; i++)
+        {
+            var lineId = $"LINE-{i + 1:D2}";
+            demand[i] = new RequiredPiece(lineId, Parse("800", LengthUnit.Millimeter), 1);
+            bars[i] = new CandidateBar([new(lineId, 0, Parse("800", LengthUnit.Millimeter))]);
+        }
+
+        var problem = CuttingProblemFactory.Create("Steel", "Beam", settings, demand).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(problem, bars, "Heuristic", "1.0.0")).Value!;
+
+        var doc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+
+        Assert.True(doc.PageCount >= 4);
+
+        using var pdf = PdfDocument.Open(doc.ToArray());
+        Assert.Equal(doc.PageCount, pdf.NumberOfPages);
+
+        var allText = ExtractAllText(pdf);
+        for (var p = 1; p <= pdf.NumberOfPages; p++)
+        {
+            var pageText = pdf.GetPage(p).Text;
+            Assert.Contains($"Page {p} of {pdf.NumberOfPages}", pageText, StringComparison.Ordinal);
+        }
+
+        for (var i = 0; i < barCount; i++)
+        {
+            Assert.Contains($"Bar {i + 1} (index {i})", allText, StringComparison.Ordinal);
+            Assert.Contains($"LINE-{i + 1:D2}", allText, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Render_single_bar_with_many_placements_continues_table_across_pages()
+    {
+        const int pieceCount = 80;
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("1000", LengthUnit.Millimeter),
+            Parse("0", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("0", LengthUnit.Millimeter));
+
+        var demand = new RequiredPiece[] { new("NARROW", Parse("10", LengthUnit.Millimeter), pieceCount) };
+        var placements = new CandidatePlacement[pieceCount];
+        for (var i = 0; i < pieceCount; i++)
+        {
+            placements[i] = new CandidatePlacement("NARROW", i, Parse("10", LengthUnit.Millimeter));
+        }
+
+        var problem = CuttingProblemFactory.Create("Copper", "Strip", settings, demand).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(problem, [new(placements)], "Heuristic", "1.0.0")).Value!;
+
+        var doc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+
+        Assert.True(doc.PageCount >= 3);
+
+        using var pdf = PdfDocument.Open(doc.ToArray());
+        var text = ExtractAllText(pdf);
+        Assert.Contains("Bar 1 (index 0) — Placements (continued)", text, StringComparison.Ordinal);
+        for (var seq = 1; seq <= pieceCount; seq++)
+        {
+            Assert.Contains($"#{seq}", text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Render_aggregate_totals_over_ten_kilometers_format_without_overflow_or_rounding()
+    {
+        var settings = new CuttingSettings(
+            LengthUnit.Meter,
+            Parse("5000", LengthUnit.Meter),
+            Parse("0", LengthUnit.Meter),
+            KerfAccountingMode.ActualCut,
+            Parse("0", LengthUnit.Meter));
+        var demand = new RequiredPiece[] { new("LONG", Parse("5000", LengthUnit.Meter), 3) };
+        var bars = new CandidateBar[]
+        {
+            new([new("LONG", 0, Parse("5000", LengthUnit.Meter))]),
+            new([new("LONG", 1, Parse("5000", LengthUnit.Meter))]),
+            new([new("LONG", 2, Parse("5000", LengthUnit.Meter))])
+        };
+
+        var problem = CuttingProblemFactory.Create("Cable", "Drum", settings, demand).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(problem, bars, "Heuristic", "1.0.0")).Value!;
+
+        var doc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+
+        using var pdf = PdfDocument.Open(doc.ToArray());
+        var text = ExtractAllText(pdf);
+        Assert.Contains("15000 m", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Render_respects_cancellation_and_null_guard()
+    {
+        var renderer = new SkiaCutSheetPdfRenderer();
+        Assert.Throws<ArgumentNullException>(() =>
+        {
+            renderer.Render(null!);
+        });
+
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("100", LengthUnit.Millimeter),
+            Parse("0", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("0", LengthUnit.Millimeter));
+        var problem = CuttingProblemFactory.Create("Steel", "Bar", settings, [new("P1", Parse("50", LengthUnit.Millimeter), 1)]).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(problem, [new([new("P1", 0, Parse("50", LengthUnit.Millimeter))])], "Heuristic", "1.0.0")).Value!;
+        var model = CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed));
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.Throws<OperationCanceledException>(() =>
+        {
+            renderer.Render(model, cts.Token);
+        });
+    }
+
+    private static Length Parse(string text, LengthUnit unit)
+    {
+        return LengthOperations.Parse(text, unit, allowZero: true);
+    }
+
+    private static CommittedJobResult Wrap(
+        CuttingPlan plan,
+        JobStatus status,
+        JobTerminationReason committedReason,
+        SolverTerminationReason? rawReason = null)
+    {
+        var limits = EffectiveExecutionLimits.Create().Value!;
+        return new CommittedJobResult(
+            FixedJobId,
+            status,
+            committedReason,
+            rawReason ?? plan.SolverTerminationReason,
+            limits,
+            plan,
+            FixedCommittedAtUtc);
+    }
+
+    private static void AssertStartsWithPdfHeader(ReadOnlySpan<byte> bytes)
+    {
+        var prefix = Encoding.ASCII.GetString(bytes[..Math.Min(5, bytes.Length)]);
+        Assert.Equal("%PDF-", prefix);
+    }
+
+    private static string ExtractAllText(PdfDocument pdf)
+    {
+        var builder = new StringBuilder();
+        for (var i = 1; i <= pdf.NumberOfPages; i++)
+        {
+            builder.AppendLine(pdf.GetPage(i).Text);
+        }
+
+        return builder.ToString();
+    }
+
+    private static List<string> ExtractFontNames(PdfDocument pdf)
+    {
+        var names = new List<string>();
+        for (var i = 1; i <= pdf.NumberOfPages; i++)
+        {
+            foreach (var letter in pdf.GetPage(i).Letters)
+            {
+                if (!string.IsNullOrEmpty(letter.FontName) && !names.Contains(letter.FontName, StringComparer.Ordinal))
+                {
+                    names.Add(letter.FontName);
+                }
+            }
+        }
+
+        return names;
+    }
+
+    private static void AssertContainsAll(string actual, params string[] expectedFragments)
+    {
+        foreach (var fragment in expectedFragments)
+        {
+            Assert.Contains(fragment, actual, StringComparison.Ordinal);
+        }
+    }
+}
