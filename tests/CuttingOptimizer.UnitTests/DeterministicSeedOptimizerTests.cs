@@ -181,6 +181,31 @@ public class DeterministicSeedOptimizerTests
     }
 
     [Fact]
+    public void Best_fit_decreasing_selects_later_tighter_bar_over_earlier_looser_bar()
+    {
+        var optimizer = new DeterministicSeedOptimizer();
+        var problem = Problem(
+            [
+                new("a", Units(60), 1),
+                new("b", Units(50), 1),
+                new("c", Units(46), 1),
+                new("d", Units(3), 1)
+            ],
+            stock: Units(100),
+            blade: Units(0));
+
+        var result = optimizer.GenerateSeeds(problem);
+        var bfd = result.Seeds[1].Plan;
+
+        Assert.Equal(2, bfd.Bars.Count);
+        Assert.Equal(["a"], bfd.Bars[0].Placements.Select(p => p.LineId).ToArray());
+        Assert.Equal(40, bfd.Bars[0].Accounting.RemainingLength.InternalValue);
+        Assert.Equal(["b", "c", "d"], bfd.Bars[1].Placements.Select(p => p.LineId).ToArray());
+        Assert.Equal(1, bfd.Bars[1].Accounting.RemainingLength.InternalValue);
+        AssertAllExpandedInstancesPresentOnce(problem, bfd);
+    }
+
+    [Fact]
     public void Equal_score_seeds_select_first_generated_seed_deterministically()
     {
         var optimizer = new DeterministicSeedOptimizer();
