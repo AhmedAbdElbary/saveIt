@@ -51,6 +51,39 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
     }
 
     [Fact]
+    public async Task Web_home_reflows_without_horizontal_overflow_at_320px()
+    {
+        await using var context = await _fixture.Browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 320, Height = 640 }
+        });
+        var page = await context.NewPageAsync();
+        await page.GotoAsync($"{_fixture.WebBaseUrl}/", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.NetworkIdle
+        });
+
+        var layout = await page.EvaluateAsync<Dictionary<string, double>>("""
+            () => {
+                const notification = document.querySelector('.cds--inline-notification');
+                return {
+                    scrollWidth: document.documentElement.scrollWidth,
+                    clientWidth: document.documentElement.clientWidth,
+                    notificationRight: notification.getBoundingClientRect().right,
+                    containerRight: notification.parentElement.getBoundingClientRect().right
+                };
+            }
+            """);
+
+        Assert.True(
+            layout["scrollWidth"] <= layout["clientWidth"],
+            $"Home page overflows horizontally ({layout["scrollWidth"]:F1} > {layout["clientWidth"]:F1}).");
+        Assert.True(
+            layout["notificationRight"] <= layout["containerRight"] + 0.5,
+            $"Notification extends past its container ({layout["notificationRight"]:F1} > {layout["containerRight"]:F1}).");
+    }
+
+    [Fact]
     public async Task Web_not_found_page_preserves_shell_semantic_heading_and_passes_a11y()
     {
         await using var context = await _fixture.Browser.NewContextAsync(new BrowserNewContextOptions

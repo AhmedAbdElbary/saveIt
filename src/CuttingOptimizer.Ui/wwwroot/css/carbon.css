@@ -9103,6 +9103,10 @@ em {
   }
 }
 
+.cds--inline-notification {
+  min-inline-size: min(18rem, 100%);
+}
+
 .cds--visually-hidden {
   position: absolute;
   width: 1px;

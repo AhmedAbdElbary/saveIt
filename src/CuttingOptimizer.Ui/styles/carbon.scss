@@ -58,6 +58,11 @@
 @include theme.add-component-tokens(notification-tokens.$notification-tokens);
 @include inline-notification.inline-notification();
 
+// Carbon's fixed 18rem minimum overflows narrow containers such as a 320px viewport.
+.cds--inline-notification {
+  min-inline-size: min(18rem, 100%);
+}
+
 // Minimal application shell and accessible helper styles built on Carbon tokens.
 .cds--visually-hidden {
   position: absolute;

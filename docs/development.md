@@ -505,7 +505,7 @@ Local Carbon Design System assets are owned by `src/CuttingOptimizer.Ui`:
   `$use-flexbox-grid: true`), imports only used Carbon modules, and declares
   relative `@font-face` rules for the bundled IBM Plex `.woff2` files so assets
   resolve on both `/` and `/saveIt/` with zero external/CDN requests.
-- `src/CuttingOptimizer.Ui/wwwroot/css/carbon.css` (265,321 bytes),
+- `src/CuttingOptimizer.Ui/wwwroot/css/carbon.css`,
   `src/CuttingOptimizer.Ui/wwwroot/fonts/*` (`.woff2` + `OFL-1.1.txt`), and
   `src/CuttingOptimizer.Ui/wwwroot/licenses/Apache-2.0.txt` (Carbon license) are
   committed so .NET-only builds and `pages.yml` do not require Node; CI verifies
@@ -557,7 +557,7 @@ without modifying any out-of-scope files.
 
 | Command | Result |
 | --- | --- |
-| `npm.cmd run build:assets` (run twice) | Deterministic `wwwroot/css/carbon.css` (265,321 bytes; SHA-256 `A379BCA82EB78D982C41D9B2156237F944398D8C63DD6B94C3405C827BA76368`) |
+| `npm.cmd run build:assets` (run twice) | Deterministic `wwwroot/css/carbon.css`, identical across both runs; CI enforces that it matches the committed file |
 | `dotnet restore CuttingOptimizer.sln --locked-mode` | Succeeded for all 11 projects |
 | `dotnet build CuttingOptimizer.sln --configuration Release --no-restore` | Succeeded, 0 warnings, 0 errors |
 | `dotnet test Q:\tests\CuttingOptimizer.ArchitectureTests\CuttingOptimizer.ArchitectureTests.csproj --configuration Release --no-build --no-restore --verbosity normal` | 9 passed, 0 failed, 0 skipped |
