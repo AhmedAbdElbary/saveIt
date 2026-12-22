@@ -1052,6 +1052,7 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         int totalPages,
         FontSet fonts)
     {
+        const float footerGap = 12f;
         var left = CutSheetLayoutConstants.Margin;
         var right = left + CutSheetLayoutConstants.ContentWidth;
         var top = CutSheetLayoutConstants.PageHeight - CutSheetLayoutConstants.Margin - CutSheetLayoutConstants.FooterHeight;
@@ -1059,12 +1060,70 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         using var rulePaint = CreateStrokePaint(CutSheetLayoutConstants.BorderLight, 0.8f);
         canvas.DrawLine(left, top + 4f, right, top + 4f, rulePaint);
 
-        var leftText = $"Algorithm: {report.AlgorithmName} v{report.AlgorithmVersion}   |   Optimality proven: false (heuristic plan)   |   Font: IBM Plex Sans (OFL-1.1)";
-        DrawText(canvas, leftText, left, top + 16f, fonts.Small, CutSheetLayoutConstants.TextSecondary);
-
         var rightText = $"Page {pageNumber} of {totalPages}";
         var rightW = fonts.SmallBold.MeasureText(rightText);
-        DrawText(canvas, rightText, right - rightW, top + 16f, fonts.SmallBold, CutSheetLayoutConstants.TextPrimary);
+        var rightX = right - rightW;
+        var maxLeftWidth = Math.Max(0f, rightX - left - footerGap);
+
+        var leftText = BuildBoundedFooterLeftText(report, fonts.Small, maxLeftWidth);
+        DrawText(canvas, leftText, left, top + 16f, fonts.Small, CutSheetLayoutConstants.TextSecondary);
+        DrawText(canvas, rightText, rightX, top + 16f, fonts.SmallBold, CutSheetLayoutConstants.TextPrimary);
+    }
+
+    private static string BuildBoundedFooterLeftText(CutSheetReportModel report, SKFont font, float maxWidth)
+    {
+        const string prefix = "Algorithm: ";
+        const string suffix = "   |   Optimality proven: false (heuristic plan)   |   Font: IBM Plex Sans (OFL-1.1)";
+        var algoText = $"{report.AlgorithmName} v{report.AlgorithmVersion}";
+        var fullText = prefix + algoText + suffix;
+        if (font.MeasureText(fullText) <= maxWidth)
+        {
+            return fullText;
+        }
+
+        var ellipsis = font.ContainsGlyph('\u2026') ? "\u2026" : "...";
+        var maxAlgoWidth = maxWidth - font.MeasureText(prefix + suffix);
+        if (maxAlgoWidth > 0f)
+        {
+            var shortenedAlgo = TruncateWithEllipsis(algoText, font, maxAlgoWidth, ellipsis);
+            return prefix + shortenedAlgo + suffix;
+        }
+
+        return TruncateWithEllipsis(fullText, font, maxWidth, ellipsis);
+    }
+
+    private static string TruncateWithEllipsis(string text, SKFont font, float maxWidth, string ellipsis)
+    {
+        if (maxWidth <= 0f || string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        var ellipsisWidth = font.MeasureText(ellipsis);
+        if (ellipsisWidth > maxWidth)
+        {
+            return string.Empty;
+        }
+
+        var bestLength = 0;
+        var index = 0;
+        while (index < text.Length)
+        {
+            var step = char.IsHighSurrogate(text[index]) && index + 1 < text.Length && char.IsLowSurrogate(text[index + 1])
+                ? 2
+                : 1;
+            var candidateLength = index + step;
+            var candidate = text[..candidateLength] + ellipsis;
+            if (font.MeasureText(candidate) > maxWidth)
+            {
+                break;
+            }
+
+            bestLength = candidateLength;
+            index = candidateLength;
+        }
+
+        return text[..bestLength] + ellipsis;
     }
 
     private static void DrawSummaryBox(SKCanvas canvas, SKRect rect, string title, FontSet fonts)

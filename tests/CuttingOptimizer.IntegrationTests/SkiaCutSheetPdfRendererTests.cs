@@ -872,6 +872,145 @@ public class SkiaCutSheetPdfRendererTests
         });
     }
 
+    [Fact]
+    public void Render_max_length_algorithm_name_and_version_truncates_footer_and_preserves_summary()
+    {
+        var maxName = new string('W', 128);
+        var maxVersion = new string('W', 128);
+
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("1000", LengthUnit.Millimeter),
+            Parse("0", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("0", LengthUnit.Millimeter));
+        var problem = CuttingProblemFactory.Create("Steel", "Bar", settings, [new("P1", Parse("500", LengthUnit.Millimeter), 1)]).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(
+                problem,
+                [new([new("P1", 0, Parse("500", LengthUnit.Millimeter))])],
+                maxName,
+                maxVersion)).Value!;
+
+        var doc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+
+        const double marginLeft = 36.0;
+        const double marginRight = 36.0 + 770.0; // 806 pt
+        const double footerCeilingPdfY = 36.0 + 24.0; // 60 pt
+
+        using var pdf = PdfDocument.Open(doc.ToArray());
+        Assert.True(pdf.NumberOfPages >= 2);
+
+        for (var p = 1; p <= pdf.NumberOfPages; p++)
+        {
+            var page = pdf.GetPage(p);
+            var footerWords = page.GetWords()
+                .Where(static w =>
+                {
+                    return w.BoundingBox.Top <= footerCeilingPdfY;
+                })
+                .ToList();
+            Assert.NotEmpty(footerWords);
+
+            var pageWord = Assert.Single(footerWords, static w =>
+            {
+                return w.Text == "Page";
+            });
+            var pageNumberWords = footerWords
+                .Where(w =>
+                {
+                    return w.BoundingBox.Left >= pageWord.BoundingBox.Left - 0.5;
+                })
+                .ToList();
+            var pageNumberLeft = pageNumberWords.Min(static w =>
+            {
+                return w.BoundingBox.Left;
+            });
+            var leftFooterWords = footerWords
+                .Where(w =>
+                {
+                    return w.BoundingBox.Left < pageNumberLeft - 0.5;
+                })
+                .ToList();
+            Assert.NotEmpty(leftFooterWords);
+
+            var minLeft = footerWords.Min(static w =>
+            {
+                return w.BoundingBox.Left;
+            });
+            var maxRight = footerWords.Max(static w =>
+            {
+                return w.BoundingBox.Right;
+            });
+            Assert.True(
+                minLeft >= marginLeft - 0.5,
+                $"Page {p}: footer starts outside left margin (left={minLeft:F2}, margin={marginLeft:F2}).");
+            Assert.True(
+                maxRight <= marginRight + 0.5,
+                $"Page {p}: footer overflows right margin (right={maxRight:F2}, margin={marginRight:F2}).");
+
+            var maxLeftFooterRight = leftFooterWords.Max(static w =>
+            {
+                return w.BoundingBox.Right;
+            });
+            Assert.True(
+                maxLeftFooterRight < pageNumberLeft - 1.0,
+                $"Page {p}: left footer overlaps page number (leftFooterRight={maxLeftFooterRight:F2}, pageNumberLeft={pageNumberLeft:F2}).");
+
+            var leftFooterNoWs = string.Concat(
+                page.Letters
+                    .Where(l =>
+                    {
+                        return l.BoundingBox.Top <= footerCeilingPdfY
+                            && l.BoundingBox.Left < pageNumberLeft - 0.5
+                            && !string.IsNullOrWhiteSpace(l.Value);
+                    })
+                    .OrderBy(static l =>
+                    {
+                        return l.BoundingBox.Left;
+                    })
+                    .Select(static l =>
+                    {
+                        return l.Value;
+                    }));
+            Assert.Contains("Optimalityproven:false", leftFooterNoWs, StringComparison.Ordinal);
+            Assert.Contains("Font:IBMPlexSans(OFL-1.1)", leftFooterNoWs, StringComparison.Ordinal);
+        }
+
+        // Summary page (page 1), left column (Box 1), must still contain the complete 128-char algorithm name and version.
+        const double summaryBox1Right = 36.0 + ((770.0 - 20.0) / 3.0);
+        var summaryNoWs = string.Concat(
+            pdf.GetPage(1).Letters
+                .Where(static l =>
+                {
+                    return l.BoundingBox.Top > footerCeilingPdfY
+                        && l.BoundingBox.Right <= summaryBox1Right + 1.0
+                        && !string.IsNullOrWhiteSpace(l.Value);
+                })
+                .GroupBy(static l =>
+                {
+                    return Math.Round(l.StartBaseLine.Y * 2.0) / 2.0;
+                })
+                .OrderByDescending(static g =>
+                {
+                    return g.Key;
+                })
+                .SelectMany(static g =>
+                {
+                    return g.OrderBy(static l =>
+                    {
+                        return l.BoundingBox.Left;
+                    });
+                })
+                .Select(static l =>
+                {
+                    return l.Value;
+                }));
+        Assert.Contains($"{maxName}v{maxVersion}", summaryNoWs, StringComparison.Ordinal);
+    }
+
     private static CutSheetPdfDocument RenderSingleBarWithPlacements(int pieceCount)
     {
         var settings = new CuttingSettings(
