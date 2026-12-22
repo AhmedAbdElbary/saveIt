@@ -234,9 +234,9 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         var colWidth = (CutSheetLayoutConstants.ContentWidth - 20f) / 3f;
         var valueWidth = colWidth - 16f;
 
-        var materialLines = WrapText(report.Material, fonts.Body, valueWidth).Count;
-        var profileLines = WrapText(report.Profile, fonts.Body, valueWidth).Count;
-        var algoLines = WrapText($"{report.AlgorithmName} v{report.AlgorithmVersion}", fonts.Body, valueWidth).Count;
+        var materialLines = WrapKeyValue("Material", report.Material, valueWidth, fonts, out _).Count;
+        var profileLines = WrapKeyValue("Profile", report.Profile, valueWidth, fonts, out _).Count;
+        var algoLines = WrapKeyValue("Algorithm", $"{report.AlgorithmName} v{report.AlgorithmVersion}", valueWidth, fonts, out _).Count;
 
         var leftHeight = 20f + (4f * lineH) + ((materialLines + profileLines + algoLines - 3) * lineH) + (4f * lineH);
         var midHeight = 20f + (10f * lineH);
@@ -1176,14 +1176,7 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
     {
         var label = $"{key}: ";
         DrawText(canvas, label, x, y, fonts.BodyBold, CutSheetLayoutConstants.TextSecondary);
-        var labelW = fonts.BodyBold.MeasureText(label);
-        var availFirst = Math.Max(40f, maxWidth - labelW);
-        var lines = WrapText(value, fonts.Body, availFirst);
-        if (lines.Count == 0)
-        {
-            return y + lineHeight;
-        }
-
+        var lines = WrapKeyValue(key, value, maxWidth, fonts, out var labelW);
         DrawText(canvas, lines[0], x + labelW, y, fonts.Body, CutSheetLayoutConstants.TextPrimary);
         var cursorY = y + lineHeight;
         for (var i = 1; i < lines.Count; i++)
@@ -1515,6 +1508,17 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
             + 4f
             + CutSheetLayoutConstants.TableHeaderHeight
             + CutSheetLayoutConstants.CardPadding;
+    }
+
+    private static List<string> WrapKeyValue(
+        string key,
+        string value,
+        float maxWidth,
+        FontSet fonts,
+        out float labelWidth)
+    {
+        labelWidth = fonts.BodyBold.MeasureText($"{key}: ");
+        return WrapText(value, fonts.Body, Math.Max(40f, maxWidth - labelWidth));
     }
 
     private sealed class FontSet : IDisposable

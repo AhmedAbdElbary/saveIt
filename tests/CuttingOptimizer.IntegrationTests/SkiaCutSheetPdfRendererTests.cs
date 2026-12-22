@@ -1011,6 +1011,77 @@ public class SkiaCutSheetPdfRendererTests
         Assert.Contains($"{maxName}v{maxVersion}", summaryNoWs, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Render_max_length_summary_fields_keep_termination_metadata_inside_summary_box()
+    {
+        var maxText = new string('W', 128);
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("1000", LengthUnit.Millimeter),
+            Parse("0", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("0", LengthUnit.Millimeter));
+        var problem = CuttingProblemFactory.Create(maxText, maxText, settings, [new("P1", Parse("500", LengthUnit.Millimeter), 1)]).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(
+                problem,
+                [new([new("P1", 0, Parse("500", LengthUnit.Millimeter))])],
+                maxText,
+                maxText)).Value!;
+
+        var doc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+
+        using var pdf = PdfDocument.Open(doc.ToArray());
+        var page = pdf.GetPage(1);
+        const double boxLeft = 36.0;
+        const double boxWidth = 250.0;
+
+        var boxBottoms = new List<double>();
+        foreach (var path in page.Paths)
+        {
+            var bounds = path.GetBoundingRectangle();
+            if (path.IsFilled
+                && bounds is not null
+                && Math.Abs(bounds.Value.Left - boxLeft) < 1.0
+                && Math.Abs(bounds.Value.Width - boxWidth) < 1.0
+                && bounds.Value.Height > 100.0)
+            {
+                boxBottoms.Add(bounds.Value.Bottom);
+            }
+        }
+
+        var boxBottom = Assert.Single(boxBottoms);
+        var lastMetadataLine = Assert.Single(
+            page.Letters
+                .Where(static l =>
+                {
+                    return l.StartBaseLine.X < boxLeft + boxWidth && !string.IsNullOrWhiteSpace(l.Value);
+                })
+                .GroupBy(static l =>
+                {
+                    return Math.Round(l.StartBaseLine.Y * 2.0) / 2.0;
+                }),
+            static line =>
+            {
+                var text = string.Concat(line
+                    .OrderBy(static l =>
+                    {
+                        return l.StartBaseLine.X;
+                    })
+                    .Select(static l =>
+                    {
+                        return l.Value;
+                    }));
+                return text.StartsWith("Optimalityproven:", StringComparison.Ordinal);
+            });
+
+        Assert.True(
+            lastMetadataLine.Key > boxBottom,
+            $"Termination metadata baseline {lastMetadataLine.Key:F2} is below the summary box bottom {boxBottom:F2}.");
+    }
+
     private static CutSheetPdfDocument RenderSingleBarWithPlacements(int pieceCount)
     {
         var settings = new CuttingSettings(
