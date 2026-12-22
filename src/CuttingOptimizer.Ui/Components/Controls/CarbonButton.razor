@@ -70,9 +70,9 @@
 
         var sizeClass = Size switch
         {
-            CarbonButtonSize.Small => "cds--btn--sm",
-            CarbonButtonSize.Large => "cds--btn--lg",
-            _ => "cds--btn--md"
+            CarbonButtonSize.Small => "cds--btn--sm cds--layout--size-sm",
+            CarbonButtonSize.Large => "cds--btn--lg cds--layout--size-lg",
+            _ => "cds--btn--md cds--layout--size-md"
         };
 
         return $"cds--btn {kindClass} {sizeClass}";
