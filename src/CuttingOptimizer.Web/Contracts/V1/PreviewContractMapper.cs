@@ -5,6 +5,7 @@ using CuttingOptimizer.Domain;
 using CuttingOptimizer.Domain.Cutting;
 using CuttingOptimizer.Domain.Validation;
 using CuttingOptimizer.Shared.Contracts.V1;
+using CuttingOptimizer.Web.Http;
 
 namespace CuttingOptimizer.Web.Contracts.V1;
 
@@ -26,6 +27,11 @@ public static class PreviewContractMapper
     public static PreviewEvaluationMappingResult EvaluateJson(ReadOnlySpan<byte> utf8Json, PreviewEvaluator evaluator)
     {
         ArgumentNullException.ThrowIfNull(evaluator);
+        if (utf8Json.Length > ApiContractConstants.MaxRequestBodyBytes)
+        {
+            return new PreviewEvaluationMappingResult(null, ApiProblemDetailsMapper.CreatePayloadTooLarge());
+        }
+
         if (!ApiJsonSerialization.TryDeserializePreviewRequest(utf8Json, out var request, out var jsonError))
         {
             return new PreviewEvaluationMappingResult(null, jsonError);

@@ -282,6 +282,40 @@ public class PreviewEndpointTests
     }
 
     [Fact]
+    public async Task Direct_evaluate_json_accepts_exact_limit_and_rejects_one_byte_over_with_413()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddPreviewEvaluation();
+
+        await using var provider = services.BuildServiceProvider();
+        var evaluator = provider.GetRequiredService<PreviewEvaluator>();
+
+        var baseJson = BuildPreviewJson(
+            inputRevision: 9,
+            unit: "mm",
+            stockLength: "100",
+            bladeWidth: "3",
+            kerfAccountingMode: "ActualCut",
+            minReusableRemnant: "10",
+            demandJson: """[{ "lineId": "A", "length": "10", "quantity": 1 }]""");
+        var baseLength = Encoding.UTF8.GetByteCount(baseJson);
+
+        var exactBytes = Encoding.UTF8.GetBytes(baseJson + new string(' ', ApiContractConstants.MaxRequestBodyBytes - baseLength));
+        Assert.Equal(ApiContractConstants.MaxRequestBodyBytes, exactBytes.Length);
+        var exactResult = PreviewContractMapper.EvaluateJson(exactBytes, evaluator);
+        Assert.True(exactResult.IsSuccess);
+        Assert.Equal(9, exactResult.Response!.InputRevision);
+
+        var overBytes = Encoding.UTF8.GetBytes(baseJson + new string(' ', ApiContractConstants.MaxRequestBodyBytes - baseLength + 1));
+        Assert.Equal(ApiContractConstants.MaxRequestBodyBytes + 1, overBytes.Length);
+        var overResult = PreviewContractMapper.EvaluateJson(overBytes, evaluator);
+        Assert.False(overResult.IsSuccess);
+        Assert.Null(overResult.Response);
+        AssertProblemEnvelope(overResult.Error!, 413, ApiContractConstants.ErrorCodes.PayloadTooLarge);
+    }
+
+    [Fact]
     public async Task Configured_stricter_server_limits_apply_to_preview_requested_limits_and_demand_caps()
     {
         using var factory = CreateHost(new Dictionary<string, string?>
