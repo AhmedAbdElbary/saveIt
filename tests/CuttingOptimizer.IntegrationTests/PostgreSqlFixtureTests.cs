@@ -548,6 +548,35 @@ public sealed class PostgreSqlFixtureTests
     }
 
     [Fact]
+    public void Controlled_time_provider_fires_zero_due_timer_once_when_callback_resets_then_advances()
+    {
+        var start = new DateTimeOffset(2026, 12, 22, 14, 45, 0, TimeSpan.Zero);
+        var clock = new ControlledTimeProvider(start);
+        var events = new List<string>();
+
+        using var resetThenAdvance = clock.CreateTimer(
+            _ =>
+            {
+                events.Add("reset");
+                clock.Reset(start);
+                clock.Advance(TimeSpan.FromSeconds(10));
+            },
+            state: null,
+            dueTime: TimeSpan.FromSeconds(1),
+            period: Timeout.InfiniteTimeSpan);
+
+        clock.Reset(start.AddSeconds(10));
+
+        using var zeroDueTimer = clock.CreateTimer(
+            _ => events.Add($"zero@{(clock.GetUtcNow() - start).TotalSeconds:0}"),
+            state: null,
+            dueTime: TimeSpan.Zero,
+            period: Timeout.InfiniteTimeSpan);
+
+        Assert.Equal(["reset", "zero@10"], events);
+    }
+
+    [Fact]
     public void Controlled_time_provider_does_not_fire_disposed_or_changed_zero_due_timer_after_reset()
     {
         var start = new DateTimeOffset(2026, 12, 22, 15, 0, 0, TimeSpan.Zero);

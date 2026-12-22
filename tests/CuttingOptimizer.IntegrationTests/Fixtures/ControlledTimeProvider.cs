@@ -187,7 +187,7 @@ public sealed class ControlledTimeProvider : TimeProvider
                     return _utcNow;
                 }
 
-                if (!TryDequeueNextDueTimerLocked(targetTicks, out _, out callback, out state, out var fireTicks))
+                if (!TryDequeueNextDueTimerLocked(targetTicks, out callback, out state, out var fireTicks))
                 {
                     if (targetTicks > _utcNow.UtcTicks)
                     {
@@ -252,7 +252,6 @@ public sealed class ControlledTimeProvider : TimeProvider
         ControlledTimer triggerTimer,
         long triggerScheduleVersion)
     {
-        var triggerFired = false;
         TimerCallback? callback;
         object? state;
 
@@ -262,8 +261,7 @@ public sealed class ControlledTimeProvider : TimeProvider
             {
                 if (_resetEpoch != startResetEpoch)
                 {
-                    if (triggerFired
-                        || triggerTimer.Disposed
+                    if (triggerTimer.Disposed
                         || triggerTimer.ScheduleVersion != triggerScheduleVersion)
                     {
                         return;
@@ -276,18 +274,12 @@ public sealed class ControlledTimeProvider : TimeProvider
                         : null;
                     callback = triggerTimer.Callback;
                     state = triggerTimer.State;
-                    triggerFired = true;
                     break;
                 }
 
-                if (!TryDequeueNextDueTimerLocked(maxTicks, out var nextTimer, out callback, out state, out _))
+                if (!TryDequeueNextDueTimerLocked(maxTicks, out callback, out state, out _))
                 {
                     return;
-                }
-
-                if (ReferenceEquals(nextTimer, triggerTimer))
-                {
-                    triggerFired = true;
                 }
             }
 
@@ -299,7 +291,6 @@ public sealed class ControlledTimeProvider : TimeProvider
 
     private bool TryDequeueNextDueTimerLocked(
         long maxTicks,
-        out ControlledTimer? dequeuedTimer,
         out TimerCallback? callback,
         out object? state,
         out long fireTicks)
@@ -323,7 +314,6 @@ public sealed class ControlledTimeProvider : TimeProvider
 
         if (nextTimer is null)
         {
-            dequeuedTimer = null;
             callback = null;
             state = null;
             fireTicks = 0;
@@ -331,6 +321,7 @@ public sealed class ControlledTimeProvider : TimeProvider
         }
 
         fireTicks = nextTimer.DueTicks!.Value;
+        nextTimer.ScheduleVersion++;
 
         // Reschedule before releasing _gate so re-entrant Change/Dispose inside the callback wins.
         if (nextTimer.PeriodTicks is long periodTicks)
@@ -342,7 +333,6 @@ public sealed class ControlledTimeProvider : TimeProvider
             nextTimer.DueTicks = null;
         }
 
-        dequeuedTimer = nextTimer;
         callback = nextTimer.Callback;
         state = nextTimer.State;
         return true;
@@ -374,6 +364,7 @@ public sealed class ControlledTimeProvider : TimeProvider
 
         public long? PeriodTicks { get; set; }
 
+        // Incremented whenever the timer is scheduled or fired.
         public long ScheduleVersion { get; set; }
 
         public bool Disposed { get; set; }
