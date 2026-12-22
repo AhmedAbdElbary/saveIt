@@ -732,17 +732,36 @@ public class SkiaCutSheetPdfRendererTests
         Assert.Contains("Enlarged cue(s) not to scale", page.Text, StringComparison.Ordinal);
 
         // A length must stay whole on one line: its label and full value share a baseline.
-        var words = page.GetWords().ToList();
-        var discardedLabel = Assert.Single(words, static w =>
-        {
-            return w.Text == "Discarded:";
-        });
+        // Group letters by baseline rather than relying on PdfPig word segmentation, which splits
+        // around 'c' in IBM Plex Sans on Linux (e.g. "Disc" + "arded:").
         var discardedText = LengthOperations.Format(report.Bars[0].DiscardedLength);
-        Assert.Contains(words, w =>
+        var expectedAccountingFragment = $"Discarded:{discardedText}{report.Unit.Symbol}";
+        var baselineLines = page.Letters
+            .GroupBy(static letter =>
+            {
+                return Math.Round(letter.StartBaseLine.Y * 2.0) / 2.0;
+            })
+            .Select(static group =>
+            {
+                return string.Concat(
+                    group
+                        .OrderBy(static letter =>
+                        {
+                            return letter.BoundingBox.Left;
+                        })
+                        .Where(static letter =>
+                        {
+                            return !string.IsNullOrWhiteSpace(letter.Value);
+                        })
+                        .Select(static letter =>
+                        {
+                            return letter.Value;
+                        }));
+            })
+            .ToList();
+        Assert.Contains(baselineLines, line =>
         {
-            return w.Text == discardedText
-                && Math.Abs(w.BoundingBox.Bottom - discardedLabel.BoundingBox.Bottom) < 1.5
-                && w.BoundingBox.Left > discardedLabel.BoundingBox.Right;
+            return line.Contains(expectedAccountingFragment, StringComparison.Ordinal);
         });
 
         // Confirm enlarged cue ticks stay above (clear of) the accounting text.
