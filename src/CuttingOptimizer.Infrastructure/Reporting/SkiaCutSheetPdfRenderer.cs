@@ -21,6 +21,8 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
     private const float PlacementColLineIdOffset = 36f;
     private const float PlacementColInstOffset = 260f;
     private const float PlacementColLineIdTextWidth = PlacementColInstOffset - PlacementColLineIdOffset - 6f;
+    private const float BarDiagramWidth = CutSheetLayoutConstants.ContentWidth - 16f - CutSheetLayoutConstants.OverhangIndicatorWidth - 4f;
+    private const float BarAccountingTextWidth = CutSheetLayoutConstants.ContentWidth - 16f;
 
     /// <summary>Creates a new stateless, thread-safe SkiaSharp cut-sheet PDF renderer.</summary>
     public SkiaCutSheetPdfRenderer()
@@ -152,19 +154,13 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         var cursorY = bodyTop + patternHeaderHeight + CutSheetLayoutConstants.LegendHeight + CutSheetLayoutConstants.SectionGap;
         pages.Add(patternPage);
 
-        var singleBarChromeHeight = CutSheetLayoutConstants.BarCardHeaderHeight
-            + CutSheetLayoutConstants.BarDiagramTopGap
-            + CutSheetLayoutConstants.BarDiagramHeight
-            + CutSheetLayoutConstants.BarDiagramBottomGap
-            + CutSheetLayoutConstants.BarAccountingLineHeight
-            + 4f
-            + CutSheetLayoutConstants.TableHeaderHeight
-            + CutSheetLayoutConstants.CardPadding;
-
         for (var barIdx = 0; barIdx < report.Bars.Count; barIdx++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var bar = report.Bars[barIdx];
+            var hasEnlargedCue = HasEnlargedSegmentCue(bar, BarDiagramWidth);
+            var accountingHeight = MeasureBarAccountingHeight(bar, report.Unit.Symbol, hasEnlargedCue, fonts, out _);
+            var singleBarChromeHeight = MeasureBarCardChromeHeight(accountingHeight);
             var placementRowHeights = MeasureBarPlacementRowHeights(bar, fonts);
             var totalCardHeight = singleBarChromeHeight + SumSliceHeight(placementRowHeights, 0, bar.Placements.Count);
             var remainingOnPage = CutSheetLayoutConstants.BodyBottom - cursorY;
@@ -669,16 +665,16 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
 
         var placementRowHeights = MeasureBarPlacementRowHeights(bar, fonts);
         var placementsHeight = SumSliceHeight(placementRowHeights, slice.StartPlacementIndex, slice.Count);
+        var hasEnlargedCue = slice.IncludeDiagram && HasEnlargedSegmentCue(bar, BarDiagramWidth);
+        var acctLines = new List<string>();
+        var accountingHeight = 0f;
+        if (slice.IncludeDiagram)
+        {
+            accountingHeight = MeasureBarAccountingHeight(bar, unit, hasEnlargedCue, fonts, out acctLines);
+        }
+
         var cardHeight = slice.IncludeDiagram
-            ? CutSheetLayoutConstants.BarCardHeaderHeight
-                + CutSheetLayoutConstants.BarDiagramTopGap
-                + CutSheetLayoutConstants.BarDiagramHeight
-                + CutSheetLayoutConstants.BarDiagramBottomGap
-                + CutSheetLayoutConstants.BarAccountingLineHeight
-                + 4f
-                + CutSheetLayoutConstants.TableHeaderHeight
-                + placementsHeight
-                + CutSheetLayoutConstants.CardPadding
+            ? MeasureBarCardChromeHeight(accountingHeight) + placementsHeight
             : CutSheetLayoutConstants.BarCardHeaderHeight
                 + CutSheetLayoutConstants.TableHeaderHeight
                 + placementsHeight
@@ -725,20 +721,16 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         if (slice.IncludeDiagram)
         {
             y += CutSheetLayoutConstants.BarDiagramTopGap;
-            var hasEnlargedCue = DrawBarDiagram(canvas, bar, report.Unit, left + 8f, y, width - 16f - CutSheetLayoutConstants.OverhangIndicatorWidth - 4f, CutSheetLayoutConstants.BarDiagramHeight, fonts);
+            DrawBarDiagram(canvas, bar, report.Unit, left + 8f, y, BarDiagramWidth, CutSheetLayoutConstants.BarDiagramHeight, fonts);
             y += CutSheetLayoutConstants.BarDiagramHeight + CutSheetLayoutConstants.BarDiagramBottomGap;
 
-            var acctLine = $"Stock: {FormatLen(bar.StockLength, unit)}  =  StartTrim {FormatLen(bar.StartTrim, unit)}  +  "
-                + $"EndTrim {FormatLen(bar.EndTrim, unit)}  +  Pieces {FormatLen(bar.PiecesLength, unit)}  +  "
-                + $"AccountedKerf {FormatLen(bar.AccountedKerf, unit)}  +  Remaining {FormatLen(bar.RemainingLength, unit)}  |  "
-                + $"Usable: {FormatLen(bar.UsableLength, unit)}  |  Discarded: {FormatLen(bar.DiscardedLength, unit)}";
-            if (hasEnlargedCue)
+            var lineHeight = MeasureSmallTextLineHeight();
+            for (var lineIdx = 0; lineIdx < acctLines.Count; lineIdx++)
             {
-                acctLine += "  |  * Enlarged cue(s) not to scale";
+                DrawText(canvas, acctLines[lineIdx], left + 8f, y + 8.5f + (lineIdx * lineHeight), fonts.Small, CutSheetLayoutConstants.TextSecondary);
             }
 
-            DrawText(canvas, acctLine, left + 8f, y + 8.5f, fonts.Small, CutSheetLayoutConstants.TextSecondary);
-            y += CutSheetLayoutConstants.BarAccountingLineHeight + 4f;
+            y += accountingHeight + 4f;
         }
 
         // Per-bar placement table (ensures narrow pieces & kerf are never lost or clipped).
@@ -1338,6 +1330,111 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         var cueRect = new SKRect(cueLeft, outerRect.Bottom + 1f, cueRight, outerRect.Bottom + 4f);
         using var cuePaint = CreateFillPaint(color);
         canvas.DrawRect(cueRect, cuePaint);
+    }
+
+    private static bool HasEnlargedSegmentCue(CutSheetBar bar, float totalDrawWidth)
+    {
+        var stockTotal = bar.StockLength.InternalValue;
+        if (stockTotal <= 0)
+        {
+            return false;
+        }
+
+        long cumulative = 0;
+        if (bar.StartTrim.InternalValue > 0
+            && IsSegmentBelowMinWidth(totalDrawWidth, ref cumulative, bar.StartTrim.InternalValue, stockTotal, CutSheetLayoutConstants.MinVisibleSegmentWidth))
+        {
+            return true;
+        }
+
+        for (var i = 0; i < bar.Placements.Count; i++)
+        {
+            var p = bar.Placements[i];
+            if (IsSegmentBelowMinWidth(totalDrawWidth, ref cumulative, p.Length.InternalValue, stockTotal, CutSheetLayoutConstants.MinVisibleSegmentWidth))
+            {
+                return true;
+            }
+
+            if (p.AccountedKerf.InternalValue > 0
+                && IsSegmentBelowMinWidth(totalDrawWidth, ref cumulative, p.AccountedKerf.InternalValue, stockTotal, CutSheetLayoutConstants.MinVisibleKerfWidth))
+            {
+                return true;
+            }
+        }
+
+        if (bar.RemainingLength.InternalValue > 0
+            && IsSegmentBelowMinWidth(totalDrawWidth, ref cumulative, bar.RemainingLength.InternalValue, stockTotal, CutSheetLayoutConstants.MinVisibleSegmentWidth))
+        {
+            return true;
+        }
+
+        if (bar.EndTrim.InternalValue > 0)
+        {
+            var usableRightEdge = PhysicalBoundaryX(0f, totalDrawWidth, stockTotal - bar.EndTrim.InternalValue, stockTotal);
+            if (totalDrawWidth - usableRightEdge < CutSheetLayoutConstants.MinVisibleSegmentWidth)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsSegmentBelowMinWidth(
+        float totalDrawWidth,
+        ref long cumulative,
+        long segmentLength,
+        long stockTotal,
+        float minWidth)
+    {
+        var segStart = PhysicalBoundaryX(0f, totalDrawWidth, cumulative, stockTotal);
+        cumulative += segmentLength;
+        var segEnd = PhysicalBoundaryX(0f, totalDrawWidth, cumulative, stockTotal);
+        return (segEnd - segStart) < minWidth;
+    }
+
+    private static string BuildBarAccountingText(CutSheetBar bar, string unit, bool hasEnlargedCue)
+    {
+        var text = $"Stock: {FormatLen(bar.StockLength, unit)}  =  StartTrim {FormatLen(bar.StartTrim, unit)}  +  "
+            + $"EndTrim {FormatLen(bar.EndTrim, unit)}  +  Pieces {FormatLen(bar.PiecesLength, unit)}  +  "
+            + $"AccountedKerf {FormatLen(bar.AccountedKerf, unit)}  +  Remaining {FormatLen(bar.RemainingLength, unit)}  |  "
+            + $"Usable: {FormatLen(bar.UsableLength, unit)}  |  Discarded: {FormatLen(bar.DiscardedLength, unit)}";
+        if (hasEnlargedCue)
+        {
+            text += "  |  * Enlarged cue(s) not to scale";
+        }
+
+        return text;
+    }
+
+    private static float MeasureBarAccountingHeight(
+        CutSheetBar bar,
+        string unit,
+        bool hasEnlargedCue,
+        FontSet fonts,
+        out List<string> wrappedLines)
+    {
+        wrappedLines = WrapText(BuildBarAccountingText(bar, unit, hasEnlargedCue), fonts.Small, BarAccountingTextWidth);
+        if (wrappedLines.Count <= 1)
+        {
+            return CutSheetLayoutConstants.BarAccountingLineHeight;
+        }
+
+        var lineHeight = MeasureSmallTextLineHeight();
+        var verticalPadding = Math.Max(0f, CutSheetLayoutConstants.BarAccountingLineHeight - lineHeight);
+        return (wrappedLines.Count * lineHeight) + verticalPadding;
+    }
+
+    private static float MeasureBarCardChromeHeight(float accountingHeight)
+    {
+        return CutSheetLayoutConstants.BarCardHeaderHeight
+            + CutSheetLayoutConstants.BarDiagramTopGap
+            + CutSheetLayoutConstants.BarDiagramHeight
+            + CutSheetLayoutConstants.BarDiagramBottomGap
+            + accountingHeight
+            + 4f
+            + CutSheetLayoutConstants.TableHeaderHeight
+            + CutSheetLayoutConstants.CardPadding;
     }
 
     private sealed class FontSet : IDisposable

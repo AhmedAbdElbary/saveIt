@@ -677,6 +677,80 @@ public class SkiaCutSheetPdfRendererTests
     }
 
     [Fact]
+    public void Render_long_accounting_line_with_enlarged_cue_wraps_inside_card_and_clears_ticks()
+    {
+        // Valid near-10 km values with 0.000625 mm (1 internal unit) precision force both a long accounting line
+        // and enlarged cues for the sub-point start/end trims and kerf.
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("9999999.999375", LengthUnit.Millimeter),
+            Parse("1234567.890625", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("9999999.999375", LengthUnit.Millimeter),
+            startTrim: Parse("0.000625", LengthUnit.Millimeter),
+            endTrim: Parse("0.000625", LengthUnit.Millimeter));
+
+        var problem = CuttingProblemFactory.Create(
+            "Steel",
+            "Long Fractional Bar",
+            settings,
+            [new("FRAC", Parse("4321098.765625", LengthUnit.Millimeter), 1)]).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(
+                problem,
+                [new([new("FRAC", 0, Parse("4321098.765625", LengthUnit.Millimeter))])],
+                "Heuristic",
+                "1.0.0")).Value!;
+
+        var doc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+
+        AssertNoPlacementTextInFooter(doc);
+
+        using var pdf = PdfDocument.Open(doc.ToArray());
+        var page = pdf.GetPage(2);
+
+        // Card spans x = [Margin (36), Margin + ContentWidth (806)]; accounting text starts at x = 44 with 8 pt right padding.
+        const double cardInnerRight = 36.0 + 770.0 - 8.0; // 798 pt
+        var acctWords = page.GetWords()
+            .Where(static w =>
+            {
+                return w.Text is "Stock:" or "StartTrim" or "EndTrim" or "AccountedKerf" or "Discarded:" or "Enlarged" or "scale" or "mm";
+            })
+            .ToList();
+        Assert.NotEmpty(acctWords);
+
+        var maxWordRight = acctWords.Max(static w =>
+        {
+            return w.BoundingBox.Right;
+        });
+        Assert.True(
+            maxWordRight <= cardInnerRight + 0.5,
+            $"Accounting line/note overflowed card inner right edge (right={maxWordRight:F2}, cardInnerRight={cardInnerRight:F2}).");
+
+        Assert.Contains("Enlarged cue(s) not to scale", page.Text, StringComparison.Ordinal);
+
+        // Confirm enlarged cue ticks stay above (clear of) the accounting text.
+        // Diagram bottom in PdfPig bottom-up coords: 595 - (82 + 16.54 + 20 + 10 + 22 + 6 + 32) = 406.46 pt; ticks end at 402.46 pt.
+        const double tickBottomPdfY = 402.46;
+        var acctLineWords = page.GetWords()
+            .Where(static w =>
+            {
+                return w.BoundingBox.Top < 410.0 && w.BoundingBox.Top > 375.0;
+            })
+            .ToList();
+        Assert.NotEmpty(acctLineWords);
+        var maxAcctTop = acctLineWords.Max(static w =>
+        {
+            return w.BoundingBox.Top;
+        });
+        Assert.True(
+            maxAcctTop < tickBottomPdfY - 1.0,
+            $"Accounting text collides with enlarged cue ticks (acctTop={maxAcctTop:F2}, tickBottom={tickBottomPdfY:F2}).");
+    }
+
+    [Fact]
     public void Render_aggregate_totals_over_ten_kilometers_format_without_overflow_or_rounding()
     {
         var settings = new CuttingSettings(
