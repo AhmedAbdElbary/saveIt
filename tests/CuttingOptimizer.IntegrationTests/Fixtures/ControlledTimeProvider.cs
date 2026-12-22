@@ -11,7 +11,8 @@ public sealed class ControlledTimeProvider : TimeProvider
     private long _nextSequence;
     // Serializes Advance/AdvanceTo/Reset across threads while staying re-entrant on the same thread.
     // Zero-due CreateTimer/Change intentionally bypass _advanceLock so callbacks waiting on another
-    // thread's zero-due timer do not deadlock.
+    // thread's zero-due timer do not deadlock. Callbacks must not block waiting for another thread's
+    // Advance, AdvanceTo, or Reset.
     private readonly object _advanceLock = new();
     private long _resetEpoch;
 
@@ -59,6 +60,8 @@ public sealed class ControlledTimeProvider : TimeProvider
 
         ControlledTimer timer;
         long? flushTargetTicks = null;
+        long flushResetEpoch = 0;
+        long triggerScheduleVersion = 0;
 
         lock (_gate)
         {
@@ -69,12 +72,14 @@ public sealed class ControlledTimeProvider : TimeProvider
             if (dueTime == TimeSpan.Zero)
             {
                 flushTargetTicks = _utcNow.UtcTicks;
+                flushResetEpoch = _resetEpoch;
+                triggerScheduleVersion = timer.ScheduleVersion;
             }
         }
 
         if (flushTargetTicks is long targetTicks)
         {
-            FlushDueTimers(targetTicks);
+            FlushDueTimers(targetTicks, flushResetEpoch, timer, triggerScheduleVersion);
         }
 
         return timer;
@@ -182,7 +187,7 @@ public sealed class ControlledTimeProvider : TimeProvider
                     return _utcNow;
                 }
 
-                if (!TryDequeueNextDueTimerLocked(targetTicks, out callback, out state, out var fireTicks))
+                if (!TryDequeueNextDueTimerLocked(targetTicks, out _, out callback, out state, out var fireTicks))
                 {
                     if (targetTicks > _utcNow.UtcTicks)
                     {
@@ -204,6 +209,8 @@ public sealed class ControlledTimeProvider : TimeProvider
 
     private void ScheduleTimer(ControlledTimer timer, TimeSpan dueTime, TimeSpan period)
     {
+        timer.ScheduleVersion++;
+
         if (dueTime == Timeout.InfiniteTimeSpan)
         {
             timer.DueTicks = null;
@@ -239,27 +246,60 @@ public sealed class ControlledTimeProvider : TimeProvider
         }
     }
 
-    private void FlushDueTimers(long maxTicks)
+    private void FlushDueTimers(
+        long maxTicks,
+        long startResetEpoch,
+        ControlledTimer triggerTimer,
+        long triggerScheduleVersion)
     {
+        var triggerFired = false;
+        TimerCallback? callback;
+        object? state;
+
         while (true)
         {
-            TimerCallback? callback;
-            object? state;
-
             lock (_gate)
             {
-                if (!TryDequeueNextDueTimerLocked(maxTicks, out callback, out state, out _))
+                if (_resetEpoch != startResetEpoch)
+                {
+                    if (triggerFired
+                        || triggerTimer.Disposed
+                        || triggerTimer.ScheduleVersion != triggerScheduleVersion)
+                    {
+                        return;
+                    }
+
+                    // Reset stopped the flush before this zero-due timer was reached; fire it once now
+                    // unless a callback already ran, changed, or disposed it.
+                    triggerTimer.DueTicks = triggerTimer.PeriodTicks is long periodTicks
+                        ? SaturatingAddTicks(_utcNow.UtcTicks, periodTicks)
+                        : null;
+                    callback = triggerTimer.Callback;
+                    state = triggerTimer.State;
+                    triggerFired = true;
+                    break;
+                }
+
+                if (!TryDequeueNextDueTimerLocked(maxTicks, out var nextTimer, out callback, out state, out _))
                 {
                     return;
+                }
+
+                if (ReferenceEquals(nextTimer, triggerTimer))
+                {
+                    triggerFired = true;
                 }
             }
 
             callback!(state);
         }
+
+        callback!(state);
     }
 
     private bool TryDequeueNextDueTimerLocked(
         long maxTicks,
+        out ControlledTimer? dequeuedTimer,
         out TimerCallback? callback,
         out object? state,
         out long fireTicks)
@@ -283,6 +323,7 @@ public sealed class ControlledTimeProvider : TimeProvider
 
         if (nextTimer is null)
         {
+            dequeuedTimer = null;
             callback = null;
             state = null;
             fireTicks = 0;
@@ -301,6 +342,7 @@ public sealed class ControlledTimeProvider : TimeProvider
             nextTimer.DueTicks = null;
         }
 
+        dequeuedTimer = nextTimer;
         callback = nextTimer.Callback;
         state = nextTimer.State;
         return true;
@@ -332,6 +374,8 @@ public sealed class ControlledTimeProvider : TimeProvider
 
         public long? PeriodTicks { get; set; }
 
+        public long ScheduleVersion { get; set; }
+
         public bool Disposed { get; set; }
 
         public bool Change(TimeSpan dueTime, TimeSpan period)
@@ -340,6 +384,8 @@ public sealed class ControlledTimeProvider : TimeProvider
             ValidateDuration(period, nameof(period));
 
             long? flushTargetTicks = null;
+            long flushResetEpoch = 0;
+            long triggerScheduleVersion = 0;
 
             lock (_provider._gate)
             {
@@ -353,12 +399,14 @@ public sealed class ControlledTimeProvider : TimeProvider
                 if (dueTime == TimeSpan.Zero)
                 {
                     flushTargetTicks = _provider._utcNow.UtcTicks;
+                    flushResetEpoch = _provider._resetEpoch;
+                    triggerScheduleVersion = ScheduleVersion;
                 }
             }
 
             if (flushTargetTicks is long targetTicks)
             {
-                _provider.FlushDueTimers(targetTicks);
+                _provider.FlushDueTimers(targetTicks, flushResetEpoch, this, triggerScheduleVersion);
             }
 
             return true;

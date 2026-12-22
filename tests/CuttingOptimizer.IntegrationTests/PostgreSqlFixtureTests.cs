@@ -469,6 +469,141 @@ public sealed class PostgreSqlFixtureTests
     }
 
     [Fact]
+    public void Controlled_time_provider_stops_zero_due_flush_after_reentrant_reset()
+    {
+        var start = new DateTimeOffset(2026, 12, 22, 14, 0, 0, TimeSpan.Zero);
+        var clock = new ControlledTimeProvider(start);
+        var events = new List<string>();
+
+        using var resetAtOneSecond = clock.CreateTimer(
+            _ =>
+            {
+                events.Add($"reset@{(clock.GetUtcNow() - start).TotalSeconds:0}");
+                clock.Reset(start);
+            },
+            state: null,
+            dueTime: TimeSpan.FromSeconds(1),
+            period: Timeout.InfiniteTimeSpan);
+
+        using var twoSecondTimer = clock.CreateTimer(
+            _ => events.Add($"two@{(clock.GetUtcNow() - start).TotalSeconds:0}"),
+            state: null,
+            dueTime: TimeSpan.FromSeconds(2),
+            period: Timeout.InfiniteTimeSpan);
+
+        clock.Reset(start.AddSeconds(10));
+
+        using var zeroDueTimer = clock.CreateTimer(
+            _ => events.Add($"zero@{(clock.GetUtcNow() - start).TotalSeconds:0}"),
+            state: null,
+            dueTime: TimeSpan.Zero,
+            period: Timeout.InfiniteTimeSpan);
+
+        Assert.Equal(["reset@10", "zero@0"], events);
+        Assert.Equal(start, clock.GetUtcNow());
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(["reset@10", "zero@0", "two@2"], events);
+
+        clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal(["reset@10", "zero@0", "two@2"], events);
+    }
+
+    [Fact]
+    public void Controlled_time_provider_preserves_due_timer_after_reset_during_zero_due_flush()
+    {
+        var start = new DateTimeOffset(2026, 12, 22, 14, 30, 0, TimeSpan.Zero);
+        var clock = new ControlledTimeProvider(start);
+        var events = new List<string>();
+
+        using var resetToFiveSeconds = clock.CreateTimer(
+            _ =>
+            {
+                events.Add($"reset@{(clock.GetUtcNow() - start).TotalSeconds:0}");
+                clock.Reset(start.AddSeconds(5));
+            },
+            state: null,
+            dueTime: TimeSpan.FromSeconds(1),
+            period: Timeout.InfiniteTimeSpan);
+
+        using var threeSecondTimer = clock.CreateTimer(
+            _ => events.Add($"three@{(clock.GetUtcNow() - start).TotalSeconds:0}"),
+            state: null,
+            dueTime: TimeSpan.FromSeconds(3),
+            period: Timeout.InfiniteTimeSpan);
+
+        clock.Reset(start.AddSeconds(10));
+
+        using var zeroDueTimer = clock.CreateTimer(
+            _ => events.Add($"zero@{(clock.GetUtcNow() - start).TotalSeconds:0}"),
+            state: null,
+            dueTime: TimeSpan.Zero,
+            period: Timeout.InfiniteTimeSpan);
+
+        Assert.Equal(["reset@10", "zero@5"], events);
+        Assert.Equal(start.AddSeconds(5), clock.GetUtcNow());
+
+        clock.Advance(TimeSpan.Zero);
+        Assert.Equal(["reset@10", "zero@5", "three@5"], events);
+    }
+
+    [Fact]
+    public void Controlled_time_provider_does_not_fire_disposed_or_changed_zero_due_timer_after_reset()
+    {
+        var start = new DateTimeOffset(2026, 12, 22, 15, 0, 0, TimeSpan.Zero);
+        var clock = new ControlledTimeProvider(start);
+        var events = new List<string>();
+        using var zeroDueTimer = clock.CreateTimer(
+            _ => events.Add("zero"),
+            state: null,
+            dueTime: Timeout.InfiniteTimeSpan,
+            period: Timeout.InfiniteTimeSpan);
+
+        using var resetAndDispose = clock.CreateTimer(
+            _ =>
+            {
+                events.Add("reset-dispose");
+                clock.Reset(start);
+                zeroDueTimer.Dispose();
+            },
+            state: null,
+            dueTime: TimeSpan.FromSeconds(1),
+            period: Timeout.InfiniteTimeSpan);
+
+        using var untouchedTimer = clock.CreateTimer(
+            _ => events.Add($"two@{(clock.GetUtcNow() - start).TotalSeconds:0}"),
+            state: null,
+            dueTime: TimeSpan.FromSeconds(2),
+            period: Timeout.InfiniteTimeSpan);
+
+        clock.Reset(start.AddSeconds(10));
+
+        Assert.True(zeroDueTimer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan));
+
+        Assert.Equal(["reset-dispose"], events);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Equal(["reset-dispose", "two@2"], events);
+
+        // Now verify Change(TimeSpan.Zero, ...) when the timer's own callback resets the clock.
+        var changeEvents = new List<string>();
+        var selfResetClock = new ControlledTimeProvider(start);
+        using var selfResetTimer = selfResetClock.CreateTimer(
+            _ =>
+            {
+                changeEvents.Add($"self@{(selfResetClock.GetUtcNow() - start).TotalSeconds:0}");
+                selfResetClock.Reset(start);
+            },
+            state: null,
+            dueTime: Timeout.InfiniteTimeSpan,
+            period: Timeout.InfiniteTimeSpan);
+
+        Assert.True(selfResetTimer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan));
+        Assert.Equal(["self@0"], changeEvents);
+        selfResetClock.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal(["self@0"], changeEvents);
+    }
+
+    [Fact]
     public async Task Postgres_fault_seam_injects_scripted_faults_and_recovers_on_subsequent_attempt()
     {
         await using var db = await _fixture.CreateDatabaseAsync();
