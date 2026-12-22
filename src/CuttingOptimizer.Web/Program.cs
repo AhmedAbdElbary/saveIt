@@ -5,6 +5,7 @@ using CuttingOptimizer.Web.Http;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddOptimizationLimits();
 builder.Services.AddApiV1Boundary();
+builder.Services.AddPreviewEvaluation();
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
@@ -22,6 +23,7 @@ app.UseApiV1Boundary();
 
 app.UseAntiforgery();
 
+app.MapPreviewEndpoints();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();

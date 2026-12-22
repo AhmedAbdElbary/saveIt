@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Text.Json;
 using CuttingOptimizer.Application.Execution;
 using CuttingOptimizer.Shared.Contracts.V1;
@@ -28,42 +27,13 @@ public sealed class ApiBoundaryValidation
 
     public ApiProblemDetails? ValidateByteLimit(long byteCount)
     {
-        return byteCount > ApiContractConstants.MaxRequestBodyBytes
-            ? ApiProblemDetailsMapper.CreatePayloadTooLarge()
-            : null;
+        return ApiV1JsonBodyReader.ValidateByteLimit(byteCount);
     }
 
-    public async Task<BoundaryValidationResult<byte[]>> ReadBoundedUtf8Async(
+    public Task<BoundaryValidationResult<byte[]>> ReadBoundedUtf8Async(
         Stream stream, long? declaredContentLength = null, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(stream);
-        if (declaredContentLength.HasValue && ValidateByteLimit(declaredContentLength.Value) is { } headerError) { return new(null, headerError); }
-        if (stream.CanSeek)
-        {
-            try
-            {
-                var remainingBytes = Math.Max(0, stream.Length - stream.Position);
-                if (ValidateByteLimit(remainingBytes) is { } lengthError) { return new(null, lengthError); }
-            }
-            catch (NotSupportedException) { }
-        }
-
-        using var buffer = new MemoryStream();
-        var chunk = ArrayPool<byte>.Shared.Rent(16_384);
-        try
-        {
-            while (true)
-            {
-                var toRead = Math.Min(chunk.Length, ApiContractConstants.MaxRequestBodyBytes - (int)buffer.Length + 1);
-                var read = await stream.ReadAsync(chunk.AsMemory(0, toRead), cancellationToken);
-                if (read == 0) { break; }
-                if (buffer.Length + read > ApiContractConstants.MaxRequestBodyBytes) { return new(null, ApiProblemDetailsMapper.CreatePayloadTooLarge()); }
-                buffer.Write(chunk, 0, read);
-            }
-
-            return new(buffer.ToArray(), null);
-        }
-        finally { ArrayPool<byte>.Shared.Return(chunk); }
+        return ApiV1JsonBodyReader.ReadBoundedUtf8Async(stream, declaredContentLength, cancellationToken);
     }
 
     public BoundaryValidationResult<T> ValidateStrictJson<T>(ReadOnlySpan<byte> utf8Json) where T : class

@@ -92,14 +92,14 @@ public static class JobRequestMapper
         return false;
     }
 
-    private static LengthUnit? ParseUnit(string? unitText, List<ApiFieldError> errors)
+    internal static LengthUnit? ParseUnit(string? unitText, List<ApiFieldError> errors)
     {
         if (string.IsNullOrWhiteSpace(unitText)) { errors.Add(new("unit", ApiContractConstants.FieldErrorCodes.Required, "Unit is required.")); return null; }
         if (unitText is "mm" or "cm" or "m") { return unitText == "mm" ? LengthUnit.Millimeter : (unitText == "cm" ? LengthUnit.Centimeter : LengthUnit.Meter); }
         errors.Add(new("unit", ApiContractConstants.FieldErrorCodes.UnsupportedEnumValue, "Unit must be 'mm', 'cm', or 'm'.")); return null;
     }
 
-    private static CuttingSettings? MapSettings(
+    internal static CuttingSettings? MapSettings(
         JobSettingsRequest? req, LengthUnit? unit, ServerLimits? serverLimits, List<ApiFieldError> errors,
         out RequestedExecutionLimits? requestedLimits, out EffectiveExecutionLimits? effectiveLimits)
     {
@@ -168,7 +168,7 @@ public static class JobRequestMapper
         return pieces;
     }
 
-    private static bool TryParseLength(string? text, LengthUnit? unit, bool allowZero, string field, List<ApiFieldError> errors, out Length value)
+    internal static bool TryParseLength(string? text, LengthUnit? unit, bool allowZero, string field, List<ApiFieldError> errors, out Length value)
     {
         value = default; if (text is null) { errors.Add(new(field, ApiContractConstants.FieldErrorCodes.Required, "Length value is required.")); return false; }
         if (unit is null) { return false; }
@@ -182,7 +182,7 @@ public static class JobRequestMapper
         }
     }
 
-    private static bool TryParseEnum<TEnum>(string? text, bool required, string field, List<ApiFieldError> errors, out TEnum value) where TEnum : struct, Enum
+    internal static bool TryParseEnum<TEnum>(string? text, bool required, string field, List<ApiFieldError> errors, out TEnum value) where TEnum : struct, Enum
     {
         value = default;
         if (string.IsNullOrWhiteSpace(text)) { errors.Add(new(field, required ? ApiContractConstants.FieldErrorCodes.Required : ApiContractConstants.FieldErrorCodes.UnsupportedEnumValue, "Value is required.")); return false; }
@@ -207,7 +207,7 @@ public static class JobRequestMapper
         }
     }
 
-    private static ApiFieldError NormalizeDomainError(ValidationError error)
+    internal static ApiFieldError NormalizeDomainError(ValidationError error)
     {
         var field = error.Field switch
         {
