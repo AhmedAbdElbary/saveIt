@@ -90,9 +90,10 @@ strict JSON; explanatory comments belong in code/documentation, not JSON exports
 }
 ```
 
-In this illustration, lengths use the configuration's declared units. Exact
-field names and the complete versioned schema are settled before implementation.
-The intended policy names and default are already agreed.
+In this illustration, lengths use the configuration's declared units. The
+intended policy names and default are already agreed; for the approved portable
+settings JSON v1 file contract and golden examples (`#21` / `TA-020`), see
+[Portable settings JSON contract (v1)](portable-settings-contract.md).
 
 An illustrative declaration captures the requested explanatory comment:
 

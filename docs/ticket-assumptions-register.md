@@ -275,11 +275,55 @@ affected tickets: [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/
   defaults never changes replay identity.
 - Explicit non-approval boundary: Approval of TA-010 and `/api/v1` DTOs does
   **not** approve or decide the deferred portable configuration JSON file
-  schema (TA-020 / `#21`).
+  schema (TA-020 / `#21`). That contract was approved separately on
+  `2026-12-22`; see [TA-020 contract and approval evidence](#ta-020-contract-and-approval-evidence).
 - Follow-through: `CuttingOptimizer.Shared.Contracts.V1`,
   `CuttingOptimizer.Application.Jobs.RequestFingerprint`, and
   `CuttingOptimizer.Web.Contracts.V1` implement these DTOs, identity rules, and
   mappings, verified by `RequestFingerprintTests` and `ApiContractMappingTests`.
+
+## TA-020 contract and approval evidence
+
+Owner: [P1-19 / #21](https://github.com/AhmedAbdElbary/saveIt/issues/21);
+affected tickets: [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22),
+[P1-34 / #36](https://github.com/AhmedAbdElbary/saveIt/issues/36).
+
+- Approval evidence: User explicitly approved the `#21` portable settings JSON
+  v1 decisions (`D1`–`D6`) on `2026-12-22` (`07:38–07:39 UTC`). See `QD-048`
+  through `QD-050` in the [question and user-decision log](#question-and-user-decision-log).
+  Live GitHub issue `#21` was verified with 0 comments and no additional
+  constraints beyond the repository baseline.
+- Historical boundary preserved: Approval of `/api/v1` DTOs
+  ([P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), `TA-010`)
+  did **not** approve this file format; `TA-020` was resolved strictly by `#21`.
+- Approved contract summary (full specification and golden cases in
+  [docs/portable-settings-contract.md](portable-settings-contract.md)):
+  - Length representation (`D1`, Option B): declared-unit exact decimal strings
+    paired with required top-level `"unit"` (`"mm"`, `"cm"`, or `"m"`), reusing
+    `TA-005` (`1,600` internal values/mm, `10 km` max, `LengthOperations.Parse`/`Format`).
+  - Envelope and fields (`D2`, Option A): flat top-level `camelCase` object
+    matching `/api/v1` field names (`schemaVersion`, `format`, `unit`,
+    `stockLength`, `bladeWidth`, `kerfAccountingMode`,
+    `actualCutBoundaryPolicy`, `startTrim`, `endTrim`, `minReusableRemnant`,
+    `objective`, `requestedLimits`) with required discriminator
+    `"format": "cutting-optimizer-settings"`. Optional fields omit to approved
+    Domain defaults; explicit `null` is rejected. When `requestedLimits` is
+    present, both `candidateEvaluations` (positive `Int64`) and `executionTime`
+    (positive invariant `TimeSpan` `"c"` string) are required.
+  - Strict parsing, versioning, migration, and export (`D3`–`D6`, Option A):
+    strict UTF-8 without BOM, object root, case-sensitive keys, exact PascalCase
+    enums and lowercase unit symbols, reject unknown/duplicate properties,
+    comments, trailing commas, explicit `null`, `MaxDepth = 32`, and payloads
+    over `1 MiB` (`1,048,576` bytes). Support JSON integer `schemaVersion: 1`
+    only; reject missing/malformed/`<= 0`/`>= 2`. No automatic migration in
+    Phase 1. Canonical export writes UTF-8 (no BOM), 2-space indented LF JSON,
+    explicit physical/policy defaults, and omits `requestedLimits` unless
+    explicitly configured.
+  - Exclusions: no job demand, material/profile, results, preview samples,
+    owner/auth data, DB settings, or server ceilings.
+- Follow-through: Approval closes the `TA-020` specification gate only. It does
+  **not** implement the serializer (`#22` / P1-20) or approve a file-upload HTTP
+  endpoint (`TA-021` / `#36` / P1-34 remains `Pending approval`).
 
 ## TA-039 contract and approval evidence
 
@@ -413,7 +457,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-017 | [P1-15 / #16](https://github.com/AhmedAbdElbary/saveIt/issues/16); [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20), [P1-16 / #15](https://github.com/AhmedAbdElbary/saveIt/issues/15) | The response to exhausting the 5-second validation/finalization budget is defined by the duration alone. | Pending approval | Decide budget coverage and handling of validation expiry versus persistence failure within this scope; preserve recoverability and never expose partial finalization. |
 | TA-018 | [P1-16 / #15](https://github.com/AhmedAbdElbary/saveIt/issues/15) | Infrastructure-failure classification and expired-attempt reconciliation need no further details. | Pending approval | Define classifier/reconciliation behavior, lease-free cancellation convergence, and retry exhaustion without changing the approved three-attempt/1s/5s policy. |
 | TA-019 | [P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24); [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20), [P1-16 / #15](https://github.com/AhmedAbdElbary/saveIt/issues/15), [P1-30 / #35](https://github.com/AhmedAbdElbary/saveIt/issues/35) | A job in Queued state necessarily has no usage eligibility. | Invalid assumption | Eligibility follows the committed initial start, not state/attempt count. A queued retry retains earlier eligibility; a claimed but unstarted job may have an attempt and still be ineligible. |
-| TA-020 | [P1-19 / #21](https://github.com/AhmedAbdElbary/saveIt/issues/21); [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22) | The approved API schema also approves portable configuration field names, exact length representation, version, or migration policy. | Invalid assumption | The user explicitly deferred the portable JSON contract. Obtain separate approval with export/import golden cases before implementing it. |
+| TA-020 | [P1-19 / #21](https://github.com/AhmedAbdElbary/saveIt/issues/21); [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-34 / #36](https://github.com/AhmedAbdElbary/saveIt/issues/36) | The approved API schema also approves portable configuration field names, exact length representation, version, or migration policy. | Approved | Historically invalid assumption for `#11` (`TA-010` did not approve the file format). Separately approved on `2026-12-22` (`07:38–07:39 UTC`) for `#21`: see [TA-020 contract and approval evidence](#ta-020-contract-and-approval-evidence), [portable settings contract](portable-settings-contract.md), and `QD-048`–`QD-050`. Implementation (`#22`) and transport (`TA-021` / `#36`) remain pending. |
 | TA-021 | [P1-34 / #36](https://github.com/AhmedAbdElbary/saveIt/issues/36); [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26) | Settings file handoff requires or already has an approved new HTTP endpoint. | Pending approval | Choose in-circuit/server Application handoff or obtain approval for the route. Enforce the approved 1 MiB cap consistently; do not assume framework upload/message defaults match it. |
 | TA-022 | [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12) | Optimizer/job/usage fake interfaces already exist when the independent preview ticket becomes ready. | Invalid assumption | Fix dependencies or prove isolation through the preview dependency graph without those unavailable ports; never invent their interfaces in the preview ticket. |
 | TA-023 | [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11) | The illustrative preview geometry/revision DTO is completely specified. | Pending approval | Freeze the remaining DTO details without changing domain rules or implying that a sample plan is an optimization result. |
@@ -646,6 +690,19 @@ The intermediate four-batch option was not the final approved split.
 | QD-046 | Apply the proposed four-batch split with 22 foundation, 3/2/2/4 batch tickets and 3 final-integration tickets? | "make it only two batches and reassess the shared foundation tickets" | Four-batch membership not approved. The user redirected the plan to two batches; QD-047 settles the replacement. | [Tracker #2](https://github.com/AhmedAbdElbary/saveIt/issues/2); TA-038. |
 | QD-047 | Choose 8 foundation + parallel batches of 13 and 8 + 7 integration, or 21 foundation + batches of 7 and 5 + 3 verification? | "Use the 8-ticket foundation and larger parallel batches (Recommended)" | Approved current execution grouping. Real shared artifacts must be accepted/integrated first; final integration includes feature work, not only verification. No existing blocker/criterion is removed. | [Tracker #2](https://github.com/AhmedAbdElbary/saveIt/issues/2), [published batch plan](https://github.com/AhmedAbdElbary/saveIt/issues/2#issuecomment-6445110153); TA-038. |
 
+### Portable settings JSON contract (`#21` / P1-19, 2026-12-22)
+
+Decisions recorded from user approvals on `2026-12-22` (`07:38–07:39 UTC`),
+closing the `TA-020` deferral from `QD-036`–`QD-038`. Full specification and
+golden valid/invalid examples live in
+[docs/portable-settings-contract.md](portable-settings-contract.md).
+
+| ID | Agent question, summarized | User answer / evidence | Disposition and effective decision | Affected tickets / assumptions |
+| --- | --- | --- | --- | --- |
+| QD-048 | For `TA-005` length representation in portable settings JSON (`D1`), choose stored `Int64` internal units (Option A), declared-unit exact decimal strings + `"unit"` (Option B, recommended), or dual object (Option C)? | Option B approved (`2026-12-22 07:38–07:39 UTC`). | Approved. Use declared-unit exact decimal strings with required `"unit"` (`"mm"`, `"cm"`, or `"m"`), reusing `LengthOperations.Parse`/`Format` (`1,600` internal values/mm, `10 km` max). Supersedes the deferred stored-integer proposal in `QD-036`. | [#21](https://github.com/AhmedAbdElbary/saveIt/issues/21), [#22](https://github.com/AhmedAbdElbary/saveIt/issues/22); TA-005, TA-020. |
+| QD-049 | For portable envelope, field names, discriminator, and `requestedLimits` (`D2`), approve flat top-level `camelCase` matching `/api/v1` with required `"format": "cutting-optimizer-settings"`, Domain defaults on omission (no explicit `null`), and both sibling fields required when `requestedLimits` is present (Option A)? | Option A approved (`2026-12-22 07:38–07:39 UTC`). | Approved. Flat top-level keys (`schemaVersion`, `format`, `unit`, `stockLength`, `bladeWidth`, `kerfAccountingMode`, `actualCutBoundaryPolicy`, `startTrim`, `endTrim`, `minReusableRemnant`, `objective`, `requestedLimits`). Excludes job demand, material/profile, results, preview samples, owner/DB config, and server ceilings. | [#21](https://github.com/AhmedAbdElbary/saveIt/issues/21), [#22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [#36](https://github.com/AhmedAbdElbary/saveIt/issues/36); TA-020. |
+| QD-050 | For strict parsing, versioning/migration, export canonicalization, and doc scope (`D3`–`D6`), approve strict UTF-8 (no BOM)/1 MiB/no-comments/no-unknowns/no-duplicates/no-nulls/`MaxDepth=32`, integer `schemaVersion: 1` only with no automatic migration, 2-space LF canonical export omitting unset `requestedLimits`, and docs-only updates without touching `AGENTS.md` (Option A)? | Option A approved (`2026-12-22 07:38–07:39 UTC`). | Approved. Creates `docs/portable-settings-contract.md`, updates `TA-020` and this log, and adds brief pointers in `docs/1d-cutting-logic.md` and `docs/phase-1-implementation-plan.md`. Does not approve a file HTTP endpoint (`TA-021`) or modify `AGENTS.md`. | [#21](https://github.com/AhmedAbdElbary/saveIt/issues/21), [#22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [#36](https://github.com/AhmedAbdElbary/saveIt/issues/36); TA-020, TA-021. |
+
 ### Direct user instructions and authorization boundaries
 
 These instructions were not answers to an agent question, but are included so
@@ -681,8 +738,11 @@ the register does not omit decisions communicated directly by the user.
   API baseline, session-saving triggers/naming, and the two-batch execution model.
   For current saved-file content, follow the 2026-10-29 user-prompts/questions/
   answers-only policy rather than the historical QD-016 summary-content choice.
-- **Still deferred:** portable JSON representation, complete field/version and
-  migration policy (QD-036 through QD-038, TA-020, issue #21).
+- **Still deferred:** none from the portable settings schema gate (`TA-020`
+  was approved on `2026-12-22` for issue `#21`; see
+  [docs/portable-settings-contract.md](portable-settings-contract.md) and
+  `QD-048`–`QD-050`). Implementation (`#22` / P1-20) and file transport
+  (`TA-021` / `#36` / P1-34) remain pending.
 - **Still scoped:** exact dependency/reference matrix, decimal lexical rules,
   identifier grammar, search work/checkpoint details, remaining lifecycle/evidence
   representation, SQL predicates, validation/finalization exhaustion behavior,

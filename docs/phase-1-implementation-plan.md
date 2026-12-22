@@ -634,6 +634,9 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
 - Review: API schema approval did not approve this format; no silent defaults,
   database profile, changed resolution, or automatic version migration.
 - Scoped decisions: this entire deliberately deferred file contract.
+  Approved on `2026-12-22` (`TA-020`, `QD-048`–`QD-050`): see
+  [Portable settings JSON contract (v1)](portable-settings-contract.md).
+  Implementation remains in P1-20 (`#22`) and transport in P1-34 (`#36`).
 
 ### P1-20 - Implement stateless settings file import/export
 
