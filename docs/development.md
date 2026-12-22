@@ -365,3 +365,78 @@ usage, or PostgreSQL behavior. `AGENTS.md` remains accurate: its 1,600
 internal-values-per-millimeter statement matches the code, and the optimizer,
 persistence behavior, and product workflows remain unimplemented; P1-04 adds
 only shared Domain accounting.
+
+## Carbon assets and Blazor shell (P1-22 / #23)
+
+Local Carbon Design System assets are owned by `src/CuttingOptimizer.Ui`:
+
+- `src/CuttingOptimizer.Ui/package.json` + `package-lock.json` pin exact dev dependencies:
+  `@carbon/styles` `1.122.0` (Apache-2.0), `@carbon/icons` `11.94.0` (Apache-2.0),
+  `sass` `1.109.0` (Dart Sass 1.x matching `@carbon/styles`'s `^1.33.0` peer range),
+  `@ibm/plex-sans` `2.0.0` (SIL OFL-1.1), and `@ibm/plex-mono` `2.5.0` (SIL OFL-1.1).
+- `src/CuttingOptimizer.Ui/styles/carbon.scss` configures Carbon's `white` theme
+  (`$prefix: 'cds'`, `$css--font-face: false`, `$use-akamai-cdn: false`,
+  `$use-flexbox-grid: true`), imports only used Carbon modules, and declares
+  relative `@font-face` rules for the bundled IBM Plex `.woff2` files so assets
+  resolve on both `/` and `/saveIt/` with zero external/CDN requests.
+- `src/CuttingOptimizer.Ui/wwwroot/css/carbon.css` (255,209 bytes) and
+  `src/CuttingOptimizer.Ui/wwwroot/fonts/*` (`.woff2` + `OFL-1.1.txt`) are
+  committed so .NET-only builds and `pages.yml` do not require Node; CI verifies
+  freshness and determinism via `npm --prefix src/CuttingOptimizer.Ui run build:assets`
+  followed by `git diff --exit-code -- src/CuttingOptimizer.Ui/wwwroot`.
+- Native accessible Blazor controls in `CuttingOptimizer.Ui`: `AppShell`,
+  `CarbonIcon`, `CarbonButton`, `CarbonTextInput`, `CarbonSelect`, and
+  `CarbonInlineNotification`. `CuttingOptimizer.Web` consumes `carbon.css` and
+  `AppShell` while leaving `CuttingOptimizer.Web/Program.cs`,
+  `CuttingOptimizer.Web.Wasm/*`, and `.github/workflows/pages.yml` unchanged.
+- `AppShell` marks its skip link with `data-enhance-nav="false"` so Blazor
+  enhanced navigation does not intercept `#main-content` fragment activation.
+  Note: `CuttingOptimizer.Web/Components/Routes.razor` retains Blazor's template
+  `<FocusOnNavigate Selector="h1" />`, which moves initial sequential focus
+  starting point to `<h1>` on first load.
+
+Browser and automated accessibility tests live in
+`tests/CuttingOptimizer.IntegrationTests/Browser/` with
+`[Trait("Category", "Browser")]`, using pinned `Microsoft.Playwright` `1.66.1`
+and `Deque.AxeCore.Playwright` `4.14.0` against real Kestrel loopback hosts
+(zero fake production routes). Axe-core enforces zero violations across
+`wcag2a`, `wcag2aa`, `wcag21a`, and `wcag21aa` (all impacts).
+
+Rebuild local assets (Windows PowerShell uses `npm.cmd` if `.ps1` shims are blocked):
+
+```powershell
+cd src\CuttingOptimizer.Ui
+npm.cmd ci
+npm.cmd run build:assets
+```
+
+Run non-browser and browser test suites (with pinned SDK `10.0.403`):
+
+```powershell
+dotnet restore CuttingOptimizer.sln --locked-mode
+dotnet build CuttingOptimizer.sln --configuration Release --no-restore
+dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --filter "Category!=Browser" --verbosity minimal
+pwsh tests/CuttingOptimizer.IntegrationTests/bin/Release/net10.0/playwright.ps1 install chromium
+dotnet test tests/CuttingOptimizer.IntegrationTests/CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "Category=Browser" --verbosity normal
+```
+
+### P1-22 verification (2026-12-22, Windows, SDK 10.0.403)
+
+On Windows, the deep worktree path triggered `\\?\` extended-path errors in
+`ProjectReferenceBoundaryTests` (`XDocument.Load`), `WasmStaticPublishSmokeTests`
+(`dotnet publish` `MSB4019`), and Playwright's bundled `node.exe` launch. Running
+the same commands from a short `subst Q:` mapping resolved the path length
+without modifying any out-of-scope files.
+
+| Command | Result |
+| --- | --- |
+| `npm.cmd run build:assets` (run twice) | Deterministic `wwwroot/css/carbon.css` (255,209 bytes; SHA-256 `D4CB924592DB839627B453CB54C252CE1A7C57FE80311CA9F097DDE3DF8950BD`) |
+| `dotnet restore CuttingOptimizer.sln --locked-mode` | Succeeded for all 11 projects |
+| `dotnet build CuttingOptimizer.sln --configuration Release --no-restore` | Succeeded, 0 warnings, 0 errors |
+| `dotnet test Q:\tests\CuttingOptimizer.ArchitectureTests\CuttingOptimizer.ArchitectureTests.csproj --configuration Release --no-build --no-restore --verbosity normal` | 9 passed, 0 failed, 0 skipped |
+| `dotnet test Q:\tests\CuttingOptimizer.UnitTests\CuttingOptimizer.UnitTests.csproj --configuration Release --no-build --no-restore --verbosity minimal` | 273 passed, 0 failed, 0 skipped |
+| `dotnet test Q:\tests\CuttingOptimizer.IntegrationTests\CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "Category!=Browser" --verbosity minimal` | 73 passed, 0 failed, 0 skipped (includes `CarbonAssetIntegrityTests`, `WebHostSmokeTests`, `WasmStaticPublishSmokeTests`) |
+| `dotnet test Q:\tests\CuttingOptimizer.IntegrationTests\CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "Category=Browser" --verbosity normal` | 4 passed, 0 failed, 0 skipped (after `playwright.ps1 install chromium` v1260 and `data-enhance-nav="false"` skip-link fix) |
+
+Hosted Linux CI (`build-and-test`, `browser-and-a11y`, and `pages.yml`) was not
+executed locally and awaits pull-request publication.

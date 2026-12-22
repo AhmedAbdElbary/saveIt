@@ -1,0 +1,64 @@
+<a class="cds--skip-to-content" href="#@MainContentId" data-enhance-nav="false">@SkipLinkText</a>
+
+<header class="cds--header" aria-label="@HeaderAriaLabel">
+    <a class="cds--header__name" href="@HomeHref">
+        @if (!string.IsNullOrWhiteSpace(BrandPrefix))
+        {
+            <span class="cds--header__name--prefix">@BrandPrefix</span>
+            <span>&nbsp;</span>
+        }
+        @BrandName
+    </a>
+
+    @if (NavigationContent is not null)
+    {
+        <nav class="cds--header__nav" aria-label="@NavigationAriaLabel">
+            @NavigationContent
+        </nav>
+    }
+
+    @if (HeaderUtilities is not null)
+    {
+        <div class="cds--header__global">
+            @HeaderUtilities
+        </div>
+    }
+</header>
+
+<main id="@MainContentId" class="cds--content saveit-main-content" tabindex="-1">
+    <div class="cds--grid saveit-content-grid">
+        @ChildContent
+    </div>
+</main>
+
+@code {
+    [Parameter]
+    public string BrandPrefix { get; set; } = "SaveIt";
+
+    [Parameter]
+    public string BrandName { get; set; } = "1D Cutting Optimizer";
+
+    [Parameter]
+    public string HomeHref { get; set; } = "/";
+
+    [Parameter]
+    public string HeaderAriaLabel { get; set; } = "SaveIt 1D Cutting Optimizer";
+
+    [Parameter]
+    public string NavigationAriaLabel { get; set; } = "Primary navigation";
+
+    [Parameter]
+    public string SkipLinkText { get; set; } = "Skip to main content";
+
+    [Parameter]
+    public string MainContentId { get; set; } = "main-content";
+
+    [Parameter]
+    public RenderFragment? NavigationContent { get; set; }
+
+    [Parameter]
+    public RenderFragment? HeaderUtilities { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}
