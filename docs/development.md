@@ -500,3 +500,70 @@ not yet consume a database connection string or register EF Core `DbContext`.
 | `dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --logger "console;verbosity=minimal"` | 9 architecture tests, 273 unit tests, and 80 integration tests passed; 0 failed or skipped |
 
 Linux/hosted CI runs were not executed locally in this environment; `.github/workflows/ci.yml` targets `ubuntu-24.04`, where Docker is available for Testcontainers.
+
+## Cut-sheet PDF reporting contract (P1-27 / #32)
+
+Application contracts (`src/CuttingOptimizer.Application/Reporting/`):
+
+- `ICutSheetPdfRenderer.Render(CutSheetReportModel report, CancellationToken cancellationToken = default)`
+  renders an immutable snapshot to `CutSheetPdfDocument` synchronously without
+  invoking an optimizer, database, or HTTP service. DI registration is deferred
+  to `#33` (`P1-28`) so `CuttingOptimizer.Infrastructure` requires no extra DI
+  abstraction package.
+- `CutSheetReportModel.FromCommittedResult(CommittedJobResult result)` validates
+  required metadata, explicit display unit, per-bar material balance, aggregate
+  totals balance, and placement kerf/boundary classification (`IsExactFitZeroKerf`,
+  `IsPartialKerfOverhang`, `BladeOverhangLength`), sorting demand rows by
+  `StringComparer.Ordinal` on `LineId`.
+- `LengthTotalFormatter.FormatInternalUnits(long internalUnits, LengthUnit unit)`
+  formats non-negative aggregate totals using checked `Int64` integer division
+  and remainder arithmetic matching `LengthOperations.Format` rules without
+  rounding or enforcing the single-length 10 km maximum.
+- `CutSheetPdfDocument` defensively copies rendered PDF bytes, exposes
+  `ContentType = "application/pdf"`, `PageCount`, and header-safe
+  `BuildSuggestedFileName(Guid jobId)` (`cut-sheet-{jobId:D}.pdf`).
+- `CutSheetRenderingException` surfaces native-asset load failures, missing or
+  corrupt embedded fonts, unsupported Unicode code points, and PDF creation
+  errors explicitly without host-font fallback or silent glyph loss.
+
+Infrastructure adapter (`src/CuttingOptimizer.Infrastructure/Reporting/`):
+
+- `SkiaCutSheetPdfRenderer` uses MIT-licensed `SkiaSharp` `4.159.0` and
+  `SkiaSharp.NativeAssets.Linux.NoDependencies` `4.159.0` (verified on NuGet;
+  no `CuttingOptimizer.Shared` reference, preserving `TA-003`).
+- `BundledFontProvider` loads embedded SIL OFL-1.1 IBM Plex Sans Regular and
+  Bold (`@ibm/plex-sans@1.3.6`, notices in `Reporting/Fonts/OFL-1.1.txt` and
+  `Reporting/Fonts/THIRD-PARTY-NOTICES.md`) strictly from memory via
+  `SKTypeface.FromData`, validating glyph coverage with `SKFont.ContainsGlyph`
+  and failing explicitly with `U+XXXX` code points when uncovered.
+- Renders A4 landscape (`842 × 595 pt`, `36 pt` margins) with deterministic
+  `CommittedAtUtc` metadata, running header/footer (`Page X of Y`), interrupted
+  warning banner (`Cancelled`/`TimedOut`) separating committed vs raw solver stop
+  reasons, `Optimality proven: false`, exact settings/limits/totals/balance,
+  ordinal-sorted demand table (paginating on overflow), non-color-cued 1D vector
+  bar diagrams (hatched trims/scrap, dashed exact-fit boundary, hatched red
+  partial-kerf overhang marker, double-bordered reusable remnants), and per-bar
+  placement tables (paginating with repeated continuation headers when large).
+  Displays both 1-based operator bar numbers and 0-based `barIndex` values
+  (`Bar 1 (index 0)`).
+
+### P1-27 verification (2026-12-22, Windows, SDK 10.0.403)
+
+Tests were executed using SDK `10.0.403` (`$env:USERPROFILE\.dotnet\dotnet.exe`)
+with an isolated `C:` NuGet cache (because `D:` had only 0.29 GB free) and a
+temporary `subst R:` drive mapping (because the worktree directory name contains
+`#32`, which triggers `System.UriFormatException` in `XDocument.Load` inside
+`ProjectReferenceBoundaryTests`).
+
+| Command | Result |
+| --- | --- |
+| `dotnet restore CuttingOptimizer.sln --locked-mode` | Succeeded for all 11 projects |
+| `dotnet build CuttingOptimizer.sln --configuration Release --no-restore --verbosity minimal` | Succeeded, 0 warnings, 0 errors |
+| `dotnet test tests/CuttingOptimizer.UnitTests/CuttingOptimizer.UnitTests.csproj --configuration Release --no-build --no-restore --filter FullyQualifiedName~CutSheetReportModelTests --verbosity minimal` | 5 passed, 0 failed, 0 skipped |
+| `dotnet test tests/CuttingOptimizer.IntegrationTests/CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter FullyQualifiedName~SkiaCutSheetPdfRendererTests --verbosity minimal` | 10 passed, 0 failed, 0 skipped (semantic `PdfPig` 0.1.16 inspection) |
+| `dotnet test tests/CuttingOptimizer.ArchitectureTests/CuttingOptimizer.ArchitectureTests.csproj --configuration Release --no-build --no-restore --verbosity normal` | 9 passed, 0 failed, 0 skipped |
+| `dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --verbosity minimal` | 9 architecture, 278 unit, and 80 integration tests passed; 0 failed or skipped |
+
+**Linux verification gap:** Local Windows execution does not verify Linux
+`libSkiaSharp.so` native-asset loading or font-free rendering; `ubuntu-24.04`
+CI on the PR remains required to complete `TA-004` and `TA-029` verification.

@@ -1,6 +1,18 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Reporting\Fonts\IBMPlexSans-Regular.ttf" />
+    <EmbeddedResource Include="Reporting\Fonts\IBMPlexSans-Bold.ttf" />
+    <EmbeddedResource Include="Reporting\Fonts\OFL-1.1.txt" />
+    <EmbeddedResource Include="Reporting\Fonts\THIRD-PARTY-NOTICES.md" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\CuttingOptimizer.Application\CuttingOptimizer.Application.csproj" />
     <ProjectReference Include="..\CuttingOptimizer.Domain\CuttingOptimizer.Domain.csproj" />
   </ItemGroup>
