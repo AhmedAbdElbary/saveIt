@@ -86,13 +86,20 @@
 
     private string BuildSkipLinkHref()
     {
+        string rawTarget;
         if (!string.IsNullOrWhiteSpace(SkipLinkHref))
         {
-            return SkipLinkHref;
+            rawTarget = SkipLinkHref;
+        }
+        else
+        {
+            var currentUri = new Uri(NavigationManager.Uri, UriKind.Absolute);
+            var pathAndQuery = currentUri.GetComponents(UriComponents.PathAndQuery, UriFormat.UriEscaped);
+            rawTarget = $"{pathAndQuery}#{MainContentId}";
         }
 
-        var currentUri = new Uri(NavigationManager.Uri, UriKind.Absolute);
-        var pathAndQuery = currentUri.GetComponents(UriComponents.PathAndQuery, UriFormat.UriEscaped);
-        return $"{pathAndQuery}#{MainContentId}";
+        return rawTarget.StartsWith("//", StringComparison.Ordinal)
+            ? $"/.{rawTarget}"
+            : rawTarget;
     }
 }
