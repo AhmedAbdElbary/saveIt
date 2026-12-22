@@ -30,8 +30,8 @@ public static class SnapshotJsonSerializer
         var dto = new ProblemSnapshotJson
         {
             SchemaVersion = CurrentSchemaVersion,
-            Material = problem.Material,
-            Profile = problem.Profile,
+            Material = PostgresNulCodec.Encode(problem.Material),
+            Profile = PostgresNulCodec.Encode(problem.Profile),
             Settings = ToSettingsJson(problem.Settings),
             Pieces = problem.Pieces.Select(ToRequiredPieceJson).ToList()
         };
@@ -44,7 +44,10 @@ public static class SnapshotJsonSerializer
         var dto = DeserializeStrict<ProblemSnapshotJson>(json, "problem snapshot");
         RequireSchemaVersion(dto.SchemaVersion, "problem snapshot");
 
-        return BuildValidatedProblem(dto.Material, dto.Profile, dto.Settings, dto.Pieces, "problem snapshot");
+        var material = DecodeRequiredText(dto.Material, "problem snapshot.material");
+        var profile = DecodeRequiredText(dto.Profile, "problem snapshot.profile");
+
+        return BuildValidatedProblem(material, profile, dto.Settings, dto.Pieces, "problem snapshot");
     }
 
     public static string SerializeEffectiveLimits(EffectiveExecutionLimits limits)
@@ -101,12 +104,12 @@ public static class SnapshotJsonSerializer
         var dto = new CuttingPlanSnapshotJson
         {
             SchemaVersion = CurrentSchemaVersion,
-            Material = plan.Material,
-            Profile = plan.Profile,
+            Material = PostgresNulCodec.Encode(plan.Material),
+            Profile = PostgresNulCodec.Encode(plan.Profile),
             Settings = ToSettingsJson(plan.Settings),
             Pieces = plan.Pieces.Select(ToRequiredPieceJson).ToList(),
-            AlgorithmName = plan.AlgorithmName,
-            AlgorithmVersion = plan.AlgorithmVersion,
+            AlgorithmName = PostgresNulCodec.Encode(plan.AlgorithmName),
+            AlgorithmVersion = PostgresNulCodec.Encode(plan.AlgorithmVersion),
             SolverTerminationReason = plan.SolverTerminationReason?.ToString(),
             OptimalityProven = plan.OptimalityProven,
             Bars = plan.Bars.Select(ToBarJson).ToList(),
@@ -149,7 +152,12 @@ public static class SnapshotJsonSerializer
             throw new InvalidOperationException("Cutting plan snapshot totals are required.");
         }
 
-        var problem = BuildValidatedProblem(dto.Material, dto.Profile, dto.Settings, dto.Pieces, "cutting plan snapshot");
+        var material = DecodeRequiredText(dto.Material, "cutting plan snapshot.material");
+        var profile = DecodeRequiredText(dto.Profile, "cutting plan snapshot.profile");
+        var algorithmName = DecodeRequiredText(dto.AlgorithmName, "cutting plan snapshot.algorithmName");
+        var algorithmVersion = DecodeRequiredText(dto.AlgorithmVersion, "cutting plan snapshot.algorithmVersion");
+
+        var problem = BuildValidatedProblem(material, profile, dto.Settings, dto.Pieces, "cutting plan snapshot");
         var unit = problem.Settings.Unit!;
 
         SolverTerminationReason? solverReason = null;
@@ -198,12 +206,12 @@ public static class SnapshotJsonSerializer
             dto.Totals.TotalDiscardedInternalUnits);
 
         var candidate = new CuttingPlanCandidate(
-            dto.Material,
-            dto.Profile,
+            material,
+            profile,
             problem.Settings,
             candidateBars,
-            dto.AlgorithmName,
-            dto.AlgorithmVersion,
+            algorithmName,
+            algorithmVersion,
             solverReason,
             isComplete: true,
             optimalityProven: dto.OptimalityProven,
@@ -457,10 +465,22 @@ public static class SnapshotJsonSerializer
         }
     }
 
+    private static string DecodeRequiredText(string? encoded, string field)
+    {
+        if (encoded is null)
+        {
+            throw new InvalidOperationException($"Snapshot field '{field}' must not be null.");
+        }
+
+        return PostgresNulCodec.Decode(encoded);
+    }
+
     private static TEnum ParseStrictEnum<TEnum>(string value, string field)
         where TEnum : struct, Enum
     {
-        if (Enum.TryParse<TEnum>(value, ignoreCase: false, out var parsed) && Enum.IsDefined(parsed))
+        if (Enum.TryParse<TEnum>(value, ignoreCase: false, out var parsed)
+            && Enum.IsDefined(parsed)
+            && string.Equals(parsed.ToString(), value, StringComparison.Ordinal))
         {
             return parsed;
         }

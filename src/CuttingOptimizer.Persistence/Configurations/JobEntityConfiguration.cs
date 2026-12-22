@@ -79,17 +79,20 @@ internal sealed class JobEntityConfiguration : IEntityTypeConfiguration<JobEntit
 
         builder.Property(static job => job.TrustedOwner)
             .HasColumnName("trusted_owner")
-            .HasMaxLength(128)
+            .HasColumnType("text")
+            .HasConversion(PersistenceValueConverters.NulSafeTextConverter)
             .IsRequired();
 
         builder.Property(static job => job.Material)
             .HasColumnName("material")
-            .HasMaxLength(128)
+            .HasColumnType("text")
+            .HasConversion(PersistenceValueConverters.NulSafeTextConverter)
             .IsRequired();
 
         builder.Property(static job => job.Profile)
             .HasColumnName("profile")
-            .HasMaxLength(128)
+            .HasColumnType("text")
+            .HasConversion(PersistenceValueConverters.NulSafeTextConverter)
             .IsRequired();
 
         builder.Property(static job => job.ExpandedPieceCount)
@@ -143,11 +146,13 @@ internal sealed class JobEntityConfiguration : IEntityTypeConfiguration<JobEntit
 
         builder.Property(static job => job.AlgorithmName)
             .HasColumnName("algorithm_name")
-            .HasMaxLength(128);
+            .HasColumnType("text")
+            .HasConversion(PersistenceValueConverters.NullableNulSafeTextConverter);
 
         builder.Property(static job => job.AlgorithmVersion)
             .HasColumnName("algorithm_version")
-            .HasMaxLength(128);
+            .HasColumnType("text")
+            .HasConversion(PersistenceValueConverters.NullableNulSafeTextConverter);
 
         builder.Property(static job => job.InitialStartCommittedAtUtc)
             .HasColumnName("initial_start_committed_at_utc")

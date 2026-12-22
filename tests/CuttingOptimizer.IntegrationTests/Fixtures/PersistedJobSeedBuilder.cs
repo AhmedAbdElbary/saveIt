@@ -322,11 +322,18 @@ public static class PersistedJobSeedBuilder
         EffectiveExecutionLimits? limits = null,
         TimeSpan? executionDuration = null,
         SolverTerminationReason rawSolverTerminationReason = SolverTerminationReason.Completed,
-        string trustedOwner = DefaultOwner)
+        string trustedOwner = DefaultOwner,
+        string algorithmName = DefaultAlgorithmName,
+        string algorithmVersion = DefaultAlgorithmVersion,
+        string? failureDetail = null)
     {
         var effectiveProblem = problem ?? CreateSampleProblem();
         var effectiveLimits = limits ?? CreateSampleLimits();
-        var plan = BuildValidatedSamplePlan(effectiveProblem, solverTerminationReason: rawSolverTerminationReason);
+        var plan = BuildValidatedSamplePlan(
+            effectiveProblem,
+            algorithmName: algorithmName,
+            algorithmVersion: algorithmVersion,
+            solverTerminationReason: rawSolverTerminationReason);
 
         var state = OptimizationJobState.CreateAccepted(
             jobId ?? Guid.NewGuid(),
@@ -354,7 +361,7 @@ public static class PersistedJobSeedBuilder
             plan.AlgorithmName,
             plan.AlgorithmVersion,
             explicitFailureReason: null,
-            failureDetail: null,
+            failureDetail: failureDetail,
             utcNow: createdAtUtc.AddSeconds(3)));
 
         return FromJobState(state);

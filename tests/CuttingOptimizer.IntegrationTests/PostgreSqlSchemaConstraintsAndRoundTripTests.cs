@@ -421,6 +421,104 @@ public sealed class PostgreSqlSchemaConstraintsAndRoundTripTests
         Assert.Throws<InvalidOperationException>(() => SnapshotJsonSerializer.DeserializePlan(tamperedKerf.ToJsonString()));
     }
 
+    [Fact]
+    public async Task Nul_and_backslash_text_round_trips_losslessly_across_columns_and_jsonb_snapshots()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        const string material = "Steel\0\\0A";
+        var profile128Scalars = string.Concat(Enumerable.Repeat("X\0", 64));
+        const string owner = "Owner\0\\X";
+        const string algorithmName = "Algo\0\\0Name";
+        const string algorithmVersion = "1.0\0\\v";
+        const string failureDetail = "detail\0with\\escapes\\0";
+
+        var problem = PersistedJobSeedBuilder.CreateSampleProblem(
+            material: material,
+            profile: profile128Scalars);
+        var t0 = new DateTime(2026, 12, 22, 16, 0, 0, DateTimeKind.Utc);
+        var seed = PersistedJobSeedBuilder.CreateSucceededJob(
+            t0,
+            problem: problem,
+            trustedOwner: owner,
+            algorithmName: algorithmName,
+            algorithmVersion: algorithmVersion,
+            failureDetail: failureDetail);
+
+        await using (var writeCtx = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await seed.SaveAsync(writeCtx);
+        }
+
+        // Confirm raw PostgreSQL storage contains encoded text (never raw U+0000).
+        await using (var conn = await db.OpenConnectionAsync())
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT material, char_length(profile) FROM public.jobs WHERE job_id = @id;";
+            cmd.Parameters.AddWithValue("id", seed.Job.JobId);
+            await using var reader = await cmd.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal("Steel\\0\\\\0A", reader.GetString(0));
+            Assert.Equal(64 * 3, reader.GetInt32(1));
+        }
+
+        await using var readCtx = PersistedJobSeedBuilder.CreateDbContext(db);
+        var job = await readCtx.Jobs.AsNoTracking().SingleAsync(j => j.JobId == seed.Job.JobId);
+        var attempt = await readCtx.JobAttempts.AsNoTracking().SingleAsync(a => a.JobId == seed.Job.JobId);
+        var usage = await readCtx.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == seed.Job.JobId);
+        var result = await readCtx.JobResults.AsNoTracking().SingleAsync(r => r.JobId == seed.Job.JobId);
+
+        Assert.Equal(material, job.Material);
+        Assert.Equal(profile128Scalars, job.Profile);
+        Assert.Equal(owner, job.TrustedOwner);
+        Assert.Equal(algorithmName, job.AlgorithmName);
+        Assert.Equal(algorithmVersion, job.AlgorithmVersion);
+
+        Assert.Equal(algorithmName, attempt.AlgorithmName);
+        Assert.Equal(algorithmVersion, attempt.AlgorithmVersion);
+        Assert.Equal(failureDetail, attempt.FailureDetail);
+
+        Assert.Equal(owner, usage.TrustedOwner);
+        Assert.Equal(algorithmName, usage.AlgorithmName);
+        Assert.Equal(algorithmVersion, usage.AlgorithmVersion);
+
+        Assert.Equal(algorithmName, result.AlgorithmName);
+        Assert.Equal(algorithmVersion, result.AlgorithmVersion);
+
+        var hydratedProblem = SnapshotJsonSerializer.DeserializeProblem(job.ProblemSnapshotJson);
+        Assert.Equal(material, hydratedProblem.Material);
+        Assert.Equal(profile128Scalars, hydratedProblem.Profile);
+
+        var hydratedPlan = SnapshotJsonSerializer.DeserializePlan(result.PlanSnapshotJson);
+        Assert.Equal(material, hydratedPlan.Material);
+        Assert.Equal(profile128Scalars, hydratedPlan.Profile);
+        Assert.Equal(algorithmName, hydratedPlan.AlgorithmName);
+        Assert.Equal(algorithmVersion, hydratedPlan.AlgorithmVersion);
+
+        Assert.Throws<InvalidOperationException>(() => PostgresNulCodec.Decode("trailing\\"));
+        Assert.Throws<InvalidOperationException>(() => PostgresNulCodec.Decode("bad\\n"));
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData(" ActualCut ")]
+    [InlineData("ActualCut,ActualCut")]
+    [InlineData("actualcut")]
+    public void Strict_enum_parsing_rejects_alternate_spellings_in_snapshots(string invalidEnumSpelling)
+    {
+        var problem = PersistedJobSeedBuilder.CreateSampleProblem();
+        var plan = PersistedJobSeedBuilder.BuildValidatedSamplePlan(problem);
+
+        var problemJson = JsonNode.Parse(SnapshotJsonSerializer.SerializeProblem(problem))!.AsObject();
+        problemJson["settings"]!["kerfAccountingMode"] = invalidEnumSpelling;
+        Assert.Throws<InvalidOperationException>(() => SnapshotJsonSerializer.DeserializeProblem(problemJson.ToJsonString()));
+
+        var planJson = JsonNode.Parse(SnapshotJsonSerializer.SerializePlan(plan))!.AsObject();
+        planJson["settings"]!["kerfAccountingMode"] = invalidEnumSpelling;
+        Assert.Throws<InvalidOperationException>(() => SnapshotJsonSerializer.DeserializePlan(planJson.ToJsonString()));
+    }
+
     private static async Task ExecAsync(NpgsqlConnection connection, string sql)
     {
         await using var command = connection.CreateCommand();

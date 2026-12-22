@@ -34,13 +34,11 @@ namespace CuttingOptimizer.Persistence.Migrations
                         .HasColumnName("attempt_id");
 
                     b.Property<string>("AlgorithmName")
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
+                        .HasColumnType("text")
                         .HasColumnName("algorithm_name");
 
                     b.Property<string>("AlgorithmVersion")
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
+                        .HasColumnType("text")
                         .HasColumnName("algorithm_version");
 
                     b.Property<int>("AttemptNumber")
@@ -134,13 +132,11 @@ namespace CuttingOptimizer.Persistence.Migrations
                         .HasColumnName("active_attempt_id");
 
                     b.Property<string>("AlgorithmName")
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
+                        .HasColumnType("text")
                         .HasColumnName("algorithm_name");
 
                     b.Property<string>("AlgorithmVersion")
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
+                        .HasColumnType("text")
                         .HasColumnName("algorithm_version");
 
                     b.Property<int>("AttemptCount")
@@ -198,8 +194,7 @@ namespace CuttingOptimizer.Persistence.Migrations
 
                     b.Property<string>("Material")
                         .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
+                        .HasColumnType("text")
                         .HasColumnName("material");
 
                     b.Property<DateTime?>("NextAttemptAtUtc")
@@ -222,8 +217,7 @@ namespace CuttingOptimizer.Persistence.Migrations
 
                     b.Property<string>("Profile")
                         .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
+                        .HasColumnType("text")
                         .HasColumnName("profile");
 
                     b.Property<string>("RawSolverTerminationReason")
@@ -249,8 +243,7 @@ namespace CuttingOptimizer.Persistence.Migrations
 
                     b.Property<string>("TrustedOwner")
                         .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
+                        .HasColumnType("text")
                         .HasColumnName("trusted_owner");
 
                     b.Property<DateTime>("UpdatedAtUtc")
@@ -322,14 +315,12 @@ namespace CuttingOptimizer.Persistence.Migrations
 
                     b.Property<string>("AlgorithmName")
                         .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
+                        .HasColumnType("text")
                         .HasColumnName("algorithm_name");
 
                     b.Property<string>("AlgorithmVersion")
                         .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
+                        .HasColumnType("text")
                         .HasColumnName("algorithm_version");
 
                     b.Property<DateTime>("CommittedAtUtc")
@@ -397,13 +388,11 @@ namespace CuttingOptimizer.Persistence.Migrations
                         .HasColumnName("job_id");
 
                     b.Property<string>("AlgorithmName")
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
+                        .HasColumnType("text")
                         .HasColumnName("algorithm_name");
 
                     b.Property<string>("AlgorithmVersion")
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
+                        .HasColumnType("text")
                         .HasColumnName("algorithm_version");
 
                     b.Property<string>("CommittedTerminationReason")
@@ -454,8 +443,7 @@ namespace CuttingOptimizer.Persistence.Migrations
 
                     b.Property<string>("TrustedOwner")
                         .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
+                        .HasColumnType("text")
                         .HasColumnName("trusted_owner");
 
                     b.Property<DateTime>("UpdatedAtUtc")

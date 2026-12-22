@@ -1,5 +1,6 @@
 using CuttingOptimizer.Persistence.Configurations;
 using CuttingOptimizer.Persistence.Entities;
+using CuttingOptimizer.Persistence.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
@@ -57,6 +58,16 @@ internal static class PersistenceValueConverters
             value => value.HasValue ? RequireUtcForWrite(value.Value) : null,
             value => value.HasValue ? RequireUtcFromDatabase(value.Value) : null);
 
+    public static ValueConverter<string, string> NulSafeTextConverter { get; } =
+        new ValueConverter<string, string>(
+            value => PostgresNulCodec.Encode(value),
+            value => PostgresNulCodec.Decode(value));
+
+    public static ValueConverter<string?, string?> NullableNulSafeTextConverter { get; } =
+        new ValueConverter<string?, string?>(
+            value => value == null ? null : PostgresNulCodec.Encode(value),
+            value => value == null ? null : PostgresNulCodec.Decode(value));
+
     public static ValueConverter<TEnum, string> EnumConverter<TEnum>()
         where TEnum : struct, Enum
     {
@@ -107,7 +118,9 @@ internal static class PersistenceValueConverters
     private static TEnum ParseEnum<TEnum>(string value)
         where TEnum : struct, Enum
     {
-        if (Enum.TryParse<TEnum>(value, ignoreCase: false, out var parsed) && Enum.IsDefined(parsed))
+        if (Enum.TryParse<TEnum>(value, ignoreCase: false, out var parsed)
+            && Enum.IsDefined(parsed)
+            && string.Equals(parsed.ToString(), value, StringComparison.Ordinal))
         {
             return parsed;
         }

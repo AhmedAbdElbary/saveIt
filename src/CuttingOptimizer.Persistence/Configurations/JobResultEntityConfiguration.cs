@@ -62,12 +62,14 @@ internal sealed class JobResultEntityConfiguration : IEntityTypeConfiguration<Jo
 
         builder.Property(static result => result.AlgorithmName)
             .HasColumnName("algorithm_name")
-            .HasMaxLength(128)
+            .HasColumnType("text")
+            .HasConversion(PersistenceValueConverters.NulSafeTextConverter)
             .IsRequired();
 
         builder.Property(static result => result.AlgorithmVersion)
             .HasColumnName("algorithm_version")
-            .HasMaxLength(128)
+            .HasColumnType("text")
+            .HasConversion(PersistenceValueConverters.NulSafeTextConverter)
             .IsRequired();
 
         builder.Property(static result => result.OptimalityProven)

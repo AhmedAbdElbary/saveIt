@@ -103,15 +103,18 @@ internal sealed class JobAttemptEntityConfiguration : IEntityTypeConfiguration<J
 
         builder.Property(static attempt => attempt.AlgorithmName)
             .HasColumnName("algorithm_name")
-            .HasMaxLength(128);
+            .HasColumnType("text")
+            .HasConversion(PersistenceValueConverters.NullableNulSafeTextConverter);
 
         builder.Property(static attempt => attempt.AlgorithmVersion)
             .HasColumnName("algorithm_version")
-            .HasMaxLength(128);
+            .HasColumnType("text")
+            .HasConversion(PersistenceValueConverters.NullableNulSafeTextConverter);
 
         builder.Property(static attempt => attempt.FailureDetail)
             .HasColumnName("failure_detail")
-            .HasColumnType("text");
+            .HasColumnType("text")
+            .HasConversion(PersistenceValueConverters.NullableNulSafeTextConverter);
 
         builder.HasOne(static attempt => attempt.Job)
             .WithMany(static job => job.Attempts)

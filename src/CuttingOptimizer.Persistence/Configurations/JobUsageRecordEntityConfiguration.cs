@@ -53,7 +53,8 @@ internal sealed class JobUsageRecordEntityConfiguration : IEntityTypeConfigurati
 
         builder.Property(static usage => usage.TrustedOwner)
             .HasColumnName("trusted_owner")
-            .HasMaxLength(128)
+            .HasColumnType("text")
+            .HasConversion(PersistenceValueConverters.NulSafeTextConverter)
             .IsRequired();
 
         builder.Property(static usage => usage.ExpandedPieceCount)
@@ -98,11 +99,13 @@ internal sealed class JobUsageRecordEntityConfiguration : IEntityTypeConfigurati
 
         builder.Property(static usage => usage.AlgorithmName)
             .HasColumnName("algorithm_name")
-            .HasMaxLength(128);
+            .HasColumnType("text")
+            .HasConversion(PersistenceValueConverters.NullableNulSafeTextConverter);
 
         builder.Property(static usage => usage.AlgorithmVersion)
             .HasColumnName("algorithm_version")
-            .HasMaxLength(128);
+            .HasColumnType("text")
+            .HasConversion(PersistenceValueConverters.NullableNulSafeTextConverter);
 
         builder.Property(static usage => usage.CompletedAtUtc)
             .HasColumnName("completed_at_utc")
