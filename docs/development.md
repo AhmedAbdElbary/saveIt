@@ -490,7 +490,7 @@ without modifying any out-of-scope files.
 
 | Command | Result |
 | --- | --- |
-| `npm.cmd run build:assets` (run twice) | Deterministic `wwwroot/css/carbon.css` (255,209 bytes; SHA-256 `D4CB924592DB839627B453CB54C252CE1A7C57FE80311CA9F097DDE3DF8950BD`) |
+| `npm.cmd run build:assets` (run twice) | Deterministic `wwwroot/css/carbon.css` (265,321 bytes; SHA-256 `A379BCA82EB78D982C41D9B2156237F944398D8C63DD6B94C3405C827BA76368`) |
 | `dotnet restore CuttingOptimizer.sln --locked-mode` | Succeeded for all 11 projects |
 | `dotnet build CuttingOptimizer.sln --configuration Release --no-restore` | Succeeded, 0 warnings, 0 errors |
 | `dotnet test Q:\tests\CuttingOptimizer.ArchitectureTests\CuttingOptimizer.ArchitectureTests.csproj --configuration Release --no-build --no-restore --verbosity normal` | 9 passed, 0 failed, 0 skipped |
