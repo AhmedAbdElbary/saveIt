@@ -169,7 +169,7 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
             // If entire card fits on current page, place it intact (non-splitting).
             if (totalCardHeight <= remainingOnPage)
             {
-                patternPage.BarSlices.Add(new BarSlice(bar, 0, bar.Placements.Count, includeDiagram: true, isContinuation: false));
+                patternPage.BarSlices.Add(new BarSlice(bar, 0, bar.Placements.Count, includeDiagram: true, isContinuation: false, placementRowHeights));
                 cursorY += totalCardHeight + CutSheetLayoutConstants.SectionGap;
                 continue;
             }
@@ -182,7 +182,7 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
                 pages.Add(patternPage);
                 cursorY = bodyTop + patternHeaderHeight;
 
-                patternPage.BarSlices.Add(new BarSlice(bar, 0, bar.Placements.Count, includeDiagram: true, isContinuation: false));
+                patternPage.BarSlices.Add(new BarSlice(bar, 0, bar.Placements.Count, includeDiagram: true, isContinuation: false, placementRowHeights));
                 cursorY += totalCardHeight + CutSheetLayoutConstants.SectionGap;
                 continue;
             }
@@ -201,7 +201,7 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
             var placedIdx = 0;
             var firstAvail = Math.Max(0f, CutSheetLayoutConstants.BodyBottom - cursorY - singleBarChromeHeight);
             var firstTake = CountFittingRows(placementRowHeights, 0, firstAvail, ensureAtLeastOne: bar.Placements.Count > 0);
-            patternPage.BarSlices.Add(new BarSlice(bar, 0, firstTake, includeDiagram: true, isContinuation: false));
+            patternPage.BarSlices.Add(new BarSlice(bar, 0, firstTake, includeDiagram: true, isContinuation: false, placementRowHeights));
             cursorY += singleBarChromeHeight + SumSliceHeight(placementRowHeights, 0, firstTake) + CutSheetLayoutConstants.SectionGap;
             placedIdx += firstTake;
 
@@ -219,7 +219,7 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
 
                 var availRows = Math.Max(0f, CutSheetLayoutConstants.BodyBottom - cursorY - continuationChromeHeight);
                 var take = CountFittingRows(placementRowHeights, placedIdx, availRows, ensureAtLeastOne: true);
-                patternPage.BarSlices.Add(new BarSlice(bar, placedIdx, take, includeDiagram: false, isContinuation: true));
+                patternPage.BarSlices.Add(new BarSlice(bar, placedIdx, take, includeDiagram: false, isContinuation: true, placementRowHeights));
                 cursorY += continuationChromeHeight + SumSliceHeight(placementRowHeights, placedIdx, take) + CutSheetLayoutConstants.SectionGap;
                 placedIdx += take;
             }
@@ -664,8 +664,7 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         var bar = slice.Bar;
         var unit = report.Unit.Symbol;
 
-        var placementRowHeights = MeasureBarPlacementRowHeights(bar, fonts);
-        var placementsHeight = SumSliceHeight(placementRowHeights, slice.StartPlacementIndex, slice.Count);
+        var placementsHeight = SumSliceHeight(slice.PlacementRowHeights, slice.StartPlacementIndex, slice.Count);
         var hasEnlargedCue = slice.IncludeDiagram && HasEnlargedSegmentCue(bar, BarDiagramWidth);
         var acctLines = new List<string>();
         var accountingHeight = 0f;
@@ -1519,13 +1518,15 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
             int startPlacementIndex,
             int count,
             bool includeDiagram,
-            bool isContinuation)
+            bool isContinuation,
+            IReadOnlyList<float> placementRowHeights)
         {
             Bar = bar;
             StartPlacementIndex = startPlacementIndex;
             Count = count;
             IncludeDiagram = includeDiagram;
             IsContinuation = isContinuation;
+            PlacementRowHeights = placementRowHeights;
         }
 
         public CutSheetBar Bar { get; }
@@ -1533,5 +1534,6 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         public int Count { get; }
         public bool IncludeDiagram { get; }
         public bool IsContinuation { get; }
+        public IReadOnlyList<float> PlacementRowHeights { get; }
     }
 }
