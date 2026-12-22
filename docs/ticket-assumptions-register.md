@@ -194,7 +194,7 @@ affected tickets: [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/
 
 - Approval evidence: On 2026-12-22, during review of
   [PR #71](https://github.com/AhmedAbdElbary/saveIt/pull/71), the user was shown
-  D1-D6 and selected "Approve D1?D6 and record it in the register (Recommended)".
+  D1-D6 and selected "Approve D1–D6 and record it in the register (Recommended)".
 - D1, evaluation unit: one placement evaluation or one full-plan validation costs
   one evaluation, in both seed generation and local search. Demand expansion,
   candidate selection, pass/move starts, and the final re-stamp of an
