@@ -1,0 +1,321 @@
+using System.Net.Sockets;
+using CuttingOptimizer.IntegrationTests.Fixtures;
+using Npgsql;
+
+namespace CuttingOptimizer.IntegrationTests;
+
+[Collection(PostgreSqlCollection.Name)]
+public sealed class PostgreSqlFixtureTests
+{
+    private readonly PostgreSqlContainerFixture _fixture;
+
+    public PostgreSqlFixtureTests(PostgreSqlContainerFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    [Fact]
+    public async Task Container_runs_real_postgresql_18_and_matches_pinned_version()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await using var connection = await db.OpenConnectionAsync();
+
+        await using var versionNumberCommand = connection.CreateCommand();
+        versionNumberCommand.CommandText = "SELECT current_setting('server_version_num')::int;";
+        var versionNumber = Convert.ToInt32(await versionNumberCommand.ExecuteScalarAsync());
+
+        await using var versionTextCommand = connection.CreateCommand();
+        versionTextCommand.CommandText = "SELECT version();";
+        var versionText = Convert.ToString(await versionTextCommand.ExecuteScalarAsync());
+
+        Assert.InRange(versionNumber, 180000, 189999);
+        Assert.NotNull(versionText);
+        Assert.StartsWith("PostgreSQL 18.", versionText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Parallel_isolated_databases_prevent_cross_test_contamination()
+    {
+        var createTasks = await Task.WhenAll(
+            _fixture.CreateDatabaseAsync(),
+            _fixture.CreateDatabaseAsync());
+
+        await using var dbA = createTasks[0];
+        await using var dbB = createTasks[1];
+
+        Assert.NotEqual(dbA.DatabaseName, dbB.DatabaseName);
+        Assert.NotEqual(dbA.ConnectionString, dbB.ConnectionString);
+
+        var barrier = new DeterministicCheckpointBarrier(2);
+        var barrierTimeout = TimeSpan.FromSeconds(10);
+
+        var taskA = Task.Run(async () =>
+        {
+            await using var connection = await dbA.OpenConnectionAsync();
+            await ExecuteNonQueryAsync(
+                connection,
+                "CREATE TABLE public.fixture_items (id integer PRIMARY KEY, label text NOT NULL);");
+
+            await barrier.SignalAndWaitAsync(barrierTimeout);
+
+            await ExecuteNonQueryAsync(
+                connection,
+                "INSERT INTO public.fixture_items (id, label) VALUES (1, 'alpha');");
+
+            return await ExecuteScalarStringAsync(
+                connection,
+                "SELECT label FROM public.fixture_items WHERE id = 1;");
+        });
+
+        var taskB = Task.Run(async () =>
+        {
+            await using var connection = await dbB.OpenConnectionAsync();
+            await ExecuteNonQueryAsync(
+                connection,
+                "CREATE TABLE public.fixture_items (id integer PRIMARY KEY, label text NOT NULL);");
+
+            await barrier.SignalAndWaitAsync(barrierTimeout);
+
+            await ExecuteNonQueryAsync(
+                connection,
+                "INSERT INTO public.fixture_items (id, label) VALUES (1, 'beta');");
+
+            return await ExecuteScalarStringAsync(
+                connection,
+                "SELECT label FROM public.fixture_items WHERE id = 1;");
+        });
+
+        var results = await Task.WhenAll(taskA, taskB);
+
+        Assert.Equal("alpha", results[0]);
+        Assert.Equal("beta", results[1]);
+    }
+
+    [Fact]
+    public async Task Transaction_rollback_scope_restores_prior_database_state()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await using (var setupConnection = await db.OpenConnectionAsync())
+        {
+            await ExecuteNonQueryAsync(
+                setupConnection,
+                "CREATE TABLE public.tx_probe (id integer PRIMARY KEY, note text NOT NULL);");
+            await ExecuteNonQueryAsync(
+                setupConnection,
+                "INSERT INTO public.tx_probe (id, note) VALUES (1, 'committed');");
+        }
+
+        await using (var explicitRollbackScope = await db.BeginTransactionScopeAsync())
+        {
+            await using var insertCommand = explicitRollbackScope.Connection.CreateCommand();
+            insertCommand.Transaction = explicitRollbackScope.Transaction;
+            insertCommand.CommandText = "INSERT INTO public.tx_probe (id, note) VALUES (2, 'explicit-rollback');";
+            await insertCommand.ExecuteNonQueryAsync();
+
+            await explicitRollbackScope.RollbackAsync();
+        }
+
+        await using (var implicitRollbackScope = await db.BeginTransactionScopeAsync())
+        {
+            await using var insertCommand = implicitRollbackScope.Connection.CreateCommand();
+            insertCommand.Transaction = implicitRollbackScope.Transaction;
+            insertCommand.CommandText = "INSERT INTO public.tx_probe (id, note) VALUES (3, 'implicit-rollback');";
+            await insertCommand.ExecuteNonQueryAsync();
+        }
+
+        await using var verifyConnection = await db.OpenConnectionAsync();
+        await using var countCommand = verifyConnection.CreateCommand();
+        countCommand.CommandText = "SELECT COUNT(*) FROM public.tx_probe;";
+        var rowCount = Convert.ToInt64(await countCommand.ExecuteScalarAsync());
+
+        Assert.Equal(1L, rowCount);
+        Assert.Equal(
+            "committed",
+            await ExecuteScalarStringAsync(verifyConnection, "SELECT note FROM public.tx_probe WHERE id = 1;"));
+    }
+
+    [Fact]
+    public async Task Reset_truncates_tables_and_restarts_identities_while_keeping_schema()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await using (var connection = await db.OpenConnectionAsync())
+        {
+            await ExecuteNonQueryAsync(
+                connection,
+                """
+                CREATE TABLE public.jobs_stub (
+                    id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    name text NOT NULL
+                );
+                CREATE TABLE public.attempts_stub (
+                    id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    job_id integer NOT NULL REFERENCES public.jobs_stub (id)
+                );
+                INSERT INTO public.jobs_stub (name) VALUES ('first'), ('second');
+                INSERT INTO public.attempts_stub (job_id) VALUES (1), (2);
+                """);
+        }
+
+        await db.ResetAsync();
+
+        await using (var verifyConnection = await db.OpenConnectionAsync())
+        {
+            await using var countCommand = verifyConnection.CreateCommand();
+            countCommand.CommandText = "SELECT COUNT(*) FROM public.jobs_stub;";
+            Assert.Equal(0L, Convert.ToInt64(await countCommand.ExecuteScalarAsync()));
+
+            await using var reinsertCommand = verifyConnection.CreateCommand();
+            reinsertCommand.CommandText = "INSERT INTO public.jobs_stub (name) VALUES ('after-reset') RETURNING id;";
+            var nextId = Convert.ToInt32(await reinsertCommand.ExecuteScalarAsync());
+            Assert.Equal(1, nextId);
+        }
+    }
+
+    [Fact]
+    public async Task Dispose_terminates_only_scoped_database_connections_and_drops_database_within_bound()
+    {
+        var dbA = await _fixture.CreateDatabaseAsync(operationTimeout: TimeSpan.FromSeconds(10));
+        await using var dbB = await _fixture.CreateDatabaseAsync(operationTimeout: TimeSpan.FromSeconds(10));
+
+        await using var activeConnectionB = await dbB.OpenConnectionAsync();
+        await ExecuteNonQueryAsync(activeConnectionB, "CREATE TABLE public.sibling_guard (id integer PRIMARY KEY);");
+        await ExecuteNonQueryAsync(activeConnectionB, "INSERT INTO public.sibling_guard (id) VALUES (42);");
+
+        // Deliberately keep an open connection against dbA to verify bounded scoped termination on teardown.
+        var danglingConnectionA = await dbA.OpenConnectionAsync();
+        try
+        {
+            await ExecuteNonQueryAsync(danglingConnectionA, "SELECT 1;");
+
+            var disposeTask = dbA.DisposeAsync().AsTask();
+            var completed = await Task.WhenAny(disposeTask, Task.Delay(TimeSpan.FromSeconds(15)));
+            Assert.Same(disposeTask, completed);
+            await disposeTask;
+        }
+        finally
+        {
+            await danglingConnectionA.DisposeAsync();
+        }
+
+        await using (var adminConnection = await _fixture.AdminDataSource.OpenConnectionAsync())
+        await using (var existsCommand = adminConnection.CreateCommand())
+        {
+            existsCommand.CommandText = "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = @name);";
+            existsCommand.Parameters.AddWithValue("name", dbA.DatabaseName);
+            var exists = Convert.ToBoolean(await existsCommand.ExecuteScalarAsync());
+            Assert.False(exists);
+        }
+
+        await using var checkBCommand = activeConnectionB.CreateCommand();
+        checkBCommand.CommandText = "SELECT id FROM public.sibling_guard;";
+        Assert.Equal(42, Convert.ToInt32(await checkBCommand.ExecuteScalarAsync()));
+    }
+
+    [Fact]
+    public void Controlled_time_provider_advances_deterministically_and_rejects_rewind()
+    {
+        var start = new DateTimeOffset(2026, 12, 22, 8, 30, 0, TimeSpan.Zero);
+        var clock = new ControlledTimeProvider(start);
+
+        Assert.Equal(start, clock.GetUtcNow());
+        Assert.Equal(TimeZoneInfo.Utc, clock.LocalTimeZone);
+
+        var t0 = clock.GetTimestamp();
+        var afterFiveSeconds = clock.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(start.AddSeconds(5), afterFiveSeconds);
+        Assert.Equal(TimeSpan.FromSeconds(5), clock.GetElapsedTime(t0));
+
+        var target = start.AddMinutes(1);
+        Assert.Equal(target, clock.AdvanceTo(target));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => clock.Advance(TimeSpan.FromTicks(-1)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => clock.AdvanceTo(start));
+
+        Assert.Equal(start, clock.Reset(start));
+        Assert.Equal(start, clock.GetUtcNow());
+    }
+
+    [Fact]
+    public async Task Postgres_fault_seam_injects_scripted_faults_and_recovers_on_subsequent_attempt()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        var faultSeam = new PostgresFaultSeam();
+        const string checkpoint = "claim-commit";
+
+        faultSeam.EnqueueTransientPostgresFault(checkpoint, PostgresErrorCodes.SerializationFailure);
+        faultSeam.EnqueueConnectionFault(checkpoint);
+        Assert.Equal(2, faultSeam.PendingFaultCount(checkpoint));
+
+        var firstError = await Assert.ThrowsAsync<PostgresException>(() =>
+            faultSeam.ExecuteAsync(checkpoint, async ct =>
+            {
+                await using var connection = await db.OpenConnectionAsync(ct);
+                return 1;
+            }));
+        Assert.Equal(PostgresErrorCodes.SerializationFailure, firstError.SqlState);
+        Assert.True(firstError.IsTransient);
+
+        await Assert.ThrowsAsync<NpgsqlException>(() =>
+            faultSeam.ExecuteAsync(checkpoint, async ct =>
+            {
+                await using var connection = await db.OpenConnectionAsync(ct);
+                return 1;
+            }));
+
+        Assert.Equal(0, faultSeam.PendingFaultCount(checkpoint));
+
+        var recoveredValue = await faultSeam.ExecuteAsync(checkpoint, async ct =>
+        {
+            await using var connection = await db.OpenConnectionAsync(ct);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT 2026;";
+            return Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+        });
+
+        Assert.Equal(2026, recoveredValue);
+
+        var stalledBarrier = new DeterministicCheckpointBarrier(2);
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            stalledBarrier.SignalAndWaitAsync(TimeSpan.FromMilliseconds(50)));
+    }
+
+    [Fact]
+    public async Task Unavailable_docker_throws_explicit_invalid_operation_exception_and_never_skips()
+    {
+        var probeFailingFixture = new PostgreSqlContainerFixture(
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(5),
+            dockerProbe: _ => Task.FromException(new SocketException((int)SocketError.ConnectionRefused)));
+
+        var probeException = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => probeFailingFixture.InitializeAsync());
+        Assert.Contains("PostgreSQL 18", probeException.Message, StringComparison.Ordinal);
+        Assert.Contains("docs/development.md", probeException.Message, StringComparison.Ordinal);
+
+        var unreachableEndpointFixture = new PostgreSqlContainerFixture(
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(5),
+            dockerEndpointOverride: "tcp://127.0.0.1:1");
+
+        var endpointException = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => unreachableEndpointFixture.InitializeAsync());
+        Assert.Contains("Docker", endpointException.Message, StringComparison.Ordinal);
+        Assert.NotNull(endpointException.InnerException);
+    }
+
+    private static async Task ExecuteNonQueryAsync(NpgsqlConnection connection, string sql)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<string?> ExecuteScalarStringAsync(NpgsqlConnection connection, string sql)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return Convert.ToString(await command.ExecuteScalarAsync());
+    }
+}

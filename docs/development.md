@@ -18,9 +18,11 @@ dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore
 
 The architecture tests verify the exact approved project-reference matrix and
 compiled layer boundaries. The integration tests start the real Blazor Web host
-with ASP.NET Core's test host; they do not provide fake application services or
-stand in for PostgreSQL. PostgreSQL-backed integration fixtures belong to their
-owning follow-up ticket.
+with ASP.NET Core's test host and real PostgreSQL 18 containers via
+Testcontainers; they do not provide fake application services or stand in for
+PostgreSQL. PostgreSQL integration tests require a running, reachable Docker
+daemon and fail explicitly with `InvalidOperationException` if Docker is
+unavailable.
 
 ## Architecture tests
 
@@ -365,3 +367,77 @@ usage, or PostgreSQL behavior. `AGENTS.md` remains accurate: its 1,600
 internal-values-per-millimeter statement matches the code, and the optimizer,
 persistence behavior, and product workflows remain unimplemented; P1-04 adds
 only shared Domain accounting.
+
+## PostgreSQL 18 integration fixtures and local setup (P1-11 / #13)
+
+### Integration test fixtures (`CuttingOptimizer.IntegrationTests`)
+
+- `Fixtures.PostgreSqlContainerFixture` (`[Collection(PostgreSqlCollection.Name)]`)
+  starts one pinned PostgreSQL 18 Testcontainers instance per collection using
+  `postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5`,
+  an ephemeral per-fixture password, bounded startup (`2m`) and teardown (`30s`)
+  timeouts, and an explicit `server_version_num >= 180000` check. If Docker is
+  unavailable or container startup fails, `InitializeAsync` throws an explicit
+  `InvalidOperationException` (never a silent skip or pass).
+- `Fixtures.PostgresTestDatabase` allocates an isolated per-test database
+  (`co_test_<32-hex-guid>`) with its own `ConnectionString` and `NpgsqlDataSource`,
+  `BeginTransactionScopeAsync` (explicit or dispose-time rollback), `ResetAsync`
+  (truncates non-system tables with `RESTART IDENTITY CASCADE`), and bounded
+  `DisposeAsync` that runs `pg_terminate_backend` scoped strictly to that test
+  database before `DROP DATABASE IF EXISTS`.
+- `Fixtures.ControlledTimeProvider` provides a thread-safe deterministic UTC
+  `TimeProvider` (`Advance`, `AdvanceTo`, `Reset`, synchronized `GetTimestamp`),
+  and `Fixtures.PostgresFaultSeam` / `Fixtures.DeterministicCheckpointBarrier`
+  provide scripted transient/connection fault injection and bounded concurrency
+  synchronization for downstream persistence and lifecycle tests.
+
+### Local developer PostgreSQL 18 setup
+
+Local development uses a dedicated, loopback-bound PostgreSQL 18 container
+strictly separate from the ephemeral containers, random passwords, and dynamic
+ports managed by Testcontainers during integration tests. Do not commit
+production or personal credentials to `appsettings*.json`.
+
+Start a local development PostgreSQL 18 instance on `127.0.0.1:5432` (choose a
+local-only password for `<local-dev-password>`):
+
+```powershell
+docker run -d `
+  --name saveit-pg18-dev `
+  --restart unless-stopped `
+  -p 127.0.0.1:5432:5432 `
+  -e POSTGRES_USER=saveit_dev `
+  -e POSTGRES_PASSWORD=<local-dev-password> `
+  -e POSTGRES_DB=cutting_optimizer_dev `
+  -v saveit-pg18-dev-data:/var/lib/postgresql/data `
+  postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+```
+
+When downstream persistence work (`#14`) wires `CuttingOptimizer.Persistence`
+and `CuttingOptimizer.Web`, supply the local connection string through user
+secrets or an environment variable rather than committed configuration files:
+
+```powershell
+dotnet user-secrets --project src\CuttingOptimizer.Web\CuttingOptimizer.Web.csproj set "ConnectionStrings:DefaultConnection" "Host=127.0.0.1;Port=5432;Database=cutting_optimizer_dev;Username=saveit_dev;Password=<local-dev-password>"
+```
+
+Or via environment variable in the shell session:
+
+```powershell
+$env:ConnectionStrings__DefaultConnection = "Host=127.0.0.1;Port=5432;Database=cutting_optimizer_dev;Username=saveit_dev;Password=<local-dev-password>"
+```
+
+In `P1-11 / #13`, `CuttingOptimizer.Web` and `CuttingOptimizer.Persistence` do
+not yet consume a database connection string or register EF Core `DbContext`.
+
+### P1-11 verification (2026-12-22, Windows, SDK 10.0.403, Docker Desktop 4.99.0)
+
+| Command | Result |
+| --- | --- |
+| `dotnet restore tests\CuttingOptimizer.IntegrationTests\CuttingOptimizer.IntegrationTests.csproj --force-evaluate` | Regenerated `tests/CuttingOptimizer.IntegrationTests/packages.lock.json` cleanly |
+| `dotnet restore CuttingOptimizer.sln --locked-mode` | Succeeded for all 11 projects |
+| `dotnet build CuttingOptimizer.sln --configuration Release --no-restore --verbosity minimal` | Succeeded, 0 warnings, 0 errors across all 11 projects |
+| `dotnet test tests\CuttingOptimizer.IntegrationTests\CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~PostgreSqlFixtureTests" --logger "console;verbosity=normal"` | 8 passed, 0 failed, 0 skipped against real `postgres:18.7-alpine` |
+| `dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --logger "console;verbosity=minimal"` | 9 architecture tests, 273 unit tests, and 78 integration tests passed; 0 failed or skipped |
+
+Linux/hosted CI runs were not executed locally in this environment; `.github/workflows/ci.yml` targets `ubuntu-24.04`, where Docker is available for Testcontainers.
