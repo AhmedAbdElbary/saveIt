@@ -201,6 +201,278 @@ public class BoundedLocalSearchOptimizerTests
     }
 
     [Fact]
+    public void Actual_cut_full_kerf_with_trims_accepts_relocation_using_exact_fit_exemption()
+    {
+        // U = 120 - 5 - 5 = 110, K = 4, M = 20.
+        // BFD seed: Bar 0 [60, 42] (R=0, k=8, disc=18), Bar 1 [50, 10] (R=42 reusable, k=8, disc=18) -> disc=36.
+        // Relocate 42 to Bar 1 [50, 10, 42]: exact fit charges 0 kerf -> Bar 0 [60] (disc=14), Bar 1 (disc=18) -> disc=32.
+        var problem = Problem(
+            [
+                new("a", Units(60), 1),
+                new("b", Units(50), 1),
+                new("c", Units(42), 1),
+                new("d", Units(10), 1)
+            ],
+            stock: Units(120),
+            blade: Units(4),
+            minimum: Units(20),
+            mode: KerfAccountingMode.ActualCut,
+            policy: ActualCutBoundaryPolicy.RequireFullKerf,
+            objective: OptimizationObjective.BarsThenWaste,
+            startTrim: Units(5),
+            endTrim: Units(5));
+        var limits = EffectiveExecutionLimits.Create().Value!;
+        var optimizer = new BoundedLocalSearchOptimizer();
+
+        var result = optimizer.Optimize(problem, limits);
+
+        Assert.True(result.HasSelectedPlan);
+        Assert.Equal(SolverTerminationReason.Completed, result.SolverTerminationReason);
+        var bfdSeed = result.Seeds[1].Plan;
+        Assert.Equal(2, bfdSeed.Totals.UsedBarCount);
+        Assert.Equal(36, bfdSeed.Totals.TotalDiscardedInternalUnits);
+        Assert.True(CuttingPlanScoring.Compare(result.SelectedPlan!, bfdSeed) < 0);
+
+        Assert.Equal(2, result.SelectedPlan!.Totals.UsedBarCount);
+        Assert.Equal(32, result.SelectedPlan.Totals.TotalDiscardedInternalUnits);
+        Assert.Equal(46, result.SelectedPlan.Totals.TotalReusableRemnantInternalUnits);
+        AssertAllExpandedInstancesPresentOnce(problem, result.SelectedPlan);
+        AssertMaterialBalance(result.SelectedPlan);
+    }
+
+    [Fact]
+    public void Actual_cut_full_kerf_with_trims_rejects_relocation_when_full_kerf_exceeds_remainder()
+    {
+        // U = 120 - 5 - 5 = 110, K = 4, M = 20.
+        // BFD seed: Bar 0 [60, 40] (R=2 scrap, k=8, disc=20), Bar 1 [50, 10] (R=42 reusable, k=8, disc=18) -> disc=38.
+        // Relocating 40 to Bar 1 leaves R=42; RequireFullKerf needs 40+4=44 > 42, so the plan stays unchanged.
+        var problem = Problem(
+            [
+                new("a", Units(60), 1),
+                new("b", Units(50), 1),
+                new("c", Units(40), 1),
+                new("d", Units(10), 1)
+            ],
+            stock: Units(120),
+            blade: Units(4),
+            minimum: Units(20),
+            mode: KerfAccountingMode.ActualCut,
+            policy: ActualCutBoundaryPolicy.RequireFullKerf,
+            objective: OptimizationObjective.BarsThenWaste,
+            startTrim: Units(5),
+            endTrim: Units(5));
+        var limits = EffectiveExecutionLimits.Create().Value!;
+        var optimizer = new BoundedLocalSearchOptimizer();
+
+        var result = optimizer.Optimize(problem, limits);
+
+        Assert.True(result.HasSelectedPlan);
+        Assert.Equal(SolverTerminationReason.Completed, result.SolverTerminationReason);
+        var bfdSeed = result.Seeds[1].Plan;
+        Assert.Equal(2, bfdSeed.Totals.UsedBarCount);
+        Assert.Equal(38, bfdSeed.Totals.TotalDiscardedInternalUnits);
+        AssertPlansIdentical(bfdSeed, result.SelectedPlan!);
+        AssertAllExpandedInstancesPresentOnce(problem, result.SelectedPlan!);
+        AssertMaterialBalance(result.SelectedPlan!);
+    }
+
+    [Fact]
+    public void Actual_cut_partial_kerf_with_trims_accepts_relocation_charging_overhang_only()
+    {
+        // Same problem as the RequireFullKerf rejection test:
+        // U = 110, K = 4, M = 20. BFD seed: Bar 0 [60, 40] (disc=20), Bar 1 [50, 10] (disc=18) -> disc=38.
+        // Relocating 40 to Bar 1 (R=42) charges min(4, 42-40)=2 kerf -> Bar 0 [60] (disc=14), Bar 1 (k=10, disc=20) -> disc=34.
+        var problem = Problem(
+            [
+                new("a", Units(60), 1),
+                new("b", Units(50), 1),
+                new("c", Units(40), 1),
+                new("d", Units(10), 1)
+            ],
+            stock: Units(120),
+            blade: Units(4),
+            minimum: Units(20),
+            mode: KerfAccountingMode.ActualCut,
+            policy: ActualCutBoundaryPolicy.AllowPartialKerfAtStockEnd,
+            objective: OptimizationObjective.BarsThenWaste,
+            startTrim: Units(5),
+            endTrim: Units(5));
+        var limits = EffectiveExecutionLimits.Create().Value!;
+        var optimizer = new BoundedLocalSearchOptimizer();
+
+        var result = optimizer.Optimize(problem, limits);
+
+        Assert.True(result.HasSelectedPlan);
+        Assert.Equal(SolverTerminationReason.Completed, result.SolverTerminationReason);
+        var bfdSeed = result.Seeds[1].Plan;
+        Assert.Equal(2, bfdSeed.Totals.UsedBarCount);
+        Assert.Equal(38, bfdSeed.Totals.TotalDiscardedInternalUnits);
+        Assert.True(CuttingPlanScoring.Compare(result.SelectedPlan!, bfdSeed) < 0);
+
+        Assert.Equal(2, result.SelectedPlan!.Totals.UsedBarCount);
+        Assert.Equal(34, result.SelectedPlan.Totals.TotalDiscardedInternalUnits);
+        Assert.Equal(46, result.SelectedPlan.Totals.TotalReusableRemnantInternalUnits);
+        Assert.Equal(2, result.SelectedPlan.Bars[1].Placements[2].AccountedKerf.InternalValue);
+        AssertAllExpandedInstancesPresentOnce(problem, result.SelectedPlan);
+        AssertMaterialBalance(result.SelectedPlan);
+    }
+
+    [Fact]
+    public void Conservative_with_trims_accepts_relocation_when_full_kerf_fits()
+    {
+        // U = 120 - 5 - 5 = 110, K = 4, M = 20.
+        // BFD seed: Bar 0 [60, 38] (R=4 scrap, k=8, disc=22), Bar 1 [50, 10] (R=42 reusable, k=8, disc=18) -> disc=40.
+        // Relocate 38 to Bar 1 [50, 10, 38]: 38+4=42<=42 -> Bar 0 [60] (disc=14), Bar 1 (k=12, disc=22) -> disc=36.
+        var problem = Problem(
+            [
+                new("a", Units(60), 1),
+                new("b", Units(50), 1),
+                new("c", Units(38), 1),
+                new("d", Units(10), 1)
+            ],
+            stock: Units(120),
+            blade: Units(4),
+            minimum: Units(20),
+            mode: KerfAccountingMode.ConservativePerPiece,
+            policy: ActualCutBoundaryPolicy.RequireFullKerf,
+            objective: OptimizationObjective.BarsThenWaste,
+            startTrim: Units(5),
+            endTrim: Units(5));
+        var limits = EffectiveExecutionLimits.Create().Value!;
+        var optimizer = new BoundedLocalSearchOptimizer();
+
+        var result = optimizer.Optimize(problem, limits);
+
+        Assert.True(result.HasSelectedPlan);
+        Assert.Equal(SolverTerminationReason.Completed, result.SolverTerminationReason);
+        var bfdSeed = result.Seeds[1].Plan;
+        Assert.Equal(2, bfdSeed.Totals.UsedBarCount);
+        Assert.Equal(40, bfdSeed.Totals.TotalDiscardedInternalUnits);
+        Assert.True(CuttingPlanScoring.Compare(result.SelectedPlan!, bfdSeed) < 0);
+
+        Assert.Equal(2, result.SelectedPlan!.Totals.UsedBarCount);
+        Assert.Equal(36, result.SelectedPlan.Totals.TotalDiscardedInternalUnits);
+        Assert.Equal(46, result.SelectedPlan.Totals.TotalReusableRemnantInternalUnits);
+        AssertAllExpandedInstancesPresentOnce(problem, result.SelectedPlan);
+        AssertMaterialBalance(result.SelectedPlan);
+    }
+
+    [Fact]
+    public void Conservative_with_trims_rejects_relocation_requiring_exact_fit_exemption()
+    {
+        // Same problem as the ActualCut exact-fit acceptance test:
+        // U = 110, K = 4, M = 20. BFD seed: Bar 0 [60, 42] (disc=18), Bar 1 [50, 10] (disc=18) -> disc=36.
+        // Conservative requires 42+4=46 > 42 on Bar 1, so the relocation is rejected and the plan stays unchanged.
+        var problem = Problem(
+            [
+                new("a", Units(60), 1),
+                new("b", Units(50), 1),
+                new("c", Units(42), 1),
+                new("d", Units(10), 1)
+            ],
+            stock: Units(120),
+            blade: Units(4),
+            minimum: Units(20),
+            mode: KerfAccountingMode.ConservativePerPiece,
+            policy: ActualCutBoundaryPolicy.RequireFullKerf,
+            objective: OptimizationObjective.BarsThenWaste,
+            startTrim: Units(5),
+            endTrim: Units(5));
+        var limits = EffectiveExecutionLimits.Create().Value!;
+        var optimizer = new BoundedLocalSearchOptimizer();
+
+        var result = optimizer.Optimize(problem, limits);
+
+        Assert.True(result.HasSelectedPlan);
+        Assert.Equal(SolverTerminationReason.Completed, result.SolverTerminationReason);
+        var bfdSeed = result.Seeds[1].Plan;
+        Assert.Equal(2, bfdSeed.Totals.UsedBarCount);
+        Assert.Equal(36, bfdSeed.Totals.TotalDiscardedInternalUnits);
+        AssertPlansIdentical(bfdSeed, result.SelectedPlan!);
+        AssertAllExpandedInstancesPresentOnce(problem, result.SelectedPlan!);
+        AssertMaterialBalance(result.SelectedPlan!);
+    }
+
+    [Fact]
+    public void Waste_then_bars_split_with_kerf_and_trims_accepts_new_bar_when_scrap_saved_exceeds_trims()
+    {
+        // U = 120 - 5 - 5 = 110, K = 3, M = 40.
+        // BFD seed: Bar 0 [70, 37] (exact fit, k=3, disc=13), Bar 1 [24, 24, 24, 15] (R=11 scrap, k=12, disc=33) -> disc=46.
+        // Relocate-to-new-bar leaves R=38 or R=29 (scrap). Splitting Bar 1 into [24, 24] (disc=16) and [24, 15] (disc=16)
+        // opens a 3rd bar (+10 trims) to save 11 scrap -> disc=45 < 46.
+        var problem = Problem(
+            [
+                new("a", Units(70), 1),
+                new("b", Units(37), 1),
+                new("c", Units(24), 3),
+                new("d", Units(15), 1)
+            ],
+            stock: Units(120),
+            blade: Units(3),
+            minimum: Units(40),
+            mode: KerfAccountingMode.ActualCut,
+            policy: ActualCutBoundaryPolicy.RequireFullKerf,
+            objective: OptimizationObjective.WasteThenBars,
+            startTrim: Units(5),
+            endTrim: Units(5));
+        var limits = EffectiveExecutionLimits.Create().Value!;
+        var optimizer = new BoundedLocalSearchOptimizer();
+
+        var result = optimizer.Optimize(problem, limits);
+
+        Assert.True(result.HasSelectedPlan);
+        Assert.Equal(SolverTerminationReason.Completed, result.SolverTerminationReason);
+        var bfdSeed = result.Seeds[1].Plan;
+        Assert.Equal(2, bfdSeed.Totals.UsedBarCount);
+        Assert.Equal(46, bfdSeed.Totals.TotalDiscardedInternalUnits);
+        Assert.True(CuttingPlanScoring.Compare(result.SelectedPlan!, bfdSeed) < 0);
+
+        Assert.Equal(3, result.SelectedPlan!.Totals.UsedBarCount);
+        Assert.Equal(45, result.SelectedPlan.Totals.TotalDiscardedInternalUnits);
+        Assert.Equal(121, result.SelectedPlan.Totals.TotalReusableRemnantInternalUnits);
+        AssertAllExpandedInstancesPresentOnce(problem, result.SelectedPlan);
+        AssertMaterialBalance(result.SelectedPlan);
+    }
+
+    [Fact]
+    public void Waste_then_bars_split_with_kerf_and_trims_rejects_new_bar_when_trims_exceed_scrap_saved()
+    {
+        // U = 120 - 5 - 5 = 110, K = 3, M = 40.
+        // BFD seed: Bar 0 [70, 37] (exact fit, k=3, disc=13), Bar 1 [25, 25, 25, 18] (R=5 scrap, k=12, disc=27) -> disc=40.
+        // Splitting Bar 1 into [25, 25] (disc=16) and [25, 18] (disc=16) gives disc=32 > 27 because the extra bar
+        // adds 10 trims while saving only 5 scrap; plan stays unchanged at 2 bars, disc=40.
+        var problem = Problem(
+            [
+                new("a", Units(70), 1),
+                new("b", Units(37), 1),
+                new("c", Units(25), 3),
+                new("d", Units(18), 1)
+            ],
+            stock: Units(120),
+            blade: Units(3),
+            minimum: Units(40),
+            mode: KerfAccountingMode.ActualCut,
+            policy: ActualCutBoundaryPolicy.RequireFullKerf,
+            objective: OptimizationObjective.WasteThenBars,
+            startTrim: Units(5),
+            endTrim: Units(5));
+        var limits = EffectiveExecutionLimits.Create().Value!;
+        var optimizer = new BoundedLocalSearchOptimizer();
+
+        var result = optimizer.Optimize(problem, limits);
+
+        Assert.True(result.HasSelectedPlan);
+        Assert.Equal(SolverTerminationReason.Completed, result.SolverTerminationReason);
+        var bfdSeed = result.Seeds[1].Plan;
+        Assert.Equal(2, bfdSeed.Totals.UsedBarCount);
+        Assert.Equal(40, bfdSeed.Totals.TotalDiscardedInternalUnits);
+        Assert.Equal(SearchCheckpointStage.SplitEvaluation, result.LastCheckpoint!.Value.Stage);
+        AssertPlansIdentical(bfdSeed, result.SelectedPlan!);
+        AssertAllExpandedInstancesPresentOnce(problem, result.SelectedPlan!);
+        AssertMaterialBalance(result.SelectedPlan!);
+    }
+
+    [Fact]
     public void Equal_score_candidates_never_replace_incumbent_and_repeated_permuted_runs_are_identical()
     {
         RequiredPiece[] orderOne =
@@ -702,7 +974,9 @@ public class BoundedLocalSearchOptimizerTests
         Length minimum = default,
         KerfAccountingMode mode = KerfAccountingMode.ActualCut,
         ActualCutBoundaryPolicy policy = ActualCutBoundaryPolicy.RequireFullKerf,
-        OptimizationObjective objective = OptimizationObjective.BarsThenWaste)
+        OptimizationObjective objective = OptimizationObjective.BarsThenWaste,
+        Length startTrim = default,
+        Length endTrim = default)
     {
         var settings = new CuttingSettings(
             LengthUnit.Millimeter,
@@ -710,8 +984,8 @@ public class BoundedLocalSearchOptimizerTests
             blade,
             mode,
             minimum,
-            default,
-            default,
+            startTrim,
+            endTrim,
             policy,
             objective);
         return CuttingProblemFactory.Create("Steel", "Tube", settings, pieces).Value!;
@@ -744,9 +1018,15 @@ public class BoundedLocalSearchOptimizerTests
     {
         foreach (var bar in plan.Bars)
         {
-            Assert.Equal(
-                bar.Accounting.StockLength.InternalValue,
-                bar.Accounting.AccountedMaterialLength.InternalValue);
+            var accounting = bar.Accounting;
+            var sum = checked(
+                accounting.StartTrim.InternalValue
+                + accounting.EndTrim.InternalValue
+                + accounting.PiecesLength.InternalValue
+                + accounting.AccountedKerf.InternalValue
+                + accounting.RemainingLength.InternalValue);
+            Assert.Equal(accounting.StockLength.InternalValue, sum);
+            Assert.Equal(accounting.StockLength.InternalValue, accounting.AccountedMaterialLength.InternalValue);
         }
     }
 
