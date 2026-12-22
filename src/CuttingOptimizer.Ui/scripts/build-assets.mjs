@@ -8,6 +8,7 @@ const projectRoot = path.resolve(scriptDir, '..');
 const scssEntry = path.join(projectRoot, 'styles', 'carbon.scss');
 const cssOutPath = path.join(projectRoot, 'wwwroot', 'css', 'carbon.css');
 const fontsOutDir = path.join(projectRoot, 'wwwroot', 'fonts');
+const licensesOutDir = path.join(projectRoot, 'wwwroot', 'licenses');
 const nodeModulesDir = path.join(projectRoot, 'node_modules');
 const cssOnly = process.argv.includes('--css-only');
 
@@ -55,7 +56,24 @@ function copyFontsAndLicense() {
   console.log(`Copied ${path.relative(projectRoot, licenseDestination)}.`);
 }
 
+function copyCarbonLicense() {
+  const stylesLicenseSource = path.join(nodeModulesDir, '@carbon', 'styles', 'LICENSE');
+  const iconsLicenseSource = path.join(nodeModulesDir, '@carbon', 'icons', 'LICENSE');
+  const stylesLicenseText = readFileSync(stylesLicenseSource, 'utf8').replace(/\r\n/g, '\n');
+  const iconsLicenseText = readFileSync(iconsLicenseSource, 'utf8').replace(/\r\n/g, '\n');
+
+  if (stylesLicenseText !== iconsLicenseText) {
+    throw new Error('@carbon/styles and @carbon/icons LICENSE texts differ; bundle each license separately.');
+  }
+
+  mkdirSync(licensesOutDir, { recursive: true });
+  const licenseDestination = path.join(licensesOutDir, 'Apache-2.0.txt');
+  writeFileSync(licenseDestination, stylesLicenseText, 'utf8');
+  console.log(`Copied ${path.relative(projectRoot, licenseDestination)}.`);
+}
+
 buildCss();
 if (!cssOnly) {
   copyFontsAndLicense();
+  copyCarbonLicense();
 }
