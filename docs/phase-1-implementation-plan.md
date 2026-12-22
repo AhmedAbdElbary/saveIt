@@ -1032,7 +1032,7 @@ flowchart LR
     classDef active fill:#fef7e0,stroke:#f9ab00,color:#b06000
 
     I10["#10 / P1-06: Solver seeds"]:::ready --> I5["#5 / P1-07: Bounded heuristic"]
-    I13["#13 / P1-11: PG fixtures (In progress)"]:::active --> I14["#14 / P1-10: PG schema & migrations"]:::ready
+    I13["#13 / P1-11: PG fixtures (In progress)"]:::active --> I14["#14 / P1-10: PG schema & migrations (blocked on #13)"]
     I14 --> I18["#18 / P1-12: Durable submit"]
     I14 --> I17["#17 / P1-13: Claims & leases"]
     I14 --> I39["#39 / P1-36: Read queries"]
@@ -1084,7 +1084,6 @@ flowchart LR
     B1 --> I30["#30 / P1-32: Docker/Compose ops"]
     B2 --> I30
 
-    I33 --> I29["#29 / P1-26: Results & usage UI"]
     I31 --> I29
     I33 --> I34["#34 / P1-31: Capacity & budgets"]
     I31 --> I28["#28 / P1-29: Playwright E2E & a11y"]
