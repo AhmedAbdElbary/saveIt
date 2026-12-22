@@ -92,6 +92,56 @@ public sealed class PostgreSqlFixtureTests
     }
 
     [Fact]
+    public async Task Failed_database_creation_drops_a_database_the_server_already_committed()
+    {
+        string? createdName = null;
+
+        var error = await Assert.ThrowsAsync<IOException>(() =>
+            PostgresTestDatabase.CreateAsync(
+                _fixture.AdminDataSource,
+                _fixture.AdminConnectionString,
+                _fixture.OperationTimeout,
+                CancellationToken.None,
+                async databaseName =>
+                {
+                    createdName = databaseName;
+                    Assert.True(await DatabaseExistsAsync(databaseName));
+                    throw new IOException("Connection lost after commit.");
+                }));
+
+        Assert.Equal("Connection lost after commit.", error.Message);
+        Assert.NotNull(createdName);
+        Assert.False(await DatabaseExistsAsync(createdName));
+    }
+
+    [Fact]
+    public async Task Failed_database_creation_reports_both_errors_when_cleanup_also_fails()
+    {
+        var creationError = new IOException("Connection lost after commit.");
+        await using var adminDataSource = NpgsqlDataSource.Create(_fixture.AdminConnectionString);
+
+        var error = await Assert.ThrowsAsync<AggregateException>(() =>
+            PostgresTestDatabase.CreateAsync(
+                adminDataSource,
+                _fixture.AdminConnectionString,
+                _fixture.OperationTimeout,
+                CancellationToken.None,
+                async databaseName =>
+                {
+                    await using (var connection = await _fixture.AdminDataSource.OpenConnectionAsync())
+                    {
+                        await ExecuteNonQueryAsync(connection, $"DROP DATABASE \"{databaseName}\";");
+                    }
+
+                    await adminDataSource.DisposeAsync();
+                    throw creationError;
+                }));
+
+        Assert.Equal(2, error.InnerExceptions.Count);
+        Assert.Same(creationError, error.InnerExceptions[0]);
+    }
+
+    [Fact]
     public async Task Transaction_rollback_scope_restores_prior_database_state()
     {
         await using var db = await _fixture.CreateDatabaseAsync();
@@ -851,6 +901,15 @@ public sealed class PostgreSqlFixtureTests
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         return Convert.ToString(await command.ExecuteScalarAsync());
+    }
+
+    private async Task<bool> DatabaseExistsAsync(string databaseName)
+    {
+        await using var connection = await _fixture.AdminDataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = @databaseName);";
+        command.Parameters.AddWithValue("databaseName", databaseName);
+        return (bool)(await command.ExecuteScalarAsync())!;
     }
 
     private sealed class StalledAsyncDisposable : IAsyncDisposable

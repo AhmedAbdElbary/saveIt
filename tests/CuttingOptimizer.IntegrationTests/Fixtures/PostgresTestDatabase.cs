@@ -50,7 +50,8 @@ public sealed class PostgresTestDatabase : IAsyncDisposable
         NpgsqlDataSource adminDataSource,
         string adminConnectionString,
         TimeSpan operationTimeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<string, Task>? afterCreateProbe = null)
     {
         if (operationTimeout <= TimeSpan.Zero)
         {
@@ -63,15 +64,22 @@ public sealed class PostgresTestDatabase : IAsyncDisposable
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(operationTimeout);
 
-        await using (var adminConnection = await adminDataSource.OpenConnectionAsync(timeoutCts.Token).ConfigureAwait(false))
-        await using (var createCommand = adminConnection.CreateCommand())
-        {
-            createCommand.CommandText = $"CREATE DATABASE {QuoteIdentifier(databaseName)};";
-            await createCommand.ExecuteNonQueryAsync(timeoutCts.Token).ConfigureAwait(false);
-        }
+        await using var adminConnection = await adminDataSource.OpenConnectionAsync(timeoutCts.Token).ConfigureAwait(false);
 
         try
         {
+            // The server can commit CREATE DATABASE even when the client sees a failure, so it needs cleanup too.
+            await using (var createCommand = adminConnection.CreateCommand())
+            {
+                createCommand.CommandText = $"CREATE DATABASE {QuoteIdentifier(databaseName)};";
+                await createCommand.ExecuteNonQueryAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+
+            if (afterCreateProbe is not null)
+            {
+                await afterCreateProbe(databaseName).ConfigureAwait(false);
+            }
+
             var connectionString = PostgreSqlContainerFixture.BuildDatabaseConnectionString(
                 adminConnectionString,
                 databaseName);
@@ -84,9 +92,20 @@ public sealed class PostgresTestDatabase : IAsyncDisposable
                 dataSource,
                 operationTimeout);
         }
-        catch
+        catch (Exception creationException)
         {
-            await DropDatabaseAsync(adminDataSource, databaseName, operationTimeout).ConfigureAwait(false);
+            try
+            {
+                await DropDatabaseAsync(adminDataSource, databaseName, operationTimeout).ConfigureAwait(false);
+            }
+            catch (Exception cleanupException)
+            {
+                throw new AggregateException(
+                    $"Creating test database '{databaseName}' failed, and so did its cleanup.",
+                    creationException,
+                    cleanupException);
+            }
+
             throw;
         }
     }
