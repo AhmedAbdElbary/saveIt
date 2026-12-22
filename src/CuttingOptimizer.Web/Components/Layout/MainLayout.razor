@@ -7,7 +7,16 @@
           HomeHref="/"
           HeaderAriaLabel="SaveIt 1D Cutting Optimizer"
           SkipLinkHref="@ResolveSkipLinkHref()">
-    @Body
+    <NavigationContent>
+        <ul class="cds--header__menu-bar">
+            <li>
+                <a class="cds--header__menu-item" href="/settings">Settings</a>
+            </li>
+        </ul>
+    </NavigationContent>
+    <ChildContent>
+        @Body
+    </ChildContent>
 </AppShell>
 
 <div id="blazor-error-ui" role="alert" data-nosnippet>
