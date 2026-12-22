@@ -357,6 +357,49 @@ other affected ticket: [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/iss
   JSON (`#22`, `#36`), bounded yielding 1D solver (`#5`), and browser print cut
   sheet once those prerequisites land on `develop`.
 
+## TA-023 contract and approval evidence
+
+Owner: [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27);
+affected ticket: [P1-24 / #25](https://github.com/AhmedAbdElbary/saveIt/issues/25).
+
+- Approval evidence: User authorized proceeding with recommended Option A on
+  2026-12-22 at 08:26 UTC for [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27)
+  (base `develop` SHA `1321625e7f2d23909f4aa33dcaaaa3d2b04cbf49`).
+- Request contract (`PreviewRequest`): `{ schemaVersion: 1, inputRevision (required non-negative Int64), unit, settings (JobSettingsRequest verbatim), activeSetting? (10 valid camelCase setting keys), sampleDemand (required non-empty DemandRowRequest[]), sampleLabel? }`.
+  No `Idempotency-Key` header is required; `ownerId` is rejected as
+  `unknown_property`; `TrustedOwnerContext` is not injected.
+- Sample bounds (`PreviewLimits`): Fixed `MaxSampleRows = 20` and
+  `MaxExpandedSamplePieces = 32` (capped by `ServerLimits.Demand` when stricter),
+  plus the shared 1 MiB HTTP request body limit (`#38`). Exceeding any cap
+  returns `400 validation_failed` with field code `limit_exceeded`; no silent
+  truncation or substitution. `OptimizationLimitsOptions` remains unchanged.
+- Evaluation & HTTP status: Structurally invalid JSON/settings/sample/policy/caps
+  return `400`/`413`/`415` using the frozen `#11` `ApiProblemDetails` schema
+  unchanged. Structurally valid settings and sample demand evaluate sequentially
+  in declared order on a single stock bar via `CuttingBar.EvaluatePlacement`.
+  If a piece does not fit, the endpoint returns `200 OK` with
+  `evaluationStatus: "Infeasible"`, marking that piece `Infeasible` with its
+  `PlacementFailureReason`, marking remaining pieces `NotEvaluated`, and
+  preserving exact accounting for already-placed pieces.
+- Response contract (`PreviewResponse`): Echoes `inputRevision`; sets
+  `isIllustrative: true` and `isOptimizationResult: false`; includes
+  `effectiveSettings`, `effectiveLimits`, `sampleDemand`, `placements`, `bar`,
+  `segments` (with `BladeOverhang` starting at `stockLength` and excluded from
+  `accountedMaterialLength`), `textSummary`, `settingFeedback` (all 10 settings),
+  `objectiveWorkedComparison` (`60/35` on `100 mm`, `isComputedOptimum: false`),
+  and `boundaryPolicyExample` (`100/3/99`).
+- Isolation (`TA-022`) & shared HTTP reuse (`TA-036`): `PreviewEvaluator`
+  depends only on `Domain` and `ServerLimits` (no optimizer, `IJob*`, usage, or
+  persistence ports). `POST /api/v1/preview` consumes `#38`'s
+  `ApiV1EndpointBinding` and `#11`'s strict JSON/mapping helpers (shared via
+  `internal` helper reuse in `JobRequestMapper` and `ApiJsonSerialization`).
+- Follow-through: `CuttingOptimizer.Application.Preview`,
+  `CuttingOptimizer.Shared.Contracts.V1.PreviewContracts`,
+  `CuttingOptimizer.Web.Contracts.V1.PreviewContractMapper`,
+  `CuttingOptimizer.Web.Http.PreviewEndpoints`, `PreviewEvaluatorTests`, and
+  `PreviewEndpointTests` implement and verify this contract. UI rendering
+  remains scoped to [P1-24 / #25](https://github.com/AhmedAbdElbary/saveIt/issues/25).
+
 ## Execution clarifications approved 2026-12-15
 
 The user explicitly approved these decisions individually during the ticket
@@ -415,8 +458,8 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-019 | [P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24); [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20), [P1-16 / #15](https://github.com/AhmedAbdElbary/saveIt/issues/15), [P1-30 / #35](https://github.com/AhmedAbdElbary/saveIt/issues/35) | A job in Queued state necessarily has no usage eligibility. | Invalid assumption | Eligibility follows the committed initial start, not state/attempt count. A queued retry retains earlier eligibility; a claimed but unstarted job may have an attempt and still be ineligible. |
 | TA-020 | [P1-19 / #21](https://github.com/AhmedAbdElbary/saveIt/issues/21); [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22) | The approved API schema also approves portable configuration field names, exact length representation, version, or migration policy. | Invalid assumption | The user explicitly deferred the portable JSON contract. Obtain separate approval with export/import golden cases before implementing it. |
 | TA-021 | [P1-34 / #36](https://github.com/AhmedAbdElbary/saveIt/issues/36); [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26) | Settings file handoff requires or already has an approved new HTTP endpoint. | Pending approval | Choose in-circuit/server Application handoff or obtain approval for the route. Enforce the approved 1 MiB cap consistently; do not assume framework upload/message defaults match it. |
-| TA-022 | [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12) | Optimizer/job/usage fake interfaces already exist when the independent preview ticket becomes ready. | Invalid assumption | Fix dependencies or prove isolation through the preview dependency graph without those unavailable ports; never invent their interfaces in the preview ticket. |
-| TA-023 | [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11) | The illustrative preview geometry/revision DTO is completely specified. | Pending approval | Freeze the remaining DTO details without changing domain rules or implying that a sample plan is an optimization result. |
+| TA-022 | [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12) | Optimizer/job/usage fake interfaces already exist when the independent preview ticket becomes ready. | Invalid assumption | Resolved for #27: no optimizer interface exists on `1321625`, and `PreviewEvaluator` takes only `ServerLimits` with zero `Jobs/*`, optimizer, usage, or persistence dependencies. Verified by reflection tests and standalone DI/endpoint execution in `PreviewEvaluatorTests` and `PreviewEndpointTests`. |
+| TA-023 | [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11) | The illustrative preview geometry/revision DTO is completely specified. | Approved | User approved recommended Option A on 2026-12-22 at 08:26 UTC for [#27](https://github.com/AhmedAbdElbary/saveIt/issues/27). See [TA-023 contract and approval evidence](#ta-023-contract-and-approval-evidence). |
 | TA-024 | [P1-22 / #23](https://github.com/AhmedAbdElbary/saveIt/issues/23) | Exact Carbon theme, native control wrappers, and early browser/a11y CI integration are settled. | Pending approval | Approve the scoped presentation choices and verify native accessible behavior, locally built assets, and CI ownership. |
 | TA-025 | [P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26); [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-24 / #25](https://github.com/AhmedAbdElbary/saveIt/issues/25), [P1-25 / #31](https://github.com/AhmedAbdElbary/saveIt/issues/31), [P1-34 / #36](https://github.com/AhmedAbdElbary/saveIt/issues/36) | The in-memory form, preview and manual submission directly require the portable schema. | Invalid assumption | The form and preview can proceed without P1-19. Manual submission (P1-25) has no direct P1-19 dependency but must wait for both accepted, integrated batches, including P1-19, P1-20 and P1-34 (TA-038). |
 | TA-026 | [P1-24 / #25](https://github.com/AhmedAbdElbary/saveIt/issues/25) | Exact preview sample layout/highlight behavior is fixed by the general requirement. | Pending approval | Resolve layout within the approved Carbon/accessibility rules, label samples and non-scale detail, and preserve physical lengths across display-unit changes. |
@@ -429,7 +472,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-033 | [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34) | Approved starting ceilings are already proven throughput or memory guarantees. | Invalid assumption | Measure and report actual workloads/outcomes; additional resource/pass thresholds need approval, not silent escalation. |
 | TA-034 | [P1-32 / #30](https://github.com/AhmedAbdElbary/saveIt/issues/30) | Host, secret injection, health, backup/restore, and private-access procedures are already selected and verified. | Pending approval | Resolve operational details in scope, verify isolated commands and private topology, and do not infer permission to provision a host. |
 | TA-035 | [P1-33 / #37](https://github.com/AhmedAbdElbary/saveIt/issues/37) | Closed tickets or a written acceptance matrix prove all Phase 1 behavior works. | Invalid assumption | Require actual requirement-to-artifact/test evidence and explicit acceptance of residual limitations; approval is not implementation completion. |
-| TA-036 | [P1-35 / #38](https://github.com/AhmedAbdElbary/saveIt/issues/38); [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27) | Shared HTTP binding, error, size-limit and registration infrastructure already has an implementation owner. | Invalid assumption | P1-35 now explicitly owns this plumbing and dependent endpoint tickets consume it (`CuttingOptimizer.Web.Http` `/api/v1` boundary, 1 MiB cap, redacted Problem Details, `TrustedOwnership:OwnerId` defaulting to `"internal-owner"` approved 2026-12-16 at 15:27 UTC, and reusable non-HTTP `ApiBoundaryValidation`); verified by `HttpBoundaryTests`. |
+| TA-036 | [P1-35 / #38](https://github.com/AhmedAbdElbary/saveIt/issues/38); [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27) | Shared HTTP binding, error, size-limit and registration infrastructure already has an implementation owner. | Invalid assumption | P1-35 now explicitly owns this plumbing and dependent endpoint tickets consume it (`CuttingOptimizer.Web.Http` `/api/v1` boundary, 1 MiB cap, redacted Problem Details, `TrustedOwnership:OwnerId` defaulting to `"internal-owner"` approved 2026-12-16 at 15:27 UTC, and reusable non-HTTP `ApiBoundaryValidation`); verified by `HttpBoundaryTests`. `POST /api/v1/preview` (#27) consumes `ApiV1EndpointBinding.ReadJsonBodyAsync`, `MapApiV1Group()`, and `ApiProblemDetailsMapper`. |
 | TA-037 | [P1-36 / #39](https://github.com/AhmedAbdElbary/saveIt/issues/39); [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-28 / #33](https://github.com/AhmedAbdElbary/saveIt/issues/33) | Read/query services exist merely because schema and mutation adapters were implemented. | Invalid assumption | P1-09 defines the query ports and P1-36 implements them; HTTP mapping consumes accepted adapters rather than inventing missing services. |
 | TA-038 | [Phase 1 tracker / #2](https://github.com/AhmedAbdElbary/saveIt/issues/2); all execution groups in the [published batch plan](https://github.com/AhmedAbdElbary/saveIt/issues/2#issuecomment-6445110153) | Assigning batch labels makes unfinished prerequisite work available or removes real integration dependencies. | Invalid assumption | The user approved 8 shared-foundation tickets, two parallel batches of 13 and 8, and 7 final-integration tickets, preserving existing criteria/blockers. Verify the live graph and real foundation artifacts before handoff; do not infer implementation completion from labels or issue closure. |
 | TA-039 | [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12); [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14), [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17) | Attempt IDs across a logical job's full retry history must be uniquely enforced rather than assumed unique by callers. | Approved | User approved per-job `AttemptId` uniqueness on 2026-12-16 at 12:49 UTC and `TransitionFailureReason.DuplicateAttemptId` precedence at 12:50 UTC. See [TA-039 contract and approval evidence](#ta-039-contract-and-approval-evidence). Flagged for persistence enforcement in #14 and #17. |
