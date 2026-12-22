@@ -1,4 +1,8 @@
-<a class="cds--skip-to-content" href="#@MainContentId" data-enhance-nav="false">@SkipLinkText</a>
+@using Microsoft.AspNetCore.Components.Routing
+@implements IDisposable
+@inject NavigationManager NavigationManager
+
+<a class="cds--skip-to-content" href="@BuildSkipLinkHref()" data-enhance-nav="false">@SkipLinkText</a>
 
 <header class="cds--header" aria-label="@HeaderAriaLabel">
     <a class="cds--header__name" href="@HomeHref">
@@ -54,6 +58,9 @@
     public string MainContentId { get; set; } = "main-content";
 
     [Parameter]
+    public string? SkipLinkHref { get; set; }
+
+    [Parameter]
     public RenderFragment? NavigationContent { get; set; }
 
     [Parameter]
@@ -61,4 +68,31 @@
 
     [Parameter]
     public RenderFragment? ChildContent { get; set; }
+
+    public void Dispose()
+    {
+        NavigationManager.LocationChanged -= HandleLocationChanged;
+    }
+
+    protected override void OnInitialized()
+    {
+        NavigationManager.LocationChanged += HandleLocationChanged;
+    }
+
+    private void HandleLocationChanged(object? sender, LocationChangedEventArgs args)
+    {
+        StateHasChanged();
+    }
+
+    private string BuildSkipLinkHref()
+    {
+        if (!string.IsNullOrWhiteSpace(SkipLinkHref))
+        {
+            return SkipLinkHref;
+        }
+
+        var currentUri = new Uri(NavigationManager.Uri, UriKind.Absolute);
+        var pathAndQuery = currentUri.GetComponents(UriComponents.PathAndQuery, UriFormat.UriEscaped);
+        return $"{pathAndQuery}#{MainContentId}";
+    }
 }

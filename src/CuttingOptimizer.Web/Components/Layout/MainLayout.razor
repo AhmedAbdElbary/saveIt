@@ -1,9 +1,12 @@
 ﻿@inherits LayoutComponentBase
+@using Microsoft.AspNetCore.Diagnostics
+@using Microsoft.AspNetCore.Http
 
 <AppShell BrandPrefix="SaveIt"
           BrandName="1D Cutting Optimizer"
           HomeHref="/"
-          HeaderAriaLabel="SaveIt 1D Cutting Optimizer">
+          HeaderAriaLabel="SaveIt 1D Cutting Optimizer"
+          SkipLinkHref="@ResolveSkipLinkHref()">
     @Body
 </AppShell>
 
@@ -14,3 +17,20 @@
         <CarbonIcon Name="CarbonIcon.CarbonIconName.Close" Size="16" />
     </button>
 </div>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? ResolveSkipLinkHref()
+    {
+        var reExecute = HttpContext?.Features.Get<IStatusCodeReExecuteFeature>();
+        if (reExecute is null)
+        {
+            return null;
+        }
+
+        var originalPath = $"{reExecute.OriginalPathBase}{reExecute.OriginalPath}";
+        return $"{new PathString(originalPath).ToUriComponent()}{reExecute.OriginalQueryString}#main-content";
+    }
+}
