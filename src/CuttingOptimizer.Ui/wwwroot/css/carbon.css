@@ -243,6 +243,267 @@ em {
   font-style: italic;
 }
 
+.cds--layout--size-xs {
+  --cds-layout-size-height-context: var(--cds-layout-size-height-xs, 1.5rem);
+  --cds-layout-size-height: var(--cds-layout-size-height-context);
+}
+
+.cds--layout--size-sm {
+  --cds-layout-size-height-context: var(--cds-layout-size-height-sm, 2rem);
+  --cds-layout-size-height: var(--cds-layout-size-height-context);
+}
+
+.cds--layout--size-md {
+  --cds-layout-size-height-context: var(--cds-layout-size-height-md, 2.5rem);
+  --cds-layout-size-height: var(--cds-layout-size-height-context);
+}
+
+.cds--layout--size-lg {
+  --cds-layout-size-height-context: var(--cds-layout-size-height-lg, 3rem);
+  --cds-layout-size-height: var(--cds-layout-size-height-context);
+}
+
+.cds--layout--size-xl {
+  --cds-layout-size-height-context: var(--cds-layout-size-height-xl, 4rem);
+  --cds-layout-size-height: var(--cds-layout-size-height-context);
+}
+
+.cds--layout--size-2xl {
+  --cds-layout-size-height-context: var(--cds-layout-size-height-2xl, 5rem);
+  --cds-layout-size-height: var(--cds-layout-size-height-context);
+}
+
+.cds--layout--size-xs {
+  --cds-layout-size-icon-gap-context: var(--cds-layout-size-icon-gap-xs, 0.25rem);
+  --cds-layout-size-icon-gap: var(--cds-layout-size-icon-gap-context);
+}
+
+.cds--layout--size-sm {
+  --cds-layout-size-icon-gap-context: var(--cds-layout-size-icon-gap-sm, 0.5rem);
+  --cds-layout-size-icon-gap: var(--cds-layout-size-icon-gap-context);
+}
+
+.cds--layout--size-md {
+  --cds-layout-size-icon-gap-context: var(--cds-layout-size-icon-gap-md, 0.5rem);
+  --cds-layout-size-icon-gap: var(--cds-layout-size-icon-gap-context);
+}
+
+.cds--layout--size-lg {
+  --cds-layout-size-icon-gap-context: var(--cds-layout-size-icon-gap-lg, 0.75rem);
+  --cds-layout-size-icon-gap: var(--cds-layout-size-icon-gap-context);
+}
+
+.cds--layout--size-xl {
+  --cds-layout-size-icon-gap-context: var(--cds-layout-size-icon-gap-xl, 0.75rem);
+  --cds-layout-size-icon-gap: var(--cds-layout-size-icon-gap-context);
+}
+
+.cds--layout--size-2xl {
+  --cds-layout-size-icon-gap-context: var(--cds-layout-size-icon-gap-2xl, 0.75rem);
+  --cds-layout-size-icon-gap: var(--cds-layout-size-icon-gap-context);
+}
+
+.cds--layout-constraint--size__default-xs {
+  --cds-layout-size-height: var(--cds-layout-size-height-context, var(--cds-layout-size-height-xs, 1.5rem));
+}
+
+.cds--layout-constraint--size__min-xs {
+  --cds-layout-size-height-min: var(--cds-layout-size-height-xs, 1.5rem);
+}
+
+.cds--layout-constraint--size__max-xs {
+  --cds-layout-size-height-max: var(--cds-layout-size-height-xs, 1.5rem);
+}
+
+.cds--layout-constraint--size__default-sm {
+  --cds-layout-size-height: var(--cds-layout-size-height-context, var(--cds-layout-size-height-sm, 2rem));
+}
+
+.cds--layout-constraint--size__min-sm {
+  --cds-layout-size-height-min: var(--cds-layout-size-height-sm, 2rem);
+}
+
+.cds--layout-constraint--size__max-sm {
+  --cds-layout-size-height-max: var(--cds-layout-size-height-sm, 2rem);
+}
+
+.cds--layout-constraint--size__default-md {
+  --cds-layout-size-height: var(--cds-layout-size-height-context, var(--cds-layout-size-height-md, 2.5rem));
+}
+
+.cds--layout-constraint--size__min-md {
+  --cds-layout-size-height-min: var(--cds-layout-size-height-md, 2.5rem);
+}
+
+.cds--layout-constraint--size__max-md {
+  --cds-layout-size-height-max: var(--cds-layout-size-height-md, 2.5rem);
+}
+
+.cds--layout-constraint--size__default-lg {
+  --cds-layout-size-height: var(--cds-layout-size-height-context, var(--cds-layout-size-height-lg, 3rem));
+}
+
+.cds--layout-constraint--size__min-lg {
+  --cds-layout-size-height-min: var(--cds-layout-size-height-lg, 3rem);
+}
+
+.cds--layout-constraint--size__max-lg {
+  --cds-layout-size-height-max: var(--cds-layout-size-height-lg, 3rem);
+}
+
+.cds--layout-constraint--size__default-xl {
+  --cds-layout-size-height: var(--cds-layout-size-height-context, var(--cds-layout-size-height-xl, 4rem));
+}
+
+.cds--layout-constraint--size__min-xl {
+  --cds-layout-size-height-min: var(--cds-layout-size-height-xl, 4rem);
+}
+
+.cds--layout-constraint--size__max-xl {
+  --cds-layout-size-height-max: var(--cds-layout-size-height-xl, 4rem);
+}
+
+.cds--layout-constraint--size__default-2xl {
+  --cds-layout-size-height: var(--cds-layout-size-height-context, var(--cds-layout-size-height-2xl, 5rem));
+}
+
+.cds--layout-constraint--size__min-2xl {
+  --cds-layout-size-height-min: var(--cds-layout-size-height-2xl, 5rem);
+}
+
+.cds--layout-constraint--size__max-2xl {
+  --cds-layout-size-height-max: var(--cds-layout-size-height-2xl, 5rem);
+}
+
+.cds--layout-constraint--size__default-xs {
+  --cds-layout-size-icon-gap: var(--cds-layout-size-icon-gap-context, var(--cds-layout-size-icon-gap-xs, 0.25rem));
+}
+
+.cds--layout-constraint--size__min-xs {
+  --cds-layout-size-icon-gap-min: var(--cds-layout-size-icon-gap-xs, 0.25rem);
+}
+
+.cds--layout-constraint--size__max-xs {
+  --cds-layout-size-icon-gap-max: var(--cds-layout-size-icon-gap-xs, 0.25rem);
+}
+
+.cds--layout-constraint--size__default-sm {
+  --cds-layout-size-icon-gap: var(--cds-layout-size-icon-gap-context, var(--cds-layout-size-icon-gap-sm, 0.5rem));
+}
+
+.cds--layout-constraint--size__min-sm {
+  --cds-layout-size-icon-gap-min: var(--cds-layout-size-icon-gap-sm, 0.5rem);
+}
+
+.cds--layout-constraint--size__max-sm {
+  --cds-layout-size-icon-gap-max: var(--cds-layout-size-icon-gap-sm, 0.5rem);
+}
+
+.cds--layout-constraint--size__default-md {
+  --cds-layout-size-icon-gap: var(--cds-layout-size-icon-gap-context, var(--cds-layout-size-icon-gap-md, 0.5rem));
+}
+
+.cds--layout-constraint--size__min-md {
+  --cds-layout-size-icon-gap-min: var(--cds-layout-size-icon-gap-md, 0.5rem);
+}
+
+.cds--layout-constraint--size__max-md {
+  --cds-layout-size-icon-gap-max: var(--cds-layout-size-icon-gap-md, 0.5rem);
+}
+
+.cds--layout-constraint--size__default-lg {
+  --cds-layout-size-icon-gap: var(--cds-layout-size-icon-gap-context, var(--cds-layout-size-icon-gap-lg, 0.75rem));
+}
+
+.cds--layout-constraint--size__min-lg {
+  --cds-layout-size-icon-gap-min: var(--cds-layout-size-icon-gap-lg, 0.75rem);
+}
+
+.cds--layout-constraint--size__max-lg {
+  --cds-layout-size-icon-gap-max: var(--cds-layout-size-icon-gap-lg, 0.75rem);
+}
+
+.cds--layout-constraint--size__default-xl {
+  --cds-layout-size-icon-gap: var(--cds-layout-size-icon-gap-context, var(--cds-layout-size-icon-gap-xl, 0.75rem));
+}
+
+.cds--layout-constraint--size__min-xl {
+  --cds-layout-size-icon-gap-min: var(--cds-layout-size-icon-gap-xl, 0.75rem);
+}
+
+.cds--layout-constraint--size__max-xl {
+  --cds-layout-size-icon-gap-max: var(--cds-layout-size-icon-gap-xl, 0.75rem);
+}
+
+.cds--layout-constraint--size__default-2xl {
+  --cds-layout-size-icon-gap: var(--cds-layout-size-icon-gap-context, var(--cds-layout-size-icon-gap-2xl, 0.75rem));
+}
+
+.cds--layout-constraint--size__min-2xl {
+  --cds-layout-size-icon-gap-min: var(--cds-layout-size-icon-gap-2xl, 0.75rem);
+}
+
+.cds--layout-constraint--size__max-2xl {
+  --cds-layout-size-icon-gap-max: var(--cds-layout-size-icon-gap-2xl, 0.75rem);
+}
+
+.cds--layout--density-condensed {
+  --cds-layout-density-padding-inline-context: var(--cds-layout-density-padding-inline-condensed, 0.5rem);
+  --cds-layout-density-padding-inline: var(--cds-layout-density-padding-inline-context);
+}
+
+.cds--layout--density-normal {
+  --cds-layout-density-padding-inline-context: var(--cds-layout-density-padding-inline-normal, 1rem);
+  --cds-layout-density-padding-inline: var(--cds-layout-density-padding-inline-context);
+}
+
+.cds--layout-constraint--density__default-condensed {
+  --cds-layout-density-padding-inline: var(--cds-layout-density-padding-inline-context, var(--cds-layout-density-padding-inline-condensed, 0.5rem));
+}
+
+.cds--layout-constraint--density__min-condensed {
+  --cds-layout-density-padding-inline-min: var(--cds-layout-density-padding-inline-condensed, 0.5rem);
+}
+
+.cds--layout-constraint--density__max-condensed {
+  --cds-layout-density-padding-inline-max: var(--cds-layout-density-padding-inline-condensed, 0.5rem);
+}
+
+.cds--layout-constraint--density__default-normal {
+  --cds-layout-density-padding-inline: var(--cds-layout-density-padding-inline-context, var(--cds-layout-density-padding-inline-normal, 1rem));
+}
+
+.cds--layout-constraint--density__min-normal {
+  --cds-layout-density-padding-inline-min: var(--cds-layout-density-padding-inline-normal, 1rem);
+}
+
+.cds--layout-constraint--density__max-normal {
+  --cds-layout-density-padding-inline-max: var(--cds-layout-density-padding-inline-normal, 1rem);
+}
+
+:root {
+  --cds-layout-size-height-xs: 1.5rem;
+  --cds-layout-size-height-sm: 2rem;
+  --cds-layout-size-height-md: 2.5rem;
+  --cds-layout-size-height-lg: 3rem;
+  --cds-layout-size-height-xl: 4rem;
+  --cds-layout-size-height-2xl: 5rem;
+  --cds-layout-size-height-min: 0px;
+  --cds-layout-size-height-max: 999999999px;
+  --cds-layout-size-icon-gap-xs: 0.25rem;
+  --cds-layout-size-icon-gap-sm: 0.5rem;
+  --cds-layout-size-icon-gap-md: 0.5rem;
+  --cds-layout-size-icon-gap-lg: 0.75rem;
+  --cds-layout-size-icon-gap-xl: 0.75rem;
+  --cds-layout-size-icon-gap-2xl: 0.75rem;
+  --cds-layout-size-icon-gap-min: 0px;
+  --cds-layout-size-icon-gap-max: 999999999px;
+  --cds-layout-density-padding-inline-condensed: 0.5rem;
+  --cds-layout-density-padding-inline-normal: 1rem;
+  --cds-layout-density-padding-inline-min: 0px;
+  --cds-layout-density-padding-inline-max: 999999999px;
+}
+
 .cds--grid {
   margin-inline: auto;
   max-inline-size: 99rem;
