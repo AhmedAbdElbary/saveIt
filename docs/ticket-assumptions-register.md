@@ -186,6 +186,31 @@ Status: **Approved requirement**, not a new unresolved assumption.
   text/identity approval and invalid TA-015 feasibility assumption remain intact.
   Guide synchronization was confirmed in the 2026-12-15 readiness review.
 
+## TA-009 contract and approval evidence
+
+Owner: [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5);
+affected tickets: [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10),
+[P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34).
+
+- Approval evidence: On 2026-12-22, during review of
+  [PR #71](https://github.com/AhmedAbdElbary/saveIt/pull/71), the user was shown
+  D1-D6 and selected "Approve D1–D6 and record it in the register (Recommended)".
+- D1, evaluation unit: one placement evaluation or one full-plan validation costs
+  one evaluation, in both seed generation and local search. Demand expansion,
+  candidate selection, pass/move starts, and the final re-stamp of an
+  already-validated incumbent cost none.
+- D2, move order: first improving move, then restart. Relocation to an existing
+  bar is tried first; relocation to a new bar and splits follow, only for
+  `WasteThenBars`.
+- D3, checkpoints: check for a stop before each unit of work. At one checkpoint,
+  `Cancelled` precedes `TimedOut`, which precedes `WorkBudgetExhausted`; the first
+  stop latches. This is the solver's local ordering only. QD-027 still governs
+  durable interruptions: the first durably recorded one wins.
+- D4, clock: elapsed time comes from an injectable `TimeProvider`.
+- D5, identity: `BoundedLocalSearch1D`, version `1.0.0`.
+- D6, result invariants: result and plan metadata must match, evaluations stay
+  within the work budget, and optimality is never claimed.
+
 ## TA-012 contract and approval evidence
 
 Owner: [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12);
@@ -455,7 +480,8 @@ readiness review. They specify contracts, not evidence of implementation.
 - TA-008, [#10](https://github.com/AhmedAbdElbary/saveIt/issues/10) and
   [#5](https://github.com/AhmedAbdElbary/saveIt/issues/5): the small optimizer
   interface and in-house implementation belong in Application, accessible to
-  UnitTests under TA-003. Domain owns the cutting rules. TA-009 remains open.
+  UnitTests under TA-003. Domain owns the cutting rules. TA-009 was
+  approved separately on 2026-12-22.
 - TA-007, [#4](https://github.com/AhmedAbdElbary/saveIt/issues/4): immutable
   ordered used bars and placements, identified by ordinal line ID and zero-based
   instance index. Replay through `CuttingBar`; reject missing/duplicate instances
@@ -514,7 +540,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-006 | [P1-03 / #6](https://github.com/AhmedAbdElbary/saveIt/issues/6); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11) | Identifier/text grammar, casing/whitespace handling, Unicode counting, and validator structure require explicit decisions beyond maximum lengths. | Approved | The 2026-11-04 user conversation approves names/IDs, Unicode code-point limits, base-validator variations, and folder structure. See [TA-006 contract and evidence](#ta-006-contract-and-approval-evidence). This does not approve HTTP error vocabulary or additional control-character filtering. |
 | TA-007 | [P1-05 / #4](https://github.com/AhmedAbdElbary/saveIt/issues/4); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5), [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20) | Allocation identity, tie behavior and raw versus committed evidence need one coordinated contract. | Approved | [User decisions](#execution-clarifications-approved-2026-12-15); preserve both reasons when cancellation overrides completion. |
 | TA-008 | [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10); [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5), [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3) | Optimizer placement must permit focused UnitTests without new project references. | Approved | [User decision](#execution-clarifications-approved-2026-12-15): Application interface and implementation. |
-| TA-009 | [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34) | Candidate-evaluation counting, seed accounting, move enumeration, and cancellation checkpoints are completely specified by the numeric budget. | Pending approval | Approve the deterministic work unit/order/checkpoint schedule; define testable exhaustion before and after a complete incumbent. |
+| TA-009 | [P1-07 / #5](https://github.com/AhmedAbdElbary/saveIt/issues/5); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34) | Candidate-evaluation counting, seed accounting, move enumeration, and cancellation checkpoints are completely specified by the numeric budget. | Approved | User approved D1-D6 on 2026-12-22. See [TA-009 contract and approval evidence](#ta-009-contract-and-approval-evidence). |
 | TA-010 | [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11); [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24) | Paging cursors/defaults/caps, exact response envelopes, key limits, and machine-error vocabulary are fully frozen. | Approved | User approved the TA-010 API specification on 2026-12-16 at 11:52 UTC for [#11](https://github.com/AhmedAbdElbary/saveIt/issues/11). See [TA-010 contract and approval evidence](#ta-010-contract-and-approval-evidence). Does not approve portable JSON schema (TA-020). |
 | TA-011 | [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19) | Job/attempt/usage mappings can be implemented before their underlying state/evidence contracts exist. | Invalid assumption | Correct contract ownership/dependencies or defer those mappings to their owner; demonstrate compiling interfaces without invented sibling types. |
 | TA-012 | [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12); [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20), [P1-16 / #15](https://github.com/AhmedAbdElbary/saveIt/issues/15), [P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24) | Retry-pending and claimed-but-not-started jobs need no explicit representation/convergence rule. | Approved | User approved the TA-012 lifecycle specification on 2026-12-16 at 11:17 UTC for [#12](https://github.com/AhmedAbdElbary/saveIt/issues/12). See [TA-012 contract and approval evidence](#ta-012-contract-and-approval-evidence). |

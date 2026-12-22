@@ -387,8 +387,6 @@ The walkthrough settled architecture and scope, not every operational default.
 The following remain explicit implementation-design tasks, to be resolved before
 their dependent acceptance gate:
 
-- TA-009: counting, move order, checkpoints and version within the approved
-  two-seed relocation/split heuristic. See [configured limits](limits-and-business-impact.md).
 - TA-010/012/013/016: remaining API envelopes, paging, keys, errors, lifecycle
   evidence, storage layout and transaction predicates.
 - TA-017/018: coverage and expiry of the separate 5-second validation/finalization
@@ -396,6 +394,11 @@ their dependent acceptance gate:
 - P1-19 and TA-021: separate portable file schema, migration and UI transfer.
 - TA-023/024/026/027/029/030: preview geometry, Carbon presentation, browser
   polling, font/layout verification and report bounds.
+
+TA-009 (counting, move order, checkpoints and version within the approved
+two-seed relocation/split heuristic) was resolved on 2026-12-22. See its
+[contract and approval evidence](ticket-assumptions-register.md#ta-009-contract-and-approval-evidence)
+and the [configured limits](limits-and-business-impact.md).
 
 These are not permission to silently change the agreed behaviors. Bring back
 material behavioral or scope tradeoffs for a decision.

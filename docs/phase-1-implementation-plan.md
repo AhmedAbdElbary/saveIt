@@ -425,8 +425,8 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   expanded-piece identity survives allocations.
 - Review: no optimizer execution in Domain entities or browser, arbitrary
   iteration order, or exact solver. Provide iteration/checkpoint seams for the
-  P1-07 budget controller; do not claim its complete work-budget policy exists yet.
-- Coordinate seed accounting with TA-009 before depending on a counting rule.
+  P1-07 budget controller, which owns the complete work-budget policy.
+- Seed accounting follows the counting rule approved in TA-009 (2026-12-22).
 
 ### P1-07 - Add bounded improving search and truthful termination metadata
 
@@ -440,9 +440,10 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   exhaustion/status rules match the baseline; no false optimality claim.
 - Review: sorting/validation loops also observe interruption; no hidden randomness,
   exact solver, indefinite retry, or discarded complete incumbent.
-- Scoped decisions: exact move enumeration/checkpoint algorithm and version ID.
-  Specify seed/placement evaluation counting and how a stricter requested budget
-  can expire before a complete seed; test no-plan failure without an exact solver.
+- Approved TA-009 (2026-12-22): evaluation counting, move order, checkpoints and
+  version ID. See the [contract and evidence](ticket-assumptions-register.md#ta-009-contract-and-approval-evidence).
+  A stricter requested budget can expire before a complete seed; test no-plan
+  failure without an exact solver.
 
 ### P1-08 - Freeze and implement API DTOs, mappings, and request fingerprints
 
@@ -1003,7 +1004,7 @@ accepted revision is included, then check the direct inputs and relevant TA
 records. Investigate missing choices before coding; stop affected work on
 missing approval, contract drift or unavailable artifacts. No production stubs.
 Resolve shared decisions before their first consumer, not by waiting for a
-successor implementation: seed counting (TA-009), SQL predicates (TA-016),
+successor implementation: seed counting (TA-009, approved), SQL predicates (TA-016),
 budget expiry (TA-017), and preview DTO conventions (TA-023).
 
 - Base CI/solution/package files belong to P1-01; Carbon package/asset setup to
