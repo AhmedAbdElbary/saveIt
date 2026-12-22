@@ -282,6 +282,16 @@ public sealed class KestrelWebHostFixture : IAsyncLifetime
         private int _disabledButtonClickCount;
         private bool _notificationVisible = true;
         private int _notificationDismissCount;
+        private bool _isInteractive;
+
+        protected override void OnAfterRender(bool firstRender)
+        {
+            if (firstRender && !_isInteractive)
+            {
+                _isInteractive = true;
+                StateHasChanged();
+            }
+        }
 
         protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
         {
@@ -384,6 +394,7 @@ public sealed class KestrelWebHostFixture : IAsyncLifetime
 
                 contentBuilder.OpenElement(90, "dl");
                 contentBuilder.AddAttribute(91, "id", "harness-state");
+                contentBuilder.AddAttribute(97, "data-interactive", _isInteractive ? "true" : "false");
                 foreach (var (id, value) in new (string Id, string Value)[]
                 {
                     ("input-mode-value", _inputModeValue ?? string.Empty),
@@ -563,19 +574,41 @@ public sealed class KestrelWebHostFixture : IAsyncLifetime
                 contentBuilder.CloseComponent();
 
                 contentBuilder.OpenComponent<CarbonButton>(60);
-                contentBuilder.AddAttribute(61, nameof(CarbonButton.Kind), CarbonButton.CarbonButtonKind.Primary);
-                contentBuilder.AddAttribute(62, nameof(CarbonButton.ChildContent), (RenderFragment)(buttonBuilder =>
+                contentBuilder.AddAttribute(61, "id", "sample-btn-md");
+                contentBuilder.AddAttribute(62, nameof(CarbonButton.Kind), CarbonButton.CarbonButtonKind.Primary);
+                contentBuilder.AddAttribute(63, nameof(CarbonButton.Size), CarbonButton.CarbonButtonSize.Medium);
+                contentBuilder.AddAttribute(64, nameof(CarbonButton.ChildContent), (RenderFragment)(buttonBuilder =>
                 {
-                    buttonBuilder.AddContent(63, "Primary action");
+                    buttonBuilder.AddContent(65, "Primary action");
                 }));
                 contentBuilder.CloseComponent();
 
                 contentBuilder.OpenComponent<CarbonButton>(70);
-                contentBuilder.AddAttribute(71, nameof(CarbonButton.Kind), CarbonButton.CarbonButtonKind.Secondary);
-                contentBuilder.AddAttribute(72, nameof(CarbonButton.Disabled), true);
-                contentBuilder.AddAttribute(73, nameof(CarbonButton.ChildContent), (RenderFragment)(buttonBuilder =>
+                contentBuilder.AddAttribute(71, "id", "sample-btn-sm");
+                contentBuilder.AddAttribute(72, nameof(CarbonButton.Kind), CarbonButton.CarbonButtonKind.Secondary);
+                contentBuilder.AddAttribute(73, nameof(CarbonButton.Size), CarbonButton.CarbonButtonSize.Small);
+                contentBuilder.AddAttribute(74, nameof(CarbonButton.ChildContent), (RenderFragment)(buttonBuilder =>
                 {
-                    buttonBuilder.AddContent(74, "Disabled action");
+                    buttonBuilder.AddContent(75, "Small action");
+                }));
+                contentBuilder.CloseComponent();
+
+                contentBuilder.OpenComponent<CarbonButton>(80);
+                contentBuilder.AddAttribute(81, "id", "sample-btn-lg");
+                contentBuilder.AddAttribute(82, nameof(CarbonButton.Kind), CarbonButton.CarbonButtonKind.Tertiary);
+                contentBuilder.AddAttribute(83, nameof(CarbonButton.Size), CarbonButton.CarbonButtonSize.Large);
+                contentBuilder.AddAttribute(84, nameof(CarbonButton.ChildContent), (RenderFragment)(buttonBuilder =>
+                {
+                    buttonBuilder.AddContent(85, "Large action");
+                }));
+                contentBuilder.CloseComponent();
+
+                contentBuilder.OpenComponent<CarbonButton>(90);
+                contentBuilder.AddAttribute(91, nameof(CarbonButton.Kind), CarbonButton.CarbonButtonKind.Secondary);
+                contentBuilder.AddAttribute(92, nameof(CarbonButton.Disabled), true);
+                contentBuilder.AddAttribute(93, nameof(CarbonButton.ChildContent), (RenderFragment)(buttonBuilder =>
+                {
+                    buttonBuilder.AddContent(94, "Disabled action");
                 }));
                 contentBuilder.CloseComponent();
 

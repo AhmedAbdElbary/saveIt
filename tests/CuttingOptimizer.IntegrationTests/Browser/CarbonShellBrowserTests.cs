@@ -76,6 +76,36 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
     }
 
     [Fact]
+    public async Task Web_not_found_double_slash_path_keeps_skip_link_same_origin_and_on_page()
+    {
+        await using var context = await _fixture.Browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 800 }
+        });
+        var page = await context.NewPageAsync();
+        var tracker = AttachRequestAndErrorTracking(page, _fixture.WebBaseUrl, allowedDocumentStatus: 404);
+
+        var response = await page.GotoAsync($"{_fixture.WebBaseUrl}//evil.example/x", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.NetworkIdle
+        });
+
+        Assert.NotNull(response);
+        Assert.Equal(404, response.Status);
+
+        var resolvedHref = await page.EvaluateAsync<string>(
+            "() => new URL(document.querySelector('.cds--skip-to-content').getAttribute('href'), window.location.href).href");
+        var pageOrigin = new Uri(page.Url).GetLeftPart(UriPartial.Authority);
+        var resolvedUri = new Uri(resolvedHref);
+
+        Assert.Equal(pageOrigin, resolvedUri.GetLeftPart(UriPartial.Authority));
+        Assert.Equal("#main-content", resolvedUri.Fragment);
+
+        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: false);
+        tracker.AssertClean();
+    }
+
+    [Fact]
     public async Task Controls_harness_subpath_skip_link_preserves_base_path_and_query_string()
     {
         await using var context = await _fixture.Browser.NewContextAsync(new BrowserNewContextOptions
@@ -205,6 +235,12 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
         Assert.NotNull(response);
         Assert.Equal(200, response.Status);
 
+        await page.Locator("#harness-state[data-interactive='true']").WaitForAsync(new LocatorWaitForOptions
+        {
+            State = WaitForSelectorState.Attached,
+            Timeout = 5000
+        });
+
         var inputModeField = page.Locator("#input-mode-input");
         await inputModeField.FocusAsync();
         await ExpectStateAsync(page, "state-input-mode-focus-count", "1");
@@ -270,17 +306,23 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
             () => {
                 const textInput = document.getElementById('sample-text-input');
                 const selectInput = document.getElementById('sample-select');
-                const primaryButton = document.querySelector('.cds--btn--primary.cds--btn--md');
+                const buttonSm = document.getElementById('sample-btn-sm');
+                const buttonMd = document.getElementById('sample-btn-md');
+                const buttonLg = document.getElementById('sample-btn-lg');
                 const textStyle = window.getComputedStyle(textInput);
                 const selectStyle = window.getComputedStyle(selectInput);
-                const buttonStyle = window.getComputedStyle(primaryButton);
+                const buttonSmStyle = window.getComputedStyle(buttonSm);
+                const buttonMdStyle = window.getComputedStyle(buttonMd);
+                const buttonLgStyle = window.getComputedStyle(buttonLg);
                 return {
                     textHeight: parseFloat(textStyle.height),
                     textPaddingInlineStart: parseFloat(textStyle.paddingInlineStart),
                     selectHeight: parseFloat(selectStyle.height),
                     selectPaddingInlineStart: parseFloat(selectStyle.paddingInlineStart),
-                    buttonMinHeight: parseFloat(buttonStyle.minHeight),
-                    buttonPaddingInlineStart: parseFloat(buttonStyle.paddingInlineStart),
+                    buttonSmallMinHeight: parseFloat(buttonSmStyle.minHeight),
+                    buttonMediumMinHeight: parseFloat(buttonMdStyle.minHeight),
+                    buttonLargeMinHeight: parseFloat(buttonLgStyle.minHeight),
+                    buttonMediumPaddingInlineStart: parseFloat(buttonMdStyle.paddingInlineStart),
                     rootFontSize: parseFloat(window.getComputedStyle(document.documentElement).fontSize)
                 };
             }
@@ -288,18 +330,21 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
 
         // Carbon layout tokens at root font size (16px default):
         // - text-input and select default to size.height.md (2.5rem = 40px) and density.padding-inline.normal (1rem = 16px).
-        // - .cds--btn defaults to size.height.lg (3rem = 48px) and calc(density.padding-inline.normal - 0.0625rem) = 15px.
+        // - buttons map Small/Medium/Large via cds--layout--size-sm/md/lg to 2rem/2.5rem/3rem (32px/40px/48px).
         var rootFontSize = dimensions["rootFontSize"];
-        var expectedFieldHeight = 2.5 * rootFontSize;
-        var expectedButtonHeight = 3.0 * rootFontSize;
+        var expectedSmallHeight = 2.0 * rootFontSize;
+        var expectedMediumHeight = 2.5 * rootFontSize;
+        var expectedLargeHeight = 3.0 * rootFontSize;
         var expectedPaddingInline = 1.0 * rootFontSize;
 
-        Assert.Equal(expectedFieldHeight, dimensions["textHeight"], precision: 1);
+        Assert.Equal(expectedMediumHeight, dimensions["textHeight"], precision: 1);
         Assert.Equal(expectedPaddingInline, dimensions["textPaddingInlineStart"], precision: 1);
-        Assert.Equal(expectedFieldHeight, dimensions["selectHeight"], precision: 1);
+        Assert.Equal(expectedMediumHeight, dimensions["selectHeight"], precision: 1);
         Assert.Equal(expectedPaddingInline, dimensions["selectPaddingInlineStart"], precision: 1);
-        Assert.Equal(expectedButtonHeight, dimensions["buttonMinHeight"], precision: 1);
-        Assert.Equal(expectedPaddingInline - 1.0, dimensions["buttonPaddingInlineStart"], precision: 1);
+        Assert.Equal(expectedSmallHeight, dimensions["buttonSmallMinHeight"], precision: 1);
+        Assert.Equal(expectedMediumHeight, dimensions["buttonMediumMinHeight"], precision: 1);
+        Assert.Equal(expectedLargeHeight, dimensions["buttonLargeMinHeight"], precision: 1);
+        Assert.Equal(expectedPaddingInline - 1.0, dimensions["buttonMediumPaddingInlineStart"], precision: 1);
     }
 
     private static async Task AssertSkipLinkActivationAsync(IPage page, bool requireFirstTabStop)
