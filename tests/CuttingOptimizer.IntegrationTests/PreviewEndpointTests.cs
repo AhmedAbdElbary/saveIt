@@ -5,8 +5,10 @@ using CuttingOptimizer.Application.Preview;
 using CuttingOptimizer.Shared.Contracts.V1;
 using CuttingOptimizer.Web.Contracts.V1;
 using CuttingOptimizer.Web.Http;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -360,6 +362,60 @@ public class PreviewEndpointTests
         var budgetProblem = await ReadProblemAsync(budgetResp);
         AssertProblemEnvelope(budgetProblem, 400, ApiContractConstants.ErrorCodes.ValidationFailed);
         Assert.Contains(budgetProblem.Errors, static e => e.Field == "settings.requestedLimits.candidateEvaluations");
+    }
+
+    [Fact]
+    public async Task Post_preview_route_runs_without_trusted_owner_context_registered()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddPreviewEvaluation();
+
+        await using var app = builder.Build();
+        app.UseApiV1Boundary();
+        app.MapPreviewEndpoints();
+        await app.StartAsync();
+
+        var isService = app.Services.GetRequiredService<IServiceProviderIsService>();
+        Assert.False(isService.IsService(typeof(TrustedOwnerContext)));
+        Assert.False(isService.IsService(typeof(ApiBoundaryValidation)));
+        Assert.False(isService.IsService(typeof(ApiV1EndpointBinding)));
+        Assert.False(isService.IsService(typeof(CuttingOptimizer.Application.Jobs.IJobSubmissionPort)));
+        Assert.False(isService.IsService(typeof(CuttingOptimizer.Application.Jobs.IJobExecutionLeasePort)));
+        Assert.False(isService.IsService(typeof(CuttingOptimizer.Application.Jobs.IJobFinalizationPort)));
+        Assert.False(isService.IsService(typeof(CuttingOptimizer.Application.Jobs.IJobCancellationPort)));
+        Assert.False(isService.IsService(typeof(CuttingOptimizer.Application.Jobs.IJobRecoveryPort)));
+        Assert.False(isService.IsService(typeof(CuttingOptimizer.Application.Jobs.IJobQueryPort)));
+
+        using var client = app.GetTestClient();
+
+        var validJson = BuildPreviewJson(
+            inputRevision: 12,
+            unit: "mm",
+            stockLength: "100",
+            bladeWidth: "3",
+            kerfAccountingMode: "ActualCut",
+            minReusableRemnant: "10",
+            demandJson: """[{ "lineId": "A", "length": "40", "quantity": 1 }]""");
+        using var okResp = await client.SendAsync(CreatePostJson(validJson));
+        Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
+        var preview = DeserializePreview(await okResp.Content.ReadAsStringAsync());
+        Assert.Equal(12, preview.InputRevision);
+        Assert.Equal("Feasible", preview.EvaluationStatus);
+
+        var overBytes = Encoding.UTF8.GetBytes(validJson + new string(' ', ApiContractConstants.MaxRequestBodyBytes - Encoding.UTF8.GetByteCount(validJson) + 1));
+        using var overReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/preview")
+        {
+            Content = new ByteArrayContent(overBytes)
+        };
+        overReq.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        using var overResp = await client.SendAsync(overReq);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, overResp.StatusCode);
+        AssertProblemEnvelope(await ReadProblemAsync(overResp), 413, ApiContractConstants.ErrorCodes.PayloadTooLarge);
+
+        using var malformedResp = await client.SendAsync(CreatePostJson("{invalid"));
+        Assert.Equal(HttpStatusCode.BadRequest, malformedResp.StatusCode);
+        AssertProblemEnvelope(await ReadProblemAsync(malformedResp), 400, ApiContractConstants.ErrorCodes.InvalidJson);
     }
 
     private static WebApplicationFactory<Program> CreateHost(Dictionary<string, string?>? configValues = null)

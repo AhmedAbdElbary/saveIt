@@ -34,10 +34,9 @@ public static class PreviewEndpoints
 
     private static async Task<IResult> HandlePreviewAsync(
         HttpContext context,
-        ApiV1EndpointBinding binding,
         PreviewEvaluator evaluator)
     {
-        var bodyResult = await binding.ReadJsonBodyAsync(context, context.RequestAborted);
+        var bodyResult = await ApiV1JsonBodyReader.ReadJsonBodyAsync(context, context.RequestAborted);
         if (!bodyResult.IsSuccess)
         {
             return ApiProblemDetailsMapper.ToHttpResult(bodyResult.Error!, context);
