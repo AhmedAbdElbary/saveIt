@@ -36,7 +36,7 @@ public sealed class PostgresFaultSeam
             ? $"Injected PostgreSQL connection fault at '{checkpoint}'."
             : message;
 
-        EnqueueFault(checkpoint, () => new NpgsqlException(errorMessage));
+        EnqueueFault(checkpoint, () => new NpgsqlException(errorMessage, new IOException(errorMessage)));
     }
 
     public void EnqueueFault(string checkpoint, Func<Exception> exceptionFactory)

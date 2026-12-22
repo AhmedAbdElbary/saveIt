@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Npgsql;
 using Testcontainers.PostgreSql;
 
@@ -110,22 +111,23 @@ public sealed class PostgreSqlContainerFixture : IAsyncLifetime
             }
         }
 
-        var password = Guid.NewGuid().ToString("N");
-        var builder = new PostgreSqlBuilder(_image)
-            .WithDatabase("postgres")
-            .WithUsername("postgres")
-            .WithPassword(password)
-            .WithCleanUp(true);
-
-        if (!string.IsNullOrWhiteSpace(_dockerEndpointOverride))
-        {
-            builder = builder.WithDockerEndpoint(_dockerEndpointOverride);
-        }
-
-        PostgreSqlContainer container = builder.Build();
+        PostgreSqlContainer? container = null;
 
         try
         {
+            var password = Guid.NewGuid().ToString("N");
+            var builder = new PostgreSqlBuilder(_image)
+                .WithDatabase("postgres")
+                .WithUsername("postgres")
+                .WithPassword(password)
+                .WithCleanUp(true);
+
+            if (!string.IsNullOrWhiteSpace(_dockerEndpointOverride))
+            {
+                builder = builder.WithDockerEndpoint(_dockerEndpointOverride);
+            }
+
+            container = builder.Build();
             await container.StartAsync(startupCts.Token).ConfigureAwait(false);
             var connectionString = container.GetConnectionString();
             var dataSource = NpgsqlDataSource.Create(connectionString);
@@ -146,7 +148,11 @@ public sealed class PostgreSqlContainerFixture : IAsyncLifetime
         }
         catch (Exception ex)
         {
-            await SafeDisposeContainerAsync(container).ConfigureAwait(false);
+            if (container is not null)
+            {
+                await SafeDisposeContainerAsync(container, _teardownTimeout).ConfigureAwait(false);
+            }
+
             throw CreateDockerUnavailableException(_image, ex);
         }
     }
@@ -183,6 +189,7 @@ public sealed class PostgreSqlContainerFixture : IAsyncLifetime
             return;
         }
 
+        var stopwatch = Stopwatch.StartNew();
         using var teardownCts = new CancellationTokenSource(_teardownTimeout);
         try
         {
@@ -190,7 +197,11 @@ public sealed class PostgreSqlContainerFixture : IAsyncLifetime
         }
         finally
         {
-            await container.DisposeAsync().ConfigureAwait(false);
+            var remainingBudget = _teardownTimeout - stopwatch.Elapsed;
+            var disposeTimeout = remainingBudget > TimeSpan.Zero
+                ? remainingBudget
+                : TimeSpan.FromMilliseconds(1);
+            await DisposeWithTimeoutAsync(container, disposeTimeout).ConfigureAwait(false);
         }
     }
 
@@ -208,6 +219,53 @@ public sealed class PostgreSqlContainerFixture : IAsyncLifetime
         };
 
         return builder.ConnectionString;
+    }
+
+    internal static async Task DisposeWithTimeoutAsync(IAsyncDisposable resource, TimeSpan timeout)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        if (timeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeout), "Teardown timeout must be positive.");
+        }
+
+        var disposeTask = resource.DisposeAsync().AsTask();
+        if (disposeTask.IsCompleted)
+        {
+            await disposeTask.ConfigureAwait(false);
+            return;
+        }
+
+        // Observe late faults if the background dispose outlives the timeout so no UnobservedTaskException escapes.
+        _ = disposeTask.ContinueWith(
+            static task => { _ = task.Exception; },
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        using var timeoutCts = new CancellationTokenSource();
+        var delayTask = Task.Delay(timeout, timeoutCts.Token);
+        var completed = await Task.WhenAny(disposeTask, delayTask).ConfigureAwait(false);
+        if (completed == disposeTask)
+        {
+            await timeoutCts.CancelAsync().ConfigureAwait(false);
+            await disposeTask.ConfigureAwait(false);
+            return;
+        }
+
+        throw new TimeoutException($"Resource disposal exceeded bounded timeout of {timeout}.");
+    }
+
+    internal static async Task SafeDisposeContainerAsync(IAsyncDisposable container, TimeSpan timeout)
+    {
+        try
+        {
+            await DisposeWithTimeoutAsync(container, timeout).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Preserve the original startup failure while bounding cleanup wait.
+        }
     }
 
     private static async Task VerifyPostgreSql18Async(NpgsqlDataSource dataSource, CancellationToken cancellationToken)
@@ -232,18 +290,6 @@ public sealed class PostgreSqlContainerFixture : IAsyncLifetime
             "Docker Engine / Docker Desktop must be running and reachable; PostgreSQL integration tests never skip silently. " +
             "See docs/development.md for local setup.",
             innerException);
-    }
-
-    private static async Task SafeDisposeContainerAsync(PostgreSqlContainer container)
-    {
-        try
-        {
-            await container.DisposeAsync().ConfigureAwait(false);
-        }
-        catch
-        {
-            // Preserve the original startup failure while attempting cleanup.
-        }
     }
 
     private (string ConnectionString, NpgsqlDataSource DataSource) EnsureStarted()

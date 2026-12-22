@@ -255,12 +255,14 @@ public sealed class PostgreSqlFixtureTests
         Assert.Equal(PostgresErrorCodes.SerializationFailure, firstError.SqlState);
         Assert.True(firstError.IsTransient);
 
-        await Assert.ThrowsAsync<NpgsqlException>(() =>
+        var connectionError = await Assert.ThrowsAsync<NpgsqlException>(() =>
             faultSeam.ExecuteAsync(checkpoint, async ct =>
             {
                 await using var connection = await db.OpenConnectionAsync(ct);
                 return 1;
             }));
+        Assert.True(connectionError.IsTransient);
+        Assert.IsType<IOException>(connectionError.InnerException);
 
         Assert.Equal(0, faultSeam.PendingFaultCount(checkpoint));
 
@@ -305,6 +307,66 @@ public sealed class PostgreSqlFixtureTests
         Assert.NotNull(endpointException.InnerException);
     }
 
+    [Fact]
+    public async Task Malformed_docker_endpoint_in_builder_throws_explicit_invalid_operation_exception()
+    {
+        var malformedEndpointFixture = new PostgreSqlContainerFixture(
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(5),
+            dockerEndpointOverride: "not a valid docker endpoint uri");
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => malformedEndpointFixture.InitializeAsync());
+        Assert.Contains("PostgreSQL 18", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("docs/development.md", exception.Message, StringComparison.Ordinal);
+        Assert.NotNull(exception.InnerException);
+    }
+
+    [Fact]
+    public async Task Container_disposal_helpers_bound_stalled_disposal_and_observe_late_faults()
+    {
+        var releaseStall = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stalledResource = new StalledAsyncDisposable(releaseStall.Task);
+
+        var disposeTask = PostgreSqlContainerFixture.DisposeWithTimeoutAsync(
+            stalledResource,
+            TimeSpan.FromMilliseconds(50));
+        var completed = await Task.WhenAny(disposeTask, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(disposeTask, completed);
+        await Assert.ThrowsAsync<TimeoutException>(() => disposeTask);
+
+        // SafeDisposeContainerAsync swallows the timeout/fault so original startup exceptions are preserved.
+        var swallowTask = PostgreSqlContainerFixture.SafeDisposeContainerAsync(
+            stalledResource,
+            TimeSpan.FromMilliseconds(50));
+        var swallowCompleted = await Task.WhenAny(swallowTask, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(swallowTask, swallowCompleted);
+        await swallowTask;
+
+        var unobservedRaised = false;
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs args)
+        {
+            unobservedRaised = true;
+            args.SetObserved();
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            releaseStall.SetException(new InvalidOperationException("Late disposal fault after timeout."));
+            await Task.Delay(50);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.False(unobservedRaised);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+    }
+
     private static async Task ExecuteNonQueryAsync(NpgsqlConnection connection, string sql)
     {
         await using var command = connection.CreateCommand();
@@ -317,5 +379,20 @@ public sealed class PostgreSqlFixtureTests
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         return Convert.ToString(await command.ExecuteScalarAsync());
+    }
+
+    private sealed class StalledAsyncDisposable : IAsyncDisposable
+    {
+        private readonly Task _waitTask;
+
+        public StalledAsyncDisposable(Task waitTask)
+        {
+            _waitTask = waitTask;
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            return new ValueTask(_waitTask);
+        }
     }
 }

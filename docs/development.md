@@ -409,7 +409,7 @@ docker run -d `
   -e POSTGRES_USER=saveit_dev `
   -e POSTGRES_PASSWORD=<local-dev-password> `
   -e POSTGRES_DB=cutting_optimizer_dev `
-  -v saveit-pg18-dev-data:/var/lib/postgresql/data `
+  -v saveit-pg18-dev-data:/var/lib/postgresql `
   postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
 ```
 
@@ -437,7 +437,7 @@ not yet consume a database connection string or register EF Core `DbContext`.
 | `dotnet restore tests\CuttingOptimizer.IntegrationTests\CuttingOptimizer.IntegrationTests.csproj --force-evaluate` | Regenerated `tests/CuttingOptimizer.IntegrationTests/packages.lock.json` cleanly |
 | `dotnet restore CuttingOptimizer.sln --locked-mode` | Succeeded for all 11 projects |
 | `dotnet build CuttingOptimizer.sln --configuration Release --no-restore --verbosity minimal` | Succeeded, 0 warnings, 0 errors across all 11 projects |
-| `dotnet test tests\CuttingOptimizer.IntegrationTests\CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~PostgreSqlFixtureTests" --logger "console;verbosity=normal"` | 8 passed, 0 failed, 0 skipped against real `postgres:18.7-alpine` |
-| `dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --logger "console;verbosity=minimal"` | 9 architecture tests, 273 unit tests, and 78 integration tests passed; 0 failed or skipped |
+| `dotnet test tests\CuttingOptimizer.IntegrationTests\CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~PostgreSqlFixtureTests" --logger "console;verbosity=normal"` | 10 passed, 0 failed, 0 skipped against real `postgres:18.7-alpine` |
+| `dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --logger "console;verbosity=minimal"` | 9 architecture tests, 273 unit tests, and 80 integration tests passed; 0 failed or skipped |
 
 Linux/hosted CI runs were not executed locally in this environment; `.github/workflows/ci.yml` targets `ubuntu-24.04`, where Docker is available for Testcontainers.
