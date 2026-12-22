@@ -366,6 +366,65 @@ internal-values-per-millimeter statement matches the code, and the optimizer,
 persistence behavior, and product workflows remain unimplemented; P1-04 adds
 only shared Domain accounting.
 
+## Server-side illustrative preview evaluation (P1-21 / #27)
+
+`Application.Preview.PreviewEvaluator` evaluates explicitly labeled sample
+demand sequentially on a single bar using `CuttingBar.Create`,
+`CuttingBar.EvaluatePlacement`, `CuttingBar.EvaluateFreshBar`,
+`CuttingPlanValidator`, `CuttingPlanScoring`, `EffectiveExecutionLimits`, and
+`IdentifierValidator`. It accepts only an optional `ServerLimits` snapshot and
+has no optimizer, job, usage, persistence, or `TrustedOwnerContext` dependency
+(`TA-022`).
+
+Shared v1 DTOs live in `CuttingOptimizer.Shared.Contracts.V1.PreviewContracts`,
+reusing `#11` `JobSettingsRequest`, `DemandRowRequest`, `LengthValueResponse`,
+`EffectiveSettingsResponse`, `EffectiveExecutionLimitsResponse`, and
+`DemandRowResponse`. `Web.Contracts.V1.PreviewContractMapper` reuses
+`ApiJsonSerialization` strict parsing (unknown/duplicate properties, comments,
+trailing commas, and explicit `null` on optional scalar settings) and
+`internal` `JobRequestMapper` helpers. `Web.Http.PreviewEndpoints` registers
+`AddPreviewEvaluation()` and maps `POST /api/v1/preview` on `MapApiV1Group()`,
+consuming `#38`'s `ApiV1EndpointBinding.ReadJsonBodyAsync` (1 MiB cap / `413` /
+`415`). No `Idempotency-Key` is required.
+
+Fixed preview caps in `PreviewLimits` are `MaxSampleRows = 20` and
+`MaxExpandedSamplePieces = 32` (further bounded by `ServerLimits.Demand` when
+stricter). Structurally invalid inputs return `400`/`413`/`415` Problem Details;
+valid settings with pieces that do not fit return `200 OK` with
+`evaluationStatus: "Infeasible"`, preserving exact bar accounting and marking
+remaining expanded pieces `NotEvaluated`. See
+[TA-023](ticket-assumptions-register.md#ta-023-contract-and-approval-evidence)
+for the approved contract.
+
+Acceptance evidence:
+
+| Issue #27 criterion | Focused evidence |
+| --- | --- |
+| Kerf/trim/remnant fixtures match Domain, including `100/3/99` full vs partial | `PreviewEvaluatorTests.Actual_cut_full_and_partial_100_3_99_match_domain_rules`, `Single_piece_fixtures_match_cutting_bar_domain_rules`, `Sequential_48_49_and_trimmed_120_5_5_examples_balance_material`, `Zero_kerf_still_emits_separating_cut_and_remnant_threshold_classifies_equality_as_reusable`; `PreviewEndpointTests.Post_preview_compares_100_3_99_full_versus_partial_and_echoes_revision` |
+| Invalid input explicit, caps apply, response echoes `inputRevision` | `PreviewEvaluatorTests.Conservative_with_partial_kerf_policy_is_explicitly_rejected`, `Unit_change_preserves_exact_physical_values_and_sample_bounds_reject_excess_without_expansion`, `Max_stock_length_with_partial_kerf_overhang_succeeds_without_range_overflow`; `PreviewEndpointTests.Malformed_json_returns_400_invalid_json`, `Unknown_duplicate_owner_override_and_explicit_null_optional_setting_return_400`, `Invalid_settings_precision_revision_active_setting_and_sample_caps_return_400`, `Oversized_payload_and_wrong_content_type_use_shared_http_boundary`, `Configured_stricter_server_limits_apply_to_preview_requested_limits_and_demand_caps` |
+| No optimizer/write ports; works without registering them | `PreviewEvaluatorTests.Preview_evaluator_has_no_optimizer_job_usage_or_persistence_dependencies`; `PreviewEndpointTests.Post_preview_runs_without_optimizer_job_usage_or_persistence_services_registered`, `Minimal_standalone_di_container_without_trusted_owner_evaluates_preview` |
+| No fake sibling interfaces; no browser cutting rules | `ProjectReferenceBoundaryTests` and `CompiledLayerDependencyTests` (all 9 checks passed); no UI/JS changes |
+
+### P1-21 verification (2026-12-22, Windows, SDK 10.0.403, temporary `subst X:`)
+
+Running directly under the deep worktree path hit Windows `MAX_PATH` inside
+`ProjectReferenceBoundaryTests` (`XDocument.Load` threw `UriFormatException`).
+Commands below were run from a temporary `subst X:` mapping to avoid
+`MAX_PATH` (with `-m:1 -nodeReuse:false` on the MSBuild invocation); `X:` was
+unmapped afterward.
+
+| Command | Result |
+| --- | --- |
+| `dotnet restore CuttingOptimizer.sln --locked-mode --verbosity minimal` | Exit 0 (all 11 projects up-to-date) |
+| `dotnet build CuttingOptimizer.sln --configuration Release --no-restore -m:1 -nodeReuse:false --verbosity minimal` | Exit 0, 0 warnings, 0 errors |
+| `dotnet test tests\CuttingOptimizer.UnitTests\CuttingOptimizer.UnitTests.csproj --configuration Release --no-build --no-restore --filter FullyQualifiedName~PreviewEvaluatorTests --logger "console;verbosity=minimal"` | Exit 0; 18 passed, 0 failed, 0 skipped (395 ms) |
+| `dotnet test tests\CuttingOptimizer.IntegrationTests\CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~PreviewEndpointTests|FullyQualifiedName~ApiContractMappingTests|FullyQualifiedName~HttpBoundaryTests" --logger "console;verbosity=minimal"` | Exit 0; 39 passed, 0 failed, 0 skipped (7 s) |
+| `dotnet test tests\CuttingOptimizer.ArchitectureTests\CuttingOptimizer.ArchitectureTests.csproj --configuration Release --no-build --no-restore --logger "console;verbosity=normal"` | Exit 0; 9 passed, 0 failed, 0 skipped (4.90 s) |
+| `dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --logger "console;verbosity=minimal"` | Exit 0; 291 unit tests, 9 architecture tests, and 81 integration tests passed (381 total); 0 failed, 0 skipped |
+
+No packages, `.csproj` files, lockfiles, or `AGENTS.md` were changed. Hosted
+Linux CI and Playwright browser tests were not run locally.
+
 ## Cut-sheet PDF reporting contract (P1-27 / #32)
 
 Application contracts (`src/CuttingOptimizer.Application/Reporting/`):
