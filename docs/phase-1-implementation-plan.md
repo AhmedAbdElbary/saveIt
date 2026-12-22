@@ -1084,7 +1084,7 @@ flowchart LR
     B1 --> I30["#30 / P1-32: Docker/Compose ops"]
     B2 --> I30
 
-    I31 --> I29
+    I33 --> I29
     I33 --> I34["#34 / P1-31: Capacity & budgets"]
     I31 --> I28["#28 / P1-29: Playwright E2E & a11y"]
     I29 --> I28
