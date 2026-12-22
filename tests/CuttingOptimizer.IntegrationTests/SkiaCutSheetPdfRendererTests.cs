@@ -423,6 +423,95 @@ public class SkiaCutSheetPdfRendererTests
     }
 
     [Fact]
+    public void Render_max_width_64_char_ids_wrap_within_both_tables_and_paginate_without_footer_overlap()
+    {
+        var maxId = new string('W', 64);
+        const int rowCount = 24;
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("1000", LengthUnit.Millimeter),
+            Parse("0", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("0", LengthUnit.Millimeter));
+
+        var demand = new RequiredPiece[] { new(maxId, Parse("10", LengthUnit.Millimeter), rowCount) };
+        var placements = new CandidatePlacement[rowCount];
+        for (var i = 0; i < rowCount; i++)
+        {
+            placements[i] = new CandidatePlacement(maxId, i, Parse("10", LengthUnit.Millimeter));
+        }
+
+        var problem = CuttingProblemFactory.Create("Steel", "Bar", settings, demand).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(problem, [new(placements)], "Heuristic", "1.0.0")).Value!;
+
+        var doc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+
+        AssertNoPlacementTextInFooter(doc);
+
+        using var pdf = PdfDocument.Open(doc.ToArray());
+
+        // Demand table: Line ID column ends before c2 = Margin (36) + DemandColLineIdWidth (220) + 6 = 262 pt.
+        const double demandLengthColLeft = 36.0 + 220.0 + 6.0;
+        var page1 = pdf.GetPage(1);
+        var demandWLetters = page1.Letters
+            .Where(static letter =>
+            {
+                return letter.Value == "W"
+                    && letter.BoundingBox.Left >= 36.0
+                    && letter.BoundingBox.Top < 380.0
+                    && letter.BoundingBox.Bottom >= 60.0;
+            })
+            .ToList();
+        Assert.Equal(64, demandWLetters.Count);
+        var maxDemandWRight = demandWLetters.Max(static letter =>
+        {
+            return letter.BoundingBox.Right;
+        });
+        Assert.True(
+            maxDemandWRight <= demandLengthColLeft - 1.0,
+            $"Demand table 64-'W' ID overflowed into length column (right={maxDemandWRight:F2}, lengthColLeft={demandLengthColLeft:F2}).");
+
+        // Placement table: Line ID column ends before colInst = Margin (36) + 8 + 260 = 304 pt.
+        const double placementInstColLeft = 36.0 + 8.0 + 260.0;
+        var placementWLetters = 0;
+        for (var p = 2; p <= pdf.NumberOfPages; p++)
+        {
+            var page = pdf.GetPage(p);
+            var wLetters = page.Letters
+                .Where(static letter =>
+                {
+                    return letter.Value == "W"
+                        && letter.BoundingBox.Left >= 36.0 + 8.0 + 30.0
+                        && letter.BoundingBox.Bottom >= 60.0;
+                })
+                .ToList();
+            if (wLetters.Count == 0)
+            {
+                continue;
+            }
+
+            placementWLetters += wLetters.Count;
+            var maxPlacementWRight = wLetters.Max(static letter =>
+            {
+                return letter.BoundingBox.Right;
+            });
+            Assert.True(
+                maxPlacementWRight <= placementInstColLeft - 1.0,
+                $"Page {p}: placement table 64-'W' ID overflowed into Inst column (right={maxPlacementWRight:F2}, instColLeft={placementInstColLeft:F2}).");
+        }
+
+        Assert.Equal(rowCount * 64, placementWLetters);
+        var allText = ExtractAllText(pdf);
+        for (var seq = 1; seq <= rowCount; seq++)
+        {
+            Assert.Contains($"#{seq}", allText, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void Render_aggregate_totals_over_ten_kilometers_format_without_overflow_or_rounding()
     {
         var settings = new CuttingSettings(

@@ -14,9 +14,13 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
 {
     private const float LabelPadding = 3f;
     private const int DemandColLineIdWidth = 220;
+    private const float DemandColLineIdTextWidth = DemandColLineIdWidth - 6f;
     private const int DemandColLengthWidth = 140;
     private const int DemandColQtyWidth = 100;
     private const int DemandColTotalWidth = 310;
+    private const float PlacementColLineIdOffset = 36f;
+    private const float PlacementColInstOffset = 260f;
+    private const float PlacementColLineIdTextWidth = PlacementColInstOffset - PlacementColLineIdOffset - 6f;
 
     /// <summary>Creates a new stateless, thread-safe SkiaSharp cut-sheet PDF renderer.</summary>
     public SkiaCutSheetPdfRenderer()
@@ -113,15 +117,16 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
 
         var demandHeaderNeeded = CutSheetLayoutConstants.HeadingFontSize * CutSheetLayoutConstants.LineHeightFactor
             + 4f + CutSheetLayoutConstants.TableHeaderHeight;
+        var demandRowHeights = MeasureDemandRowHeights(report, fonts);
 
-        if (currentY + demandHeaderNeeded + CutSheetLayoutConstants.DemandRowHeight <= CutSheetLayoutConstants.BodyBottom)
+        if (demandIndex < report.Demand.Count
+            && currentY + demandHeaderNeeded + demandRowHeights[demandIndex] <= CutSheetLayoutConstants.BodyBottom)
         {
             var availableForRows = CutSheetLayoutConstants.BodyBottom - currentY - demandHeaderNeeded;
-            var fitRows = Math.Max(1, (int)(availableForRows / CutSheetLayoutConstants.DemandRowHeight));
-            var take = Math.Min(fitRows, report.Demand.Count - demandIndex);
+            var take = CountFittingRows(demandRowHeights, demandIndex, availableForRows, ensureAtLeastOne: false);
             firstPage.DemandSlices.Add(new DemandSlice(demandIndex, take, isContinuation: false));
+            currentY += demandHeaderNeeded + SumSliceHeight(demandRowHeights, demandIndex, take) + CutSheetLayoutConstants.SectionGap;
             demandIndex += take;
-            currentY += demandHeaderNeeded + (take * CutSheetLayoutConstants.DemandRowHeight) + CutSheetLayoutConstants.SectionGap;
         }
 
         pages.Add(firstPage);
@@ -132,8 +137,7 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
             cancellationToken.ThrowIfCancellationRequested();
             var demandPage = new CutSheetPagePlan();
             var avail = usableHeight - demandHeaderNeeded;
-            var fitRows = Math.Max(1, (int)(avail / CutSheetLayoutConstants.DemandRowHeight));
-            var take = Math.Min(fitRows, report.Demand.Count - demandIndex);
+            var take = CountFittingRows(demandRowHeights, demandIndex, avail, ensureAtLeastOne: true);
             demandPage.DemandSlices.Add(new DemandSlice(demandIndex, take, isContinuation: demandIndex > 0));
             demandIndex += take;
             pages.Add(demandPage);
@@ -161,7 +165,8 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         {
             cancellationToken.ThrowIfCancellationRequested();
             var bar = report.Bars[barIdx];
-            var totalCardHeight = singleBarChromeHeight + (bar.Placements.Count * CutSheetLayoutConstants.TableRowHeight);
+            var placementRowHeights = MeasureBarPlacementRowHeights(bar, fonts);
+            var totalCardHeight = singleBarChromeHeight + SumSliceHeight(placementRowHeights, 0, bar.Placements.Count);
             var remainingOnPage = CutSheetLayoutConstants.BodyBottom - cursorY;
 
             // If entire card fits on current page, place it intact (non-splitting).
@@ -186,8 +191,9 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
             }
 
             // Very large bar: emit header + diagram + initial rows, then split table cleanly across pages.
+            var firstRowHeight = bar.Placements.Count > 0 ? placementRowHeights[0] : 0f;
             if (patternPage.BarSlices.Count > 0
-                || (patternPage.IncludeLegend && singleBarChromeHeight + CutSheetLayoutConstants.TableRowHeight > remainingOnPage))
+                || (patternPage.IncludeLegend && singleBarChromeHeight + firstRowHeight > remainingOnPage))
             {
                 patternPage = new CutSheetPagePlan();
                 patternPage.PatternHeaderTitle = "Cutting Patterns (continued)";
@@ -197,12 +203,10 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
 
             var placedIdx = 0;
             var firstAvail = Math.Max(0f, CutSheetLayoutConstants.BodyBottom - cursorY - singleBarChromeHeight);
-            var firstTake = Math.Min(
-                bar.Placements.Count,
-                Math.Max(1, (int)(firstAvail / CutSheetLayoutConstants.TableRowHeight)));
+            var firstTake = CountFittingRows(placementRowHeights, 0, firstAvail, ensureAtLeastOne: bar.Placements.Count > 0);
             patternPage.BarSlices.Add(new BarSlice(bar, 0, firstTake, includeDiagram: true, isContinuation: false));
+            cursorY += singleBarChromeHeight + SumSliceHeight(placementRowHeights, 0, firstTake) + CutSheetLayoutConstants.SectionGap;
             placedIdx += firstTake;
-            cursorY += singleBarChromeHeight + (firstTake * CutSheetLayoutConstants.TableRowHeight) + CutSheetLayoutConstants.SectionGap;
 
             var continuationChromeHeight = CutSheetLayoutConstants.BarCardHeaderHeight
                 + CutSheetLayoutConstants.TableHeaderHeight
@@ -217,12 +221,10 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
                 cursorY = bodyTop + patternHeaderHeight;
 
                 var availRows = Math.Max(0f, CutSheetLayoutConstants.BodyBottom - cursorY - continuationChromeHeight);
-                var take = Math.Min(
-                    bar.Placements.Count - placedIdx,
-                    Math.Max(1, (int)(availRows / CutSheetLayoutConstants.TableRowHeight)));
+                var take = CountFittingRows(placementRowHeights, placedIdx, availRows, ensureAtLeastOne: true);
                 patternPage.BarSlices.Add(new BarSlice(bar, placedIdx, take, includeDiagram: false, isContinuation: true));
+                cursorY += continuationChromeHeight + SumSliceHeight(placementRowHeights, placedIdx, take) + CutSheetLayoutConstants.SectionGap;
                 placedIdx += take;
-                cursorY += continuationChromeHeight + (take * CutSheetLayoutConstants.TableRowHeight) + CutSheetLayoutConstants.SectionGap;
             }
         }
 
@@ -564,10 +566,13 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         DrawText(canvas, $"Subtotal Length ({report.Unit.Symbol})", c4, y + 10.5f, fonts.SmallBold, CutSheetLayoutConstants.TextPrimary);
         y += CutSheetLayoutConstants.TableHeaderHeight;
 
+        var lineHeight = MeasureSmallTextLineHeight();
         for (var i = 0; i < slice.Count; i++)
         {
             var row = report.Demand[slice.StartIndex + i];
-            var rowRect = new SKRect(left, y, left + CutSheetLayoutConstants.ContentWidth, y + CutSheetLayoutConstants.DemandRowHeight);
+            var lineIdLines = WrapText(row.LineId, fonts.Small, DemandColLineIdTextWidth);
+            var rowHeight = MeasureWrappedRowHeight(lineIdLines.Count, CutSheetLayoutConstants.DemandRowHeight);
+            var rowRect = new SKRect(left, y, left + CutSheetLayoutConstants.ContentWidth, y + rowHeight);
             if (i % 2 == 1)
             {
                 using var zebra = CreateFillPaint(CutSheetLayoutConstants.SurfaceSubtle);
@@ -581,11 +586,15 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
 
             var subtotalUnits = checked(row.Length.InternalValue * row.Quantity);
             var subtotalText = LengthTotalFormatter.FormatInternalUnits(subtotalUnits, report.Unit);
-            DrawText(canvas, row.LineId, c1, y + 9.5f, fonts.Small, CutSheetLayoutConstants.TextPrimary);
+            for (var lineIdx = 0; lineIdx < lineIdLines.Count; lineIdx++)
+            {
+                DrawText(canvas, lineIdLines[lineIdx], c1, y + 9.5f + (lineIdx * lineHeight), fonts.Small, CutSheetLayoutConstants.TextPrimary);
+            }
+
             DrawText(canvas, LengthOperations.Format(row.Length), c2, y + 9.5f, fonts.Small, CutSheetLayoutConstants.TextPrimary);
             DrawText(canvas, row.Quantity.ToString(CultureInfo.InvariantCulture), c3, y + 9.5f, fonts.Small, CutSheetLayoutConstants.TextPrimary);
             DrawText(canvas, subtotalText, c4, y + 9.5f, fonts.Small, CutSheetLayoutConstants.TextPrimary);
-            y += CutSheetLayoutConstants.DemandRowHeight;
+            y += rowHeight;
         }
 
         return y;
@@ -658,6 +667,8 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         var bar = slice.Bar;
         var unit = report.Unit.Symbol;
 
+        var placementRowHeights = MeasureBarPlacementRowHeights(bar, fonts);
+        var placementsHeight = SumSliceHeight(placementRowHeights, slice.StartPlacementIndex, slice.Count);
         var cardHeight = slice.IncludeDiagram
             ? CutSheetLayoutConstants.BarCardHeaderHeight
                 + CutSheetLayoutConstants.BarDiagramTopGap
@@ -666,11 +677,11 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
                 + CutSheetLayoutConstants.BarAccountingLineHeight
                 + 4f
                 + CutSheetLayoutConstants.TableHeaderHeight
-                + (slice.Count * CutSheetLayoutConstants.TableRowHeight)
+                + placementsHeight
                 + CutSheetLayoutConstants.CardPadding
             : CutSheetLayoutConstants.BarCardHeaderHeight
                 + CutSheetLayoutConstants.TableHeaderHeight
-                + (slice.Count * CutSheetLayoutConstants.TableRowHeight)
+                + placementsHeight
                 + CutSheetLayoutConstants.CardPadding;
 
         var cardRect = new SKRect(left, startY, left + width, startY + cardHeight);
@@ -936,8 +947,8 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         FontSet fonts)
     {
         var colSeq = left + 4f;
-        var colLine = left + 36f;
-        var colInst = left + 260f;
+        var colLine = left + PlacementColLineIdOffset;
+        var colInst = left + PlacementColInstOffset;
         var colLen = left + 325f;
         var colKerf = left + 430f;
         var colNote = left + 535f;
@@ -960,11 +971,14 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
         DrawText(canvas, $"Kerf ({unit.Symbol})", colKerf, startY + 10.5f, fonts.SmallBold, CutSheetLayoutConstants.TextPrimary);
         DrawText(canvas, "Boundary / Kerf Note", colNote, startY + 10.5f, fonts.SmallBold, CutSheetLayoutConstants.TextPrimary);
 
+        var lineHeight = MeasureSmallTextLineHeight();
         var y = startY + CutSheetLayoutConstants.TableHeaderHeight;
         for (var i = 0; i < slice.Count; i++)
         {
             var p = bar.Placements[slice.StartPlacementIndex + i];
-            var rRect = new SKRect(left, y, left + width, y + CutSheetLayoutConstants.TableRowHeight);
+            var lineIdLines = WrapText(p.LineId, fonts.Small, PlacementColLineIdTextWidth);
+            var rowHeight = MeasureWrappedRowHeight(lineIdLines.Count, CutSheetLayoutConstants.TableRowHeight);
+            var rRect = new SKRect(left, y, left + width, y + rowHeight);
             if (i % 2 == 1)
             {
                 using var zebra = CreateFillPaint(CutSheetLayoutConstants.SurfaceSubtle);
@@ -983,12 +997,16 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
                     : "Full kerf / standard cut";
 
             DrawText(canvas, $"#{p.SequenceNumber}", colSeq, y + 9.5f, fonts.Small, CutSheetLayoutConstants.TextPrimary);
-            DrawText(canvas, p.LineId, colLine, y + 9.5f, fonts.Small, CutSheetLayoutConstants.TextPrimary);
+            for (var lineIdx = 0; lineIdx < lineIdLines.Count; lineIdx++)
+            {
+                DrawText(canvas, lineIdLines[lineIdx], colLine, y + 9.5f + (lineIdx * lineHeight), fonts.Small, CutSheetLayoutConstants.TextPrimary);
+            }
+
             DrawText(canvas, p.InstanceIndex.ToString(CultureInfo.InvariantCulture), colInst, y + 9.5f, fonts.Small, CutSheetLayoutConstants.TextPrimary);
             DrawText(canvas, LengthOperations.Format(p.Length), colLen, y + 9.5f, fonts.Small, CutSheetLayoutConstants.TextPrimary);
             DrawText(canvas, LengthOperations.Format(p.AccountedKerf), colKerf, y + 9.5f, fonts.Small, CutSheetLayoutConstants.TextPrimary);
             DrawText(canvas, note, colNote, y + 9.5f, fonts.Small, p.IsPartialKerfOverhang ? CutSheetLayoutConstants.InterruptedText : CutSheetLayoutConstants.TextSecondary);
-            y += CutSheetLayoutConstants.TableRowHeight;
+            y += rowHeight;
         }
     }
 
@@ -1176,6 +1194,77 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
     private static float GetPatternHeaderHeight()
     {
         return CutSheetLayoutConstants.HeadingFontSize * CutSheetLayoutConstants.LineHeightFactor + 4f;
+    }
+
+    private static float MeasureSmallTextLineHeight()
+    {
+        return CutSheetLayoutConstants.SmallFontSize * CutSheetLayoutConstants.LineHeightFactor;
+    }
+
+    private static float MeasureWrappedRowHeight(int lineCount, float minRowHeight)
+    {
+        var lineHeight = MeasureSmallTextLineHeight();
+        var verticalPadding = Math.Max(4f, minRowHeight - lineHeight);
+        return Math.Max(minRowHeight, (lineCount * lineHeight) + verticalPadding);
+    }
+
+    private static float[] MeasureDemandRowHeights(CutSheetReportModel report, FontSet fonts)
+    {
+        var heights = new float[report.Demand.Count];
+        for (var i = 0; i < report.Demand.Count; i++)
+        {
+            var lines = WrapText(report.Demand[i].LineId, fonts.Small, DemandColLineIdTextWidth);
+            heights[i] = MeasureWrappedRowHeight(lines.Count, CutSheetLayoutConstants.DemandRowHeight);
+        }
+
+        return heights;
+    }
+
+    private static float[] MeasureBarPlacementRowHeights(CutSheetBar bar, FontSet fonts)
+    {
+        var heights = new float[bar.Placements.Count];
+        for (var i = 0; i < bar.Placements.Count; i++)
+        {
+            var lines = WrapText(bar.Placements[i].LineId, fonts.Small, PlacementColLineIdTextWidth);
+            heights[i] = MeasureWrappedRowHeight(lines.Count, CutSheetLayoutConstants.TableRowHeight);
+        }
+
+        return heights;
+    }
+
+    private static float SumSliceHeight(IReadOnlyList<float> rowHeights, int startIndex, int count)
+    {
+        var total = 0f;
+        for (var i = 0; i < count; i++)
+        {
+            total += rowHeights[startIndex + i];
+        }
+
+        return total;
+    }
+
+    private static int CountFittingRows(IReadOnlyList<float> rowHeights, int startIndex, float availableHeight, bool ensureAtLeastOne)
+    {
+        var count = 0;
+        var used = 0f;
+        while (startIndex + count < rowHeights.Count)
+        {
+            var nextHeight = rowHeights[startIndex + count];
+            if (used + nextHeight > availableHeight)
+            {
+                break;
+            }
+
+            used += nextHeight;
+            count++;
+        }
+
+        if (ensureAtLeastOne && count == 0 && startIndex < rowHeights.Count)
+        {
+            return 1;
+        }
+
+        return count;
     }
 
     private sealed class FontSet : IDisposable
