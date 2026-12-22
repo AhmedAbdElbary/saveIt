@@ -76,10 +76,10 @@ Note on Domain vs. file/API naming:
 | `stockLength` | string | Yes | None | Exact `TA-005` decimal string in `unit`, strictly positive (`> 0` and `<= 10 km`). |
 | `bladeWidth` | string | Yes | None | Exact `TA-005` decimal string in `unit`, non-negative (`>= 0` and `<= 10 km`). Zero is valid. |
 | `kerfAccountingMode` | string | Yes | None | Exact PascalCase enum name: `"ActualCut"` or `"ConservativePerPiece"`. Reject numeric values and wrong casing. |
-| `minReusableRemnant` | string | Yes | None | Exact `TA-005` decimal string in `unit`, non-negative (`>= 0` and `<= 10 km`). Zero is valid. |
 | `actualCutBoundaryPolicy` | string | No | `"RequireFullKerf"` | Exact PascalCase enum name: `"RequireFullKerf"` or `"AllowPartialKerfAtStockEnd"`. Explicit `null` rejected. Combining `"AllowPartialKerfAtStockEnd"` with `"ConservativePerPiece"` is rejected. |
 | `startTrim` | string | No | `"0"` | Exact `TA-005` decimal string in `unit`, non-negative (`>= 0` and `<= 10 km`). Explicit `null` rejected. Includes its trimming kerf. |
 | `endTrim` | string | No | `"0"` | Exact `TA-005` decimal string in `unit`, non-negative (`>= 0` and `<= 10 km`). Explicit `null` rejected. Includes its trimming kerf. |
+| `minReusableRemnant` | string | Yes | None | Exact `TA-005` decimal string in `unit`, non-negative (`>= 0` and `<= 10 km`). Zero is valid. |
 | `objective` | string | No | `"BarsThenWaste"` | Exact PascalCase enum name: `"BarsThenWaste"` or `"WasteThenBars"`. Explicit `null` rejected. |
 | `requestedLimits` | object | No | Omitted (server ceilings apply) | Optional stricter execution-budget overrides. Explicit `null` rejected. When present, **both** child fields below are required. |
 
@@ -100,7 +100,7 @@ Cross-field rules:
 | Field | JSON type | Required (when object present) | Allowed values & validation rules |
 | --- | --- | --- | --- |
 | `candidateEvaluations` | integer | Yes | Positive JSON integer (`Int64`, `>= 1`). Reject zero, negative, float, string, overflow, or `null`. Must not exceed the receiving server's configured `OptimizationLimits.MaximumCandidateEvaluations` ceiling (no clamping). |
-| `executionTime` | string | Yes | Positive invariant .NET `TimeSpan` constant (`"c"`) format string (`hh:mm:ss` or `hh:mm:ss.fffffff`, up to 7 fractional digits; e.g. `"00:00:05"`, `"00:00:02.5000000"`). Must parse strictly with `TimeSpan.TryParseExact(..., "c", CultureInfo.InvariantCulture, ...)` and be `> TimeSpan.Zero`. Reject zero, negative, whitespace, or prose strings (e.g. `"5 seconds"`). Must not exceed the receiving server's configured `OptimizationLimits.MaximumExecutionTime` ceiling (no clamping). |
+| `executionTime` | string | Yes | Positive invariant .NET `TimeSpan` constant (`"c"`) format string (`[d.]hh:mm:ss[.fffffff]`, optional day component and up to 7 fractional digits; e.g. `"00:00:05"`, `"00:00:02.5000000"`, `"1.00:00:00"`). Must parse strictly with `TimeSpan.TryParseExact(..., "c", CultureInfo.InvariantCulture, ...)` and be `> TimeSpan.Zero`, with no sign or whitespace. Reject zero, negative, whitespace, or prose strings (e.g. `"5 seconds"`). Must not exceed the receiving server's configured `OptimizationLimits.MaximumExecutionTime` ceiling (no clamping). |
 
 When `requestedLimits` is omitted, the file does not pin execution budgets;
 the receiving server's configured `OptimizationLimits` ceilings apply at job
