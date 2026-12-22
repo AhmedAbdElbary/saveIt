@@ -19,5 +19,35 @@ jobs:
         run: dotnet restore CuttingOptimizer.sln --locked-mode
       - name: Build
         run: dotnet build CuttingOptimizer.sln --configuration Release --no-restore
-      - name: Test
-        run: dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --verbosity minimal
+      - name: Test (non-browser)
+        run: dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --filter "Category!=Browser" --verbosity minimal
+
+  browser-and-a11y:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: src/CuttingOptimizer.Ui/package-lock.json
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.403
+      - name: Install locked UI asset dependencies
+        working-directory: src/CuttingOptimizer.Ui
+        run: npm ci
+      - name: Verify deterministic Carbon asset build
+        run: |
+          npm --prefix src/CuttingOptimizer.Ui run build:assets
+          git diff --exit-code -- src/CuttingOptimizer.Ui/wwwroot
+          test -z "$(git status --porcelain -- src/CuttingOptimizer.Ui/wwwroot)"
+      - name: Restore locked dependencies
+        run: dotnet restore CuttingOptimizer.sln --locked-mode
+      - name: Build
+        run: dotnet build CuttingOptimizer.sln --configuration Release --no-restore
+      - name: Install Playwright Chromium and OS dependencies
+        shell: pwsh
+        run: ./tests/CuttingOptimizer.IntegrationTests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+      - name: Run browser and accessibility tests
+        run: dotnet test tests/CuttingOptimizer.IntegrationTests/CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "Category=Browser" --verbosity normal

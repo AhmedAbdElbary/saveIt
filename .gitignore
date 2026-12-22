@@ -26,3 +26,6 @@ artifacts/
 *.trx
 coverage/
 coverage.*
+
+# Node / UI asset tooling (lockfile remains committed)
+node_modules/

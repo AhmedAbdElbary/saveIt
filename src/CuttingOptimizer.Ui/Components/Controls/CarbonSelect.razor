@@ -1,0 +1,172 @@
+<div class="cds--form-item">
+    <div class="@BuildSelectContainerClass()">
+        <label for="@Id" class="@BuildLabelClass()">@Label</label>
+
+        <div class="cds--select-input--inline__wrapper">
+            <div class="cds--select-input__wrapper" data-invalid="@(IsInvalid ? "true" : null)">
+                <select id="@Id"
+                        name="@Name"
+                        class="cds--select-input"
+                        value="@Value"
+                        disabled="@Disabled"
+                        required="@Required"
+                        aria-invalid="@(IsInvalid ? "true" : null)"
+                        aria-describedby="@BuildDescribedBy()"
+                        @onchange="HandleChangeAsync"
+                        @onfocus="HandleFocusAsync"
+                        @onblur="HandleBlurAsync"
+                        @attributes="AdditionalAttributes">
+                    @ChildContent
+                </select>
+
+                <CarbonIcon Name="CarbonIcon.CarbonIconName.ChevronDown"
+                            Size="16"
+                            Class="cds--select__arrow" />
+
+                @if (IsInvalid)
+                {
+                    <CarbonIcon Name="CarbonIcon.CarbonIconName.WarningFilled"
+                                Size="16"
+                                Class="cds--select__invalid-icon" />
+                }
+            </div>
+
+            @if (IsInvalid)
+            {
+                <div id="@ErrorId" class="cds--form-requirement saveit-form-requirement" role="alert">
+                    @ErrorText
+                </div>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(HelperText))
+            {
+                <div id="@HelperId" class="@BuildHelperClass()">
+                    @HelperText
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public required string Id { get; set; }
+
+    [Parameter, EditorRequired]
+    public required string Label { get; set; }
+
+    [Parameter]
+    public string? Name { get; set; }
+
+    [Parameter]
+    public string? Value { get; set; }
+
+    [Parameter]
+    public EventCallback<string?> ValueChanged { get; set; }
+
+    [Parameter]
+    public string? HelperText { get; set; }
+
+    [Parameter]
+    public string? ErrorText { get; set; }
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public bool Required { get; set; }
+
+    [Parameter]
+    public EventCallback<FocusEventArgs> OnFocus { get; set; }
+
+    [Parameter]
+    public EventCallback<FocusEventArgs> OnBlur { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)]
+    public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private bool IsInvalid
+    {
+        get
+        {
+            return !string.IsNullOrWhiteSpace(ErrorText);
+        }
+    }
+
+    private string HelperId
+    {
+        get
+        {
+            return $"{Id}-helper";
+        }
+    }
+
+    private string ErrorId
+    {
+        get
+        {
+            return $"{Id}-error";
+        }
+    }
+
+    private async Task HandleChangeAsync(ChangeEventArgs args)
+    {
+        var nextValue = args.Value?.ToString();
+        if (ValueChanged.HasDelegate)
+        {
+            await ValueChanged.InvokeAsync(nextValue);
+        }
+    }
+
+    private async Task HandleFocusAsync(FocusEventArgs args)
+    {
+        if (OnFocus.HasDelegate)
+        {
+            await OnFocus.InvokeAsync(args);
+        }
+    }
+
+    private async Task HandleBlurAsync(FocusEventArgs args)
+    {
+        if (OnBlur.HasDelegate)
+        {
+            await OnBlur.InvokeAsync(args);
+        }
+    }
+
+    private string BuildSelectContainerClass()
+    {
+        return IsInvalid ? "cds--select cds--select--invalid" : "cds--select";
+    }
+
+    private string BuildLabelClass()
+    {
+        return Disabled ? "cds--label cds--label--disabled" : "cds--label";
+    }
+
+    private string BuildHelperClass()
+    {
+        return Disabled
+            ? "cds--form__helper-text cds--form__helper-text--disabled"
+            : "cds--form__helper-text";
+    }
+
+    private string? BuildDescribedBy()
+    {
+        var ids = new List<string>(2);
+        if (IsInvalid)
+        {
+            ids.Add(ErrorId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(HelperText))
+        {
+            ids.Add(HelperId);
+        }
+
+        return ids.Count == 0 ? null : string.Join(' ', ids);
+    }
+}

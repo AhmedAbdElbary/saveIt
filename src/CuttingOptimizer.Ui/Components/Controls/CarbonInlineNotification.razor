@@ -1,0 +1,125 @@
+<div class="@BuildCssClass()" role="@ResolveRole()">
+    <div class="cds--inline-notification__details">
+        <CarbonIcon Name="@ResolveIcon()"
+                    Size="20"
+                    Class="cds--inline-notification__icon" />
+
+        <div class="cds--inline-notification__text-wrapper">
+            <span class="cds--visually-hidden">@ResolveSeverityPrefix()</span>
+            @if (!string.IsNullOrWhiteSpace(Title))
+            {
+                <div class="cds--inline-notification__title">@Title</div>
+            }
+
+            @if (ChildContent is not null)
+            {
+                <div class="cds--inline-notification__subtitle">@ChildContent</div>
+            }
+            else if (!string.IsNullOrWhiteSpace(Subtitle))
+            {
+                <div class="cds--inline-notification__subtitle">@Subtitle</div>
+            }
+        </div>
+    </div>
+
+    @if (Dismissible)
+    {
+        <button type="button"
+                class="cds--inline-notification__close-button"
+                aria-label="@DismissAriaLabel"
+                @onclick="HandleDismissAsync">
+            <CarbonIcon Name="CarbonIcon.CarbonIconName.Close"
+                        Size="16"
+                        Class="cds--inline-notification__close-icon" />
+        </button>
+    }
+</div>
+
+@code {
+    public enum CarbonNotificationKind
+    {
+        Info,
+        Success,
+        Warning,
+        Error
+    }
+
+    [Parameter]
+    public CarbonNotificationKind Kind { get; set; } = CarbonNotificationKind.Info;
+
+    [Parameter]
+    public string? Title { get; set; }
+
+    [Parameter]
+    public string? Subtitle { get; set; }
+
+    [Parameter]
+    public string? Role { get; set; }
+
+    [Parameter]
+    public bool Dismissible { get; set; }
+
+    [Parameter]
+    public string DismissAriaLabel { get; set; } = "Dismiss notification";
+
+    [Parameter]
+    public EventCallback OnDismiss { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    private async Task HandleDismissAsync()
+    {
+        if (OnDismiss.HasDelegate)
+        {
+            await OnDismiss.InvokeAsync();
+        }
+    }
+
+    private string BuildCssClass()
+    {
+        var kindClass = Kind switch
+        {
+            CarbonNotificationKind.Success => "cds--inline-notification--success",
+            CarbonNotificationKind.Warning => "cds--inline-notification--warning",
+            CarbonNotificationKind.Error => "cds--inline-notification--error",
+            _ => "cds--inline-notification--info"
+        };
+
+        return $"cds--inline-notification cds--inline-notification--low-contrast {kindClass}";
+    }
+
+    private string ResolveRole()
+    {
+        if (!string.IsNullOrWhiteSpace(Role))
+        {
+            return Role;
+        }
+
+        return Kind is CarbonNotificationKind.Error or CarbonNotificationKind.Warning
+            ? "alert"
+            : "status";
+    }
+
+    private CarbonIcon.CarbonIconName ResolveIcon()
+    {
+        return Kind switch
+        {
+            CarbonNotificationKind.Success => CarbonIcon.CarbonIconName.CheckmarkFilled,
+            CarbonNotificationKind.Warning => CarbonIcon.CarbonIconName.WarningFilled,
+            CarbonNotificationKind.Error => CarbonIcon.CarbonIconName.ErrorFilled,
+            _ => CarbonIcon.CarbonIconName.InformationFilled
+        };
+    }
+
+    private string ResolveSeverityPrefix()
+    {
+        return Kind switch
+        {
+            CarbonNotificationKind.Success => "Success: ",
+            CarbonNotificationKind.Warning => "Warning: ",
+            CarbonNotificationKind.Error => "Error: ",
+            _ => "Information: "
+        };
+    }
+}
