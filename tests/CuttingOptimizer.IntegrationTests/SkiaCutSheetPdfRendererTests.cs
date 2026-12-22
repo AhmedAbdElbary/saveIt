@@ -595,6 +595,88 @@ public class SkiaCutSheetPdfRendererTests
     }
 
     [Fact]
+    public void Render_partial_kerf_overhang_with_end_trim_draws_overhang_after_end_trim()
+    {
+        // Fixture: 100 mm stock, 5 mm end trim, 94 mm piece, 3 mm blade under AllowPartialKerfAtStockEnd
+        // -> 1 mm accounted kerf, 2 mm overhang, usable = 95 mm.
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("100", LengthUnit.Millimeter),
+            Parse("3", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("0", LengthUnit.Millimeter),
+            endTrim: Parse("5", LengthUnit.Millimeter),
+            boundaryPolicy: ActualCutBoundaryPolicy.AllowPartialKerfAtStockEnd);
+
+        var problem = CuttingProblemFactory.Create(
+            "Aluminum",
+            "Extrusion",
+            settings,
+            [new("OH-94", Parse("94", LengthUnit.Millimeter), 1)]).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(
+                problem,
+                [new([new("OH-94", 0, Parse("94", LengthUnit.Millimeter))])],
+                "Heuristic",
+                "1.0.0",
+                SolverTerminationReason.Completed)).Value!;
+
+        var doc = new SkiaCutSheetPdfRenderer().Render(
+            CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+
+        using var pdf = PdfDocument.Open(doc.ToArray());
+        var page = pdf.GetPage(2);
+        var paths = page.Paths;
+
+        var endTrimFillIndex = -1;
+        var overhangFillIndex = -1;
+
+        for (var i = 0; i < paths.Count; i++)
+        {
+            var path = paths[i];
+            if (!path.IsFilled || path.FillColor is null)
+            {
+                continue;
+            }
+
+            var bounds = path.GetBoundingRectangle();
+            if (bounds is null || bounds.Value.Bottom < 200.0)
+            {
+                continue;
+            }
+
+            var rgb = path.FillColor.ToRGBValues();
+
+            // End-trim fill #E0E0E0 (0.878, 0.878, 0.878) spanning x ~ [750.8, 788.0], width ~ 37.2 pt.
+            if (Math.Abs(rgb.r - (224.0 / 255.0)) < 0.02
+                && Math.Abs(rgb.g - (224.0 / 255.0)) < 0.02
+                && Math.Abs(rgb.b - (224.0 / 255.0)) < 0.02
+                && bounds.Value.Width > 30.0
+                && bounds.Value.Width < 45.0)
+            {
+                endTrimFillIndex = i;
+            }
+
+            // Overhang fill #DA1E28 (0.855, 0.118, 0.157) with width ~ 6 pt at the usable right edge.
+            if (Math.Abs(rgb.r - (218.0 / 255.0)) < 0.02
+                && Math.Abs(rgb.g - (30.0 / 255.0)) < 0.02
+                && Math.Abs(rgb.b - (40.0 / 255.0)) < 0.02
+                && bounds.Value.Width > 4.0
+                && bounds.Value.Width < 8.0)
+            {
+                overhangFillIndex = i;
+            }
+        }
+
+        Assert.True(endTrimFillIndex >= 0, "Expected end-trim fill rectangle on page 2.");
+        Assert.True(overhangFillIndex >= 0, "Expected overhang indicator fill rectangle on page 2.");
+        Assert.True(
+            overhangFillIndex > endTrimFillIndex,
+            $"Overhang indicator (path {overhangFillIndex}) must be drawn after end trim (path {endTrimFillIndex}) so the trim does not erase it.");
+    }
+
+    [Fact]
     public void Render_aggregate_totals_over_ten_kilometers_format_without_overflow_or_rounding()
     {
         var settings = new CuttingSettings(

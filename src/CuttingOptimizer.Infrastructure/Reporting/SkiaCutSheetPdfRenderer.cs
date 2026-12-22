@@ -899,6 +899,22 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
             }
         }
 
+        // End trim segment (drawn before boundary cues so exact-fit and overhang markers stay visible).
+        if (bar.EndTrim.InternalValue > 0 && outerRect.Right >= usableRightEdge)
+        {
+            var endTrimRect = new SKRect(usableRightEdge, y, outerRect.Right, y + height);
+            if (endTrimRect.Width > 0f)
+            {
+                DrawTrimSegment(canvas, endTrimRect, "T", fonts);
+            }
+
+            if (endTrimRect.Width < CutSheetLayoutConstants.MinVisibleSegmentWidth)
+            {
+                DrawEnlargedSegmentCue(canvas, outerRect, (usableRightEdge + outerRect.Right) / 2f, CutSheetLayoutConstants.MinVisibleSegmentWidth, CutSheetLayoutConstants.TrimStroke);
+                hasEnlargedCue = true;
+            }
+        }
+
         // Exact-fit zero-kerf dashed boundary cue.
         if (hasExactFit)
         {
@@ -920,22 +936,6 @@ public sealed class SkiaCutSheetPdfRenderer : ICutSheetPdfRenderer
             using (var stroke = CreateStrokePaint(CutSheetLayoutConstants.InterruptedBorder, 0.8f))
             {
                 canvas.DrawRect(ohRect, stroke);
-            }
-        }
-
-        // End trim segment.
-        if (bar.EndTrim.InternalValue > 0 && outerRect.Right >= usableRightEdge)
-        {
-            var endTrimRect = new SKRect(usableRightEdge, y, outerRect.Right, y + height);
-            if (endTrimRect.Width > 0f)
-            {
-                DrawTrimSegment(canvas, endTrimRect, "T", fonts);
-            }
-
-            if (endTrimRect.Width < CutSheetLayoutConstants.MinVisibleSegmentWidth)
-            {
-                DrawEnlargedSegmentCue(canvas, outerRect, (usableRightEdge + outerRect.Right) / 2f, CutSheetLayoutConstants.MinVisibleSegmentWidth, CutSheetLayoutConstants.TrimStroke);
-                hasEnlargedCue = true;
             }
         }
 
