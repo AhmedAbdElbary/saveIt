@@ -140,6 +140,28 @@ public class PortableSettingsValidationTests
     }
 
     [Fact]
+    public void ValidateForExport_maps_undefined_enums_to_unsupported_enum_value()
+    {
+        var invalidEnums = new CuttingSettings(
+            unit: LengthUnit.Millimeter,
+            stockLength: Mm("6000"),
+            bladeWidth: Mm("3"),
+            kerfAccountingMode: (KerfAccountingMode)999,
+            minimumReusableLength: Mm("150"),
+            boundaryPolicy: (ActualCutBoundaryPolicy)999,
+            objective: (OptimizationObjective)999);
+
+        var errors = PortableSettingsValidator.ValidateForExport(new PortableSettingsSnapshot(invalidEnums));
+
+        Assert.Contains(errors, e =>
+            e.Field == "kerfAccountingMode" && e.Code == PortableSettingsErrorCodes.UnsupportedEnumValue);
+        Assert.Contains(errors, e =>
+            e.Field == "actualCutBoundaryPolicy" && e.Code == PortableSettingsErrorCodes.UnsupportedEnumValue);
+        Assert.Contains(errors, e =>
+            e.Field == "objective" && e.Code == PortableSettingsErrorCodes.UnsupportedEnumValue);
+    }
+
+    [Fact]
     public void NormalizeDomainError_maps_domain_field_names_to_portable_contract_names()
     {
         var mapped = PortableSettingsValidator.NormalizeDomainError(

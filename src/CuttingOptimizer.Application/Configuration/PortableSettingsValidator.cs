@@ -134,6 +134,11 @@ public static class PortableSettingsValidator
             return PortableSettingsErrorCodes.IncompatiblePolicy;
         }
 
+        if (domainField is "settings.kerfAccountingMode" or "settings.boundaryPolicy" or "settings.objective")
+        {
+            return PortableSettingsErrorCodes.UnsupportedEnumValue;
+        }
+
         if (domainField.StartsWith("requestedLimits.", StringComparison.Ordinal)
             && (reason.Contains("between 1 and", StringComparison.OrdinalIgnoreCase)
                 || reason.Contains("at most", StringComparison.OrdinalIgnoreCase)))

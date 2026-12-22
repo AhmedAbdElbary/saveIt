@@ -802,6 +802,84 @@ public class PortableSettingsJsonSerializerTests
         AssertError(result.Errors, "extra.dup", PortableSettingsErrorCodes.DuplicateProperty);
     }
 
+    [Fact]
+    public void Nested_duplicate_amplification_under_1MiB_is_bounded_and_rejected()
+    {
+        var largeKey = new string('k', 500_000);
+        var builder = new StringBuilder(990_000);
+        builder.Append("{\"");
+        builder.Append(largeKey);
+        builder.Append("\":{\"d\":0");
+        for (var i = 0; i < 80_000; i++)
+        {
+            builder.Append(",\"d\":0");
+        }
+
+        builder.Append("}}");
+        var payload = Encoding.UTF8.GetBytes(builder.ToString());
+        Assert.True(payload.Length <= PortableSettingsConstants.MaxFileSizeBytes);
+
+        var result = _serializer.Import(payload);
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Errors, error => error.Code == PortableSettingsErrorCodes.UnknownProperty);
+        Assert.Contains(result.Errors, error => error.Code == PortableSettingsErrorCodes.DuplicateProperty);
+        Assert.True(result.Errors.Count <= 64);
+        Assert.All(result.Errors, error =>
+        {
+            Assert.True(error.Field.Length <= 256);
+            Assert.True(error.Message.Length <= 512);
+        });
+        var totalChars = result.Errors.Sum(error => error.Field.Length + error.Code.Length + error.Message.Length);
+        Assert.True(totalChars <= 16_384);
+    }
+
+    [Fact]
+    public void Unknown_large_key_with_many_array_scalars_under_1MiB_is_rejected_without_path_amplification()
+    {
+        var largeKey = new string('a', 524_288);
+        var builder = new StringBuilder(1_048_576);
+        builder.Append("{\"");
+        builder.Append(largeKey);
+        builder.Append("\":[0");
+        for (var i = 0; i < 250_000; i++)
+        {
+            builder.Append(",0");
+        }
+
+        builder.Append("]}");
+        var payload = Encoding.UTF8.GetBytes(builder.ToString());
+        Assert.True(payload.Length <= PortableSettingsConstants.MaxFileSizeBytes);
+
+        var result = _serializer.Import(payload);
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Errors, error => error.Code == PortableSettingsErrorCodes.UnknownProperty);
+        Assert.True(result.Errors.Count <= 64);
+        Assert.All(result.Errors, error =>
+        {
+            Assert.True(error.Field.Length <= 256);
+            Assert.True(error.Message.Length <= 512);
+        });
+    }
+
+    [Fact]
+    public void Export_rejects_undefined_enum_values_with_unsupported_enum_value_code()
+    {
+        var invalidEnums = new CuttingSettings(
+            unit: LengthUnit.Millimeter,
+            stockLength: LengthOperations.Parse("6000", LengthUnit.Millimeter, allowZero: false),
+            bladeWidth: LengthOperations.Parse("3", LengthUnit.Millimeter, allowZero: true),
+            kerfAccountingMode: (KerfAccountingMode)999,
+            minimumReusableLength: LengthOperations.Parse("150", LengthUnit.Millimeter, allowZero: true),
+            boundaryPolicy: (ActualCutBoundaryPolicy)999,
+            objective: (OptimizationObjective)999);
+
+        var result = _serializer.Export(new PortableSettingsSnapshot(invalidEnums));
+        Assert.False(result.IsSuccess);
+        AssertError(result.Errors, "kerfAccountingMode", PortableSettingsErrorCodes.UnsupportedEnumValue);
+        AssertError(result.Errors, "actualCutBoundaryPolicy", PortableSettingsErrorCodes.UnsupportedEnumValue);
+        AssertError(result.Errors, "objective", PortableSettingsErrorCodes.UnsupportedEnumValue);
+    }
+
     [Theory]
     [InlineData("1.0", PortableSettingsErrorCodes.InvalidFormat)]
     [InlineData("1e0", PortableSettingsErrorCodes.InvalidFormat)]

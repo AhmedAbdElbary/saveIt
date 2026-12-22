@@ -18,6 +18,10 @@ namespace CuttingOptimizer.Infrastructure.Configuration;
 public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
 {
     private const int StreamReadChunkBytes = 16_384;
+    private const int MaxDiagnostics = 64;
+    private const int MaxDiagnosticPathLength = 256;
+    private const int MaxDiagnosticMessageLength = 512;
+    private const int MaxTotalDiagnosticChars = 16_384;
 
     private static readonly byte[] Utf8Bom = [0xEF, 0xBB, 0xBF];
 
@@ -88,24 +92,24 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
         }
 
         var effectiveServerLimits = serverLimits ?? ServerLimits.Default;
-        var errors = new List<SettingsFileError>();
+        var diagnostics = new DiagnosticCollector();
         var state = new ParsedRootState();
 
         try
         {
             var reader = new Utf8JsonReader(utf8Bytes, StrictReaderOptions);
-            if (!ReadRootObject(ref reader, state, errors))
+            if (!ReadRootObject(ref reader, state, diagnostics))
             {
-                return SettingsFileResult<PortableSettingsSnapshot>.Failure(errors);
+                return SettingsFileResult<PortableSettingsSnapshot>.Failure(diagnostics.Errors);
             }
 
             if (reader.Read())
             {
-                errors.Add(new SettingsFileError(
+                diagnostics.Add(
                     string.Empty,
                     PortableSettingsErrorCodes.InvalidJson,
-                    "Unexpected trailing content after the root JSON object."));
-                return SettingsFileResult<PortableSettingsSnapshot>.Failure(errors);
+                    "Unexpected trailing content after the root JSON object.");
+                return SettingsFileResult<PortableSettingsSnapshot>.Failure(diagnostics.Errors);
             }
         }
         catch (JsonException)
@@ -123,7 +127,7 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
                 "Settings file contains invalid Unicode text.");
         }
 
-        return BuildAndValidateSnapshot(state, effectiveServerLimits, errors);
+        return BuildAndValidateSnapshot(state, effectiveServerLimits, diagnostics);
     }
 
     /// <inheritdoc />
@@ -225,23 +229,23 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
     private static bool ReadRootObject(
         ref Utf8JsonReader reader,
         ParsedRootState state,
-        List<SettingsFileError> errors)
+        DiagnosticCollector diagnostics)
     {
         if (!reader.Read())
         {
-            errors.Add(new SettingsFileError(
+            diagnostics.Add(
                 string.Empty,
                 PortableSettingsErrorCodes.InvalidJson,
-                "Settings file must not be empty or whitespace only."));
+                "Settings file must not be empty or whitespace only.");
             return false;
         }
 
         if (reader.TokenType != JsonTokenType.StartObject)
         {
-            errors.Add(new SettingsFileError(
+            diagnostics.Add(
                 string.Empty,
                 PortableSettingsErrorCodes.InvalidJson,
-                "Settings file root value must be a JSON object."));
+                "Settings file root value must be a JSON object.");
             return false;
         }
 
@@ -255,40 +259,50 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
 
             if (reader.TokenType != JsonTokenType.PropertyName)
             {
-                errors.Add(new SettingsFileError(
+                diagnostics.Add(
                     string.Empty,
                     PortableSettingsErrorCodes.InvalidJson,
-                    "Expected a JSON property name inside the root object."));
+                    "Expected a JSON property name inside the root object.");
                 return false;
             }
 
             var name = ReadPropertyName(ref reader);
             if (!reader.Read())
             {
-                errors.Add(new SettingsFileError(
-                    name,
+                var boundedEofPath = TruncateText(name, MaxDiagnosticPathLength);
+                diagnostics.Add(
+                    boundedEofPath,
                     PortableSettingsErrorCodes.InvalidJson,
-                    "Unexpected end of JSON while reading property value."));
+                    "Unexpected end of JSON while reading property value.");
                 return false;
             }
 
             if (!seenKeys.Add(name))
             {
-                errors.Add(new SettingsFileError(
-                    name,
-                    PortableSettingsErrorCodes.DuplicateProperty,
-                    $"Duplicate property '{name}' is not permitted."));
-                ConsumeValueValidatingDuplicates(ref reader, name, errors);
+                var boundedPath = TruncateText(name, MaxDiagnosticPathLength);
+                if (diagnostics.CanAdd)
+                {
+                    diagnostics.Add(
+                        boundedPath,
+                        PortableSettingsErrorCodes.DuplicateProperty,
+                        $"Duplicate property '{boundedPath}' is not permitted.");
+                }
+                else
+                {
+                    diagnostics.MarkError();
+                }
+
+                ConsumeValueValidatingDuplicates(ref reader, boundedPath, diagnostics);
                 continue;
             }
 
-            ReadRootPropertyValue(ref reader, name, state, errors);
+            ReadRootPropertyValue(ref reader, name, state, diagnostics);
         }
 
-        errors.Add(new SettingsFileError(
+        diagnostics.Add(
             string.Empty,
             PortableSettingsErrorCodes.InvalidJson,
-            "Unexpected end of JSON inside the root object."));
+            "Unexpected end of JSON inside the root object.");
         return false;
     }
 
@@ -296,64 +310,73 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
         ref Utf8JsonReader reader,
         string name,
         ParsedRootState state,
-        List<SettingsFileError> errors)
+        DiagnosticCollector diagnostics)
     {
         switch (name)
         {
             case "schemaVersion":
                 state.HasSchemaVersion = true;
-                ReadSchemaVersion(ref reader, state, errors);
+                ReadSchemaVersion(ref reader, state, diagnostics);
                 break;
             case "format":
                 state.HasFormat = true;
-                state.Format = ReadStrictString(ref reader, "format", errors);
+                state.Format = ReadStrictString(ref reader, "format", diagnostics);
                 break;
             case "unit":
                 state.HasUnit = true;
-                state.Unit = ReadStrictString(ref reader, "unit", errors);
+                state.Unit = ReadStrictString(ref reader, "unit", diagnostics);
                 break;
             case "stockLength":
                 state.HasStockLength = true;
-                state.StockLength = ReadStrictString(ref reader, "stockLength", errors);
+                state.StockLength = ReadStrictString(ref reader, "stockLength", diagnostics);
                 break;
             case "bladeWidth":
                 state.HasBladeWidth = true;
-                state.BladeWidth = ReadStrictString(ref reader, "bladeWidth", errors);
+                state.BladeWidth = ReadStrictString(ref reader, "bladeWidth", diagnostics);
                 break;
             case "kerfAccountingMode":
                 state.HasKerfAccountingMode = true;
-                state.KerfAccountingMode = ReadStrictString(ref reader, "kerfAccountingMode", errors);
+                state.KerfAccountingMode = ReadStrictString(ref reader, "kerfAccountingMode", diagnostics);
                 break;
             case "actualCutBoundaryPolicy":
                 state.HasActualCutBoundaryPolicy = true;
-                state.ActualCutBoundaryPolicy = ReadStrictString(ref reader, "actualCutBoundaryPolicy", errors);
+                state.ActualCutBoundaryPolicy = ReadStrictString(ref reader, "actualCutBoundaryPolicy", diagnostics);
                 break;
             case "startTrim":
                 state.HasStartTrim = true;
-                state.StartTrim = ReadStrictString(ref reader, "startTrim", errors);
+                state.StartTrim = ReadStrictString(ref reader, "startTrim", diagnostics);
                 break;
             case "endTrim":
                 state.HasEndTrim = true;
-                state.EndTrim = ReadStrictString(ref reader, "endTrim", errors);
+                state.EndTrim = ReadStrictString(ref reader, "endTrim", diagnostics);
                 break;
             case "minReusableRemnant":
                 state.HasMinReusableRemnant = true;
-                state.MinReusableRemnant = ReadStrictString(ref reader, "minReusableRemnant", errors);
+                state.MinReusableRemnant = ReadStrictString(ref reader, "minReusableRemnant", diagnostics);
                 break;
             case "objective":
                 state.HasObjective = true;
-                state.Objective = ReadStrictString(ref reader, "objective", errors);
+                state.Objective = ReadStrictString(ref reader, "objective", diagnostics);
                 break;
             case "requestedLimits":
                 state.HasRequestedLimits = true;
-                ReadRequestedLimitsObject(ref reader, state, errors);
+                ReadRequestedLimitsObject(ref reader, state, diagnostics);
                 break;
             default:
-                errors.Add(new SettingsFileError(
-                    name,
-                    PortableSettingsErrorCodes.UnknownProperty,
-                    $"Unknown property '{name}' is not permitted."));
-                ConsumeValueValidatingDuplicates(ref reader, name, errors);
+                var boundedPath = TruncateText(name, MaxDiagnosticPathLength);
+                if (diagnostics.CanAdd)
+                {
+                    diagnostics.Add(
+                        boundedPath,
+                        PortableSettingsErrorCodes.UnknownProperty,
+                        $"Unknown property '{boundedPath}' is not permitted.");
+                }
+                else
+                {
+                    diagnostics.MarkError();
+                }
+
+                ConsumeValueValidatingDuplicates(ref reader, boundedPath, diagnostics);
                 break;
         }
     }
@@ -361,48 +384,48 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
     private static void ReadSchemaVersion(
         ref Utf8JsonReader reader,
         ParsedRootState state,
-        List<SettingsFileError> errors)
+        DiagnosticCollector diagnostics)
     {
         if (reader.TokenType != JsonTokenType.Number || !IsStrictIntegerToken(reader.ValueSpan))
         {
-            errors.Add(new SettingsFileError(
+            diagnostics.Add(
                 "schemaVersion",
                 PortableSettingsErrorCodes.InvalidFormat,
-                "schemaVersion must be an exact JSON integer."));
-            ConsumeValueValidatingDuplicates(ref reader, "schemaVersion", errors);
+                "schemaVersion must be an exact JSON integer.");
+            ConsumeValueValidatingDuplicates(ref reader, "schemaVersion", diagnostics);
             return;
         }
 
         if (!TryParseInt32FromToken(reader.ValueSpan, out var version))
         {
-            errors.Add(new SettingsFileError(
+            diagnostics.Add(
                 "schemaVersion",
                 PortableSettingsErrorCodes.UnsupportedSchemaVersion,
-                $"Only schemaVersion {PortableSettingsConstants.SupportedSchemaVersion} is supported."));
+                $"Only schemaVersion {PortableSettingsConstants.SupportedSchemaVersion} is supported.");
             return;
         }
 
         if (version != PortableSettingsConstants.SupportedSchemaVersion)
         {
-            errors.Add(new SettingsFileError(
+            diagnostics.Add(
                 "schemaVersion",
                 PortableSettingsErrorCodes.UnsupportedSchemaVersion,
-                $"Unsupported schemaVersion '{version}'. Only version {PortableSettingsConstants.SupportedSchemaVersion} is supported."));
+                $"Unsupported schemaVersion '{version}'. Only version {PortableSettingsConstants.SupportedSchemaVersion} is supported.");
         }
     }
 
     private static void ReadRequestedLimitsObject(
         ref Utf8JsonReader reader,
         ParsedRootState state,
-        List<SettingsFileError> errors)
+        DiagnosticCollector diagnostics)
     {
         if (reader.TokenType != JsonTokenType.StartObject)
         {
-            errors.Add(new SettingsFileError(
+            diagnostics.Add(
                 "requestedLimits",
                 PortableSettingsErrorCodes.InvalidFormat,
-                "requestedLimits must be a JSON object when provided."));
-            ConsumeValueValidatingDuplicates(ref reader, "requestedLimits", errors);
+                "requestedLimits must be a JSON object when provided.");
+            ConsumeValueValidatingDuplicates(ref reader, "requestedLimits", diagnostics);
             return;
         }
 
@@ -416,31 +439,40 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
 
             if (reader.TokenType != JsonTokenType.PropertyName)
             {
-                errors.Add(new SettingsFileError(
+                diagnostics.Add(
                     "requestedLimits",
                     PortableSettingsErrorCodes.InvalidJson,
-                    "Expected a JSON property name inside requestedLimits."));
+                    "Expected a JSON property name inside requestedLimits.");
                 return;
             }
 
             var name = ReadPropertyName(ref reader);
-            var childPath = $"requestedLimits.{name}";
             if (!reader.Read())
             {
-                errors.Add(new SettingsFileError(
-                    childPath,
+                var boundedEofPath = AppendBoundedPath("requestedLimits", name);
+                diagnostics.Add(
+                    boundedEofPath,
                     PortableSettingsErrorCodes.InvalidJson,
-                    "Unexpected end of JSON while reading requestedLimits property value."));
+                    "Unexpected end of JSON while reading requestedLimits property value.");
                 return;
             }
 
             if (!seenKeys.Add(name))
             {
-                errors.Add(new SettingsFileError(
-                    childPath,
-                    PortableSettingsErrorCodes.DuplicateProperty,
-                    $"Duplicate property '{childPath}' is not permitted."));
-                ConsumeValueValidatingDuplicates(ref reader, childPath, errors);
+                var boundedPath = AppendBoundedPath("requestedLimits", name);
+                if (diagnostics.CanAdd)
+                {
+                    diagnostics.Add(
+                        boundedPath,
+                        PortableSettingsErrorCodes.DuplicateProperty,
+                        $"Duplicate property '{boundedPath}' is not permitted.");
+                }
+                else
+                {
+                    diagnostics.MarkError();
+                }
+
+                ConsumeValueValidatingDuplicates(ref reader, boundedPath, diagnostics);
                 continue;
             }
 
@@ -448,18 +480,27 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
             {
                 case "candidateEvaluations":
                     state.HasCandidateEvaluations = true;
-                    ReadCandidateEvaluations(ref reader, state, errors);
+                    ReadCandidateEvaluations(ref reader, state, diagnostics);
                     break;
                 case "executionTime":
                     state.HasExecutionTime = true;
-                    state.ExecutionTimeText = ReadStrictString(ref reader, "requestedLimits.executionTime", errors);
+                    state.ExecutionTimeText = ReadStrictString(ref reader, "requestedLimits.executionTime", diagnostics);
                     break;
                 default:
-                    errors.Add(new SettingsFileError(
-                        childPath,
-                        PortableSettingsErrorCodes.UnknownProperty,
-                        $"Unknown property '{childPath}' is not permitted."));
-                    ConsumeValueValidatingDuplicates(ref reader, childPath, errors);
+                    var boundedPath = AppendBoundedPath("requestedLimits", name);
+                    if (diagnostics.CanAdd)
+                    {
+                        diagnostics.Add(
+                            boundedPath,
+                            PortableSettingsErrorCodes.UnknownProperty,
+                            $"Unknown property '{boundedPath}' is not permitted.");
+                    }
+                    else
+                    {
+                        diagnostics.MarkError();
+                    }
+
+                    ConsumeValueValidatingDuplicates(ref reader, boundedPath, diagnostics);
                     break;
             }
         }
@@ -470,25 +511,25 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
     private static void ReadCandidateEvaluations(
         ref Utf8JsonReader reader,
         ParsedRootState state,
-        List<SettingsFileError> errors)
+        DiagnosticCollector diagnostics)
     {
         const string path = "requestedLimits.candidateEvaluations";
         if (reader.TokenType != JsonTokenType.Number || !IsStrictIntegerToken(reader.ValueSpan))
         {
-            errors.Add(new SettingsFileError(
+            diagnostics.Add(
                 path,
                 PortableSettingsErrorCodes.InvalidFormat,
-                "candidateEvaluations must be an exact JSON integer."));
-            ConsumeValueValidatingDuplicates(ref reader, path, errors);
+                "candidateEvaluations must be an exact JSON integer.");
+            ConsumeValueValidatingDuplicates(ref reader, path, diagnostics);
             return;
         }
 
         if (!TryParseInt64FromToken(reader.ValueSpan, out var value))
         {
-            errors.Add(new SettingsFileError(
+            diagnostics.Add(
                 path,
                 PortableSettingsErrorCodes.OutOfRange,
-                "candidateEvaluations is outside the supported Int64 range."));
+                "candidateEvaluations is outside the supported Int64 range.");
             return;
         }
 
@@ -498,18 +539,19 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
     private static string? ReadStrictString(
         ref Utf8JsonReader reader,
         string path,
-        List<SettingsFileError> errors)
+        DiagnosticCollector diagnostics)
     {
         if (reader.TokenType == JsonTokenType.String)
         {
             return reader.GetString();
         }
 
+        var boundedPath = TruncateText(path, MaxDiagnosticPathLength);
         var message = reader.TokenType == JsonTokenType.Null
-            ? $"Explicit null is not permitted for '{path}'."
-            : $"Property '{path}' must be a JSON string.";
-        errors.Add(new SettingsFileError(path, PortableSettingsErrorCodes.InvalidFormat, message));
-        ConsumeValueValidatingDuplicates(ref reader, path, errors);
+            ? $"Explicit null is not permitted for '{boundedPath}'."
+            : $"Property '{boundedPath}' must be a JSON string.";
+        diagnostics.Add(boundedPath, PortableSettingsErrorCodes.InvalidFormat, message);
+        ConsumeValueValidatingDuplicates(ref reader, boundedPath, diagnostics);
         return null;
     }
 
@@ -522,19 +564,20 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
     private static void ConsumeValueValidatingDuplicates(
         ref Utf8JsonReader reader,
         string path,
-        List<SettingsFileError> errors)
+        DiagnosticCollector diagnostics)
     {
         if (reader.TokenType is not (JsonTokenType.StartObject or JsonTokenType.StartArray))
         {
             return;
         }
 
+        var boundedRootPath = TruncateText(path, MaxDiagnosticPathLength);
         var frames = new Stack<(bool IsObject, HashSet<string>? Keys, string Path, int ArrayIndex)>();
         var initialIsObject = reader.TokenType == JsonTokenType.StartObject;
         frames.Push((
             initialIsObject,
             initialIsObject ? new HashSet<string>(StringComparer.Ordinal) : null,
-            path,
+            boundedRootPath,
             0));
         string? pendingProperty = null;
 
@@ -543,11 +586,11 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
             switch (reader.TokenType)
             {
                 case JsonTokenType.StartObject:
-                    var objPath = ResolveNestedChildPath(frames, ref pendingProperty);
+                    var objPath = ResolveBoundedContainerPath(frames, ref pendingProperty, diagnostics.CanAdd);
                     frames.Push((true, new HashSet<string>(StringComparer.Ordinal), objPath, 0));
                     break;
                 case JsonTokenType.StartArray:
-                    var arrPath = ResolveNestedChildPath(frames, ref pendingProperty);
+                    var arrPath = ResolveBoundedContainerPath(frames, ref pendingProperty, diagnostics.CanAdd);
                     frames.Push((false, null, arrPath, 0));
                     break;
                 case JsonTokenType.EndObject:
@@ -557,85 +600,185 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
                 case JsonTokenType.PropertyName:
                     var propName = ReadPropertyName(ref reader);
                     var current = frames.Peek();
-                    var propPath = string.IsNullOrEmpty(current.Path) ? propName : $"{current.Path}.{propName}";
                     if (!current.Keys!.Add(propName))
                     {
-                        errors.Add(new SettingsFileError(
-                            propPath,
-                            PortableSettingsErrorCodes.DuplicateProperty,
-                            $"Duplicate property '{propPath}' is not permitted."));
+                        if (diagnostics.CanAdd)
+                        {
+                            var boundedPath = AppendBoundedPath(current.Path, propName);
+                            diagnostics.Add(
+                                boundedPath,
+                                PortableSettingsErrorCodes.DuplicateProperty,
+                                $"Duplicate property '{boundedPath}' is not permitted.");
+                        }
+                        else
+                        {
+                            diagnostics.MarkError();
+                        }
                     }
 
                     pendingProperty = propName;
                     break;
                 default:
-                    ResolveNestedChildPath(frames, ref pendingProperty);
+                    AdvanceScalarValue(frames, ref pendingProperty);
                     break;
             }
         }
     }
 
-    private static string ResolveNestedChildPath(
+    private static string ResolveBoundedContainerPath(
         Stack<(bool IsObject, HashSet<string>? Keys, string Path, int ArrayIndex)> frames,
-        ref string? pendingProperty)
+        ref string? pendingProperty,
+        bool buildPath)
     {
         var top = frames.Peek();
         if (top.IsObject)
         {
             var property = pendingProperty ?? string.Empty;
             pendingProperty = null;
-            return string.IsNullOrEmpty(top.Path) ? property : $"{top.Path}.{property}";
+            if (!buildPath)
+            {
+                return top.Path;
+            }
+
+            return AppendBoundedPath(top.Path, property);
+        }
+
+        var index = top.ArrayIndex;
+        frames.Pop();
+        frames.Push((false, null, top.Path, checked(index + 1)));
+        if (!buildPath)
+        {
+            return top.Path;
+        }
+
+        return AppendBoundedArrayPath(top.Path, index);
+    }
+
+    private static void AdvanceScalarValue(
+        Stack<(bool IsObject, HashSet<string>? Keys, string Path, int ArrayIndex)> frames,
+        ref string? pendingProperty)
+    {
+        var top = frames.Peek();
+        if (top.IsObject)
+        {
+            pendingProperty = null;
+            return;
         }
 
         frames.Pop();
         frames.Push((false, null, top.Path, checked(top.ArrayIndex + 1)));
-        return $"{top.Path}[{top.ArrayIndex}]";
+    }
+
+    private static string AppendBoundedPath(string parentPath, string segment)
+    {
+        if (string.IsNullOrEmpty(parentPath))
+        {
+            return TruncateText(segment, MaxDiagnosticPathLength);
+        }
+
+        if (parentPath.Length >= MaxDiagnosticPathLength)
+        {
+            return parentPath;
+        }
+
+        var remaining = MaxDiagnosticPathLength - parentPath.Length - 1;
+        if (remaining <= 0)
+        {
+            return TruncateText(parentPath, MaxDiagnosticPathLength);
+        }
+
+        var boundedSegment = TruncateText(segment, remaining);
+        return $"{parentPath}.{boundedSegment}";
+    }
+
+    private static string AppendBoundedArrayPath(string parentPath, int index)
+    {
+        if (parentPath.Length >= MaxDiagnosticPathLength)
+        {
+            return parentPath;
+        }
+
+        var suffix = $"[{index}]";
+        if (parentPath.Length + suffix.Length <= MaxDiagnosticPathLength)
+        {
+            return $"{parentPath}{suffix}";
+        }
+
+        return TruncateText(parentPath, MaxDiagnosticPathLength);
+    }
+
+    private static string TruncateText(string value, int maxLength)
+    {
+        if (value.Length <= maxLength)
+        {
+            return value;
+        }
+
+        if (maxLength <= 3)
+        {
+            return value[..maxLength];
+        }
+
+        var prefixLength = maxLength - 3;
+        if (prefixLength > 0 && char.IsHighSurrogate(value[prefixLength - 1]))
+        {
+            prefixLength--;
+        }
+
+        return string.Concat(value.AsSpan(0, prefixLength), "...");
     }
 
     private static SettingsFileResult<PortableSettingsSnapshot> BuildAndValidateSnapshot(
         ParsedRootState state,
         ServerLimits serverLimits,
-        List<SettingsFileError> errors)
+        DiagnosticCollector diagnostics)
     {
+        var errors = diagnostics.Errors;
         if (!state.HasSchemaVersion)
         {
-            errors.Add(new SettingsFileError("schemaVersion", PortableSettingsErrorCodes.Required, "schemaVersion is required."));
+            diagnostics.Add("schemaVersion", PortableSettingsErrorCodes.Required, "schemaVersion is required.");
         }
 
         if (!state.HasFormat)
         {
-            errors.Add(new SettingsFileError("format", PortableSettingsErrorCodes.Required, "format is required."));
+            diagnostics.Add("format", PortableSettingsErrorCodes.Required, "format is required.");
         }
         else if (state.Format is not null
             && !string.Equals(state.Format, PortableSettingsConstants.FormatDiscriminator, StringComparison.Ordinal))
         {
-            errors.Add(new SettingsFileError(
+            diagnostics.Add(
                 "format",
                 PortableSettingsErrorCodes.InvalidFormat,
-                $"format must equal '{PortableSettingsConstants.FormatDiscriminator}'."));
+                $"format must equal '{PortableSettingsConstants.FormatDiscriminator}'.");
         }
 
-        var unit = ResolveUnit(state, errors);
-        var hasStock = TryResolveRequiredLength(state.HasStockLength, state.StockLength, unit, allowZero: false, "stockLength", errors, out var stockLength);
-        var hasBlade = TryResolveRequiredLength(state.HasBladeWidth, state.BladeWidth, unit, allowZero: true, "bladeWidth", errors, out var bladeWidth);
-        var hasStartTrim = TryResolveOptionalLength(state.HasStartTrim, state.StartTrim, unit, "startTrim", errors, out var startTrim);
-        var hasEndTrim = TryResolveOptionalLength(state.HasEndTrim, state.EndTrim, unit, "endTrim", errors, out var endTrim);
-        var hasRemnant = TryResolveRequiredLength(state.HasMinReusableRemnant, state.MinReusableRemnant, unit, allowZero: true, "minReusableRemnant", errors, out var minReusableRemnant);
+        var buildErrors = new List<SettingsFileError>();
+        var unit = ResolveUnit(state, buildErrors);
+        var hasStock = TryResolveRequiredLength(state.HasStockLength, state.StockLength, unit, allowZero: false, "stockLength", buildErrors, out var stockLength);
+        var hasBlade = TryResolveRequiredLength(state.HasBladeWidth, state.BladeWidth, unit, allowZero: true, "bladeWidth", buildErrors, out var bladeWidth);
+        var hasStartTrim = TryResolveOptionalLength(state.HasStartTrim, state.StartTrim, unit, "startTrim", buildErrors, out var startTrim);
+        var hasEndTrim = TryResolveOptionalLength(state.HasEndTrim, state.EndTrim, unit, "endTrim", buildErrors, out var endTrim);
+        var hasRemnant = TryResolveRequiredLength(state.HasMinReusableRemnant, state.MinReusableRemnant, unit, allowZero: true, "minReusableRemnant", buildErrors, out var minReusableRemnant);
 
-        var hasKerfMode = TryResolveRequiredEnum(state.HasKerfAccountingMode, state.KerfAccountingMode, "kerfAccountingMode", errors, out KerfAccountingMode kerfMode);
-        var hasBoundary = TryResolveOptionalEnum(state.HasActualCutBoundaryPolicy, state.ActualCutBoundaryPolicy, ActualCutBoundaryPolicy.RequireFullKerf, "actualCutBoundaryPolicy", errors, out var boundaryPolicy);
-        var hasObjective = TryResolveOptionalEnum(state.HasObjective, state.Objective, OptimizationObjective.BarsThenWaste, "objective", errors, out var objective);
+        var hasKerfMode = TryResolveRequiredEnum(state.HasKerfAccountingMode, state.KerfAccountingMode, "kerfAccountingMode", buildErrors, out KerfAccountingMode kerfMode);
+        var hasBoundary = TryResolveOptionalEnum(state.HasActualCutBoundaryPolicy, state.ActualCutBoundaryPolicy, ActualCutBoundaryPolicy.RequireFullKerf, "actualCutBoundaryPolicy", buildErrors, out var boundaryPolicy);
+        var hasObjective = TryResolveOptionalEnum(state.HasObjective, state.Objective, OptimizationObjective.BarsThenWaste, "objective", buildErrors, out var objective);
 
-        var requestedLimits = ResolveRequestedLimits(state, serverLimits, errors);
+        var requestedLimits = ResolveRequestedLimits(state, serverLimits, buildErrors);
+
+        foreach (var buildError in buildErrors)
+        {
+            diagnostics.Add(buildError.Field, buildError.Code, buildError.Message);
+        }
 
         if (hasKerfMode && hasBoundary
             && kerfMode == KerfAccountingMode.ConservativePerPiece
             && boundaryPolicy == ActualCutBoundaryPolicy.AllowPartialKerfAtStockEnd)
         {
-            errors.Add(new SettingsFileError(
+            diagnostics.Add(
                 "actualCutBoundaryPolicy",
                 PortableSettingsErrorCodes.IncompatiblePolicy,
-                "AllowPartialKerfAtStockEnd is incompatible with ConservativePerPiece accounting."));
+                "AllowPartialKerfAtStockEnd is incompatible with ConservativePerPiece accounting.");
         }
 
         if (unit is not null && hasStock && hasBlade && hasStartTrim && hasEndTrim && hasRemnant && hasKerfMode && hasBoundary && hasObjective)
@@ -659,11 +802,11 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
                     string.Equals(existing.Field, domainError.Field, StringComparison.Ordinal)
                     && string.Equals(existing.Code, domainError.Code, StringComparison.Ordinal)))
                 {
-                    errors.Add(domainError);
+                    diagnostics.Add(domainError.Field, domainError.Code, domainError.Message);
                 }
             }
 
-            if (errors.Count == 0)
+            if (!diagnostics.HasErrors && errors.Count == 0)
             {
                 return SettingsFileResult<PortableSettingsSnapshot>.Success(
                     new PortableSettingsSnapshot(settings, requestedLimits));
@@ -1002,6 +1145,65 @@ public sealed class PortableSettingsJsonSerializer : IPortableSettingsSerializer
     private static string FormatLengthInUnit(Length length, LengthUnit unit)
     {
         return LengthOperations.Format(LengthOperations.WithDisplayUnit(length, unit));
+    }
+
+    private sealed class DiagnosticCollector
+    {
+        private readonly List<SettingsFileError> _errors = new();
+        private int _totalChars;
+        private bool _hasErrors;
+        private bool _budgetExhausted;
+
+        public List<SettingsFileError> Errors
+        {
+            get
+            {
+                return _errors;
+            }
+        }
+
+        public bool HasErrors
+        {
+            get
+            {
+                return _hasErrors;
+            }
+        }
+
+        public bool CanAdd
+        {
+            get
+            {
+                return !_budgetExhausted && _errors.Count < MaxDiagnostics && _totalChars < MaxTotalDiagnosticChars;
+            }
+        }
+
+        public void MarkError()
+        {
+            _hasErrors = true;
+        }
+
+        public void Add(string field, string code, string message)
+        {
+            _hasErrors = true;
+            if (!CanAdd)
+            {
+                _budgetExhausted = true;
+                return;
+            }
+
+            var boundedField = TruncateText(field, MaxDiagnosticPathLength);
+            var boundedMessage = TruncateText(message, MaxDiagnosticMessageLength);
+            var entryChars = checked(boundedField.Length + code.Length + boundedMessage.Length);
+            if (_errors.Count > 0 && _totalChars + entryChars > MaxTotalDiagnosticChars)
+            {
+                _budgetExhausted = true;
+                return;
+            }
+
+            _errors.Add(new SettingsFileError(boundedField, code, boundedMessage));
+            _totalChars += entryChars;
+        }
     }
 
     private sealed class ParsedRootState
