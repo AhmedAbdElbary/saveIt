@@ -341,6 +341,134 @@ public sealed class PostgreSqlFixtureTests
     }
 
     [Fact]
+    public async Task Controlled_time_provider_serializes_overlapping_advances_without_losing_elapsed_time()
+    {
+        var start = new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero);
+        var clock = new ControlledTimeProvider(start);
+        var tenSecondDelay = Task.Delay(TimeSpan.FromSeconds(10), clock);
+
+        var firstCallbackEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseFirstCallback = new ManualResetEventSlim(false);
+        using var secondStarted = new ManualResetEventSlim(false);
+        var secondResult = new TaskCompletionSource<DateTimeOffset>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var firstTimer = clock.CreateTimer(
+            _ =>
+            {
+                firstCallbackEntered.TrySetResult();
+                Assert.True(releaseFirstCallback.Wait(TimeSpan.FromSeconds(5)));
+            },
+            state: null,
+            dueTime: TimeSpan.FromSeconds(2),
+            period: Timeout.InfiniteTimeSpan);
+
+        var firstAdvance = Task.Run(() => clock.Advance(TimeSpan.FromSeconds(5)));
+        await firstCallbackEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var secondThread = new Thread(() =>
+        {
+            secondStarted.Set();
+            try
+            {
+                secondResult.SetResult(clock.Advance(TimeSpan.FromSeconds(5)));
+            }
+            catch (Exception ex)
+            {
+                secondResult.SetException(ex);
+            }
+        })
+        {
+            IsBackground = true
+        };
+        secondThread.Start();
+
+        Assert.True(secondStarted.Wait(TimeSpan.FromSeconds(5)));
+        try
+        {
+            Assert.True(SpinWait.SpinUntil(
+                () => secondResult.Task.IsCompleted
+                    || (secondThread.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0,
+                TimeSpan.FromSeconds(5)));
+
+            Assert.False(secondResult.Task.IsCompleted);
+        }
+        finally
+        {
+            releaseFirstCallback.Set();
+        }
+
+        var results = await Task.WhenAll(firstAdvance, secondResult.Task).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(start.AddSeconds(5), results[0]);
+        Assert.Equal(start.AddSeconds(10), results[1]);
+        Assert.Equal(start.AddSeconds(10), clock.GetUtcNow());
+        Assert.True(tenSecondDelay.IsCompletedSuccessfully);
+        await tenSecondDelay;
+    }
+
+    [Fact]
+    public void Controlled_time_provider_allows_reentrant_advance_and_cross_thread_zero_due_timer()
+    {
+        var start = new DateTimeOffset(2026, 12, 22, 13, 0, 0, TimeSpan.Zero);
+        var clock = new ControlledTimeProvider(start);
+        var crossThreadZeroDueFired = 0;
+        var crossThreadChangeZeroFired = 0;
+        var resetCallbackSawTarget = false;
+
+        using var changeableTimer = clock.CreateTimer(
+            _ => Interlocked.Increment(ref crossThreadChangeZeroFired),
+            state: null,
+            dueTime: Timeout.InfiniteTimeSpan,
+            period: Timeout.InfiniteTimeSpan);
+
+        using var reentrantTimer = clock.CreateTimer(
+            _ =>
+            {
+                // Re-entrant Advance and AdvanceTo on the same thread must not deadlock.
+                clock.Advance(TimeSpan.FromSeconds(4));
+                clock.AdvanceTo(start.AddSeconds(8));
+
+                // Cross-thread zero-due CreateTimer/Change must not deadlock while Advance holds _advanceLock.
+                var helper = Task.Run(() =>
+                {
+                    using var zeroTimer = clock.CreateTimer(
+                        _ => Interlocked.Increment(ref crossThreadZeroDueFired),
+                        state: null,
+                        dueTime: TimeSpan.Zero,
+                        period: Timeout.InfiniteTimeSpan);
+                    Assert.True(changeableTimer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan));
+                });
+
+                Assert.True(helper.Wait(TimeSpan.FromSeconds(5)));
+            },
+            state: null,
+            dueTime: TimeSpan.FromSeconds(1),
+            period: Timeout.InfiniteTimeSpan);
+
+        var advanced = clock.Advance(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(start.AddSeconds(8), advanced);
+        Assert.Equal(1, Volatile.Read(ref crossThreadZeroDueFired));
+        Assert.Equal(1, Volatile.Read(ref crossThreadChangeZeroFired));
+
+        var resetTarget = start.AddSeconds(2);
+        using var resetTimer = clock.CreateTimer(
+            _ =>
+            {
+                clock.Reset(resetTarget);
+                resetCallbackSawTarget = clock.GetUtcNow() == resetTarget;
+            },
+            state: null,
+            dueTime: TimeSpan.FromSeconds(1),
+            period: Timeout.InfiniteTimeSpan);
+
+        var afterResetAdvance = clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.True(resetCallbackSawTarget);
+        Assert.Equal(resetTarget, afterResetAdvance);
+        Assert.Equal(resetTarget, clock.GetUtcNow());
+    }
+
+    [Fact]
     public async Task Postgres_fault_seam_injects_scripted_faults_and_recovers_on_subsequent_attempt()
     {
         await using var db = await _fixture.CreateDatabaseAsync();

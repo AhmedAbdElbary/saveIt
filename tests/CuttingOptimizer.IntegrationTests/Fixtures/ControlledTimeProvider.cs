@@ -9,6 +9,11 @@ public sealed class ControlledTimeProvider : TimeProvider
     private DateTimeOffset _utcNow;
     private readonly List<ControlledTimer> _timers = [];
     private long _nextSequence;
+    // Serializes Advance/AdvanceTo/Reset across threads while staying re-entrant on the same thread.
+    // Zero-due CreateTimer/Change intentionally bypass _advanceLock so callbacks waiting on another
+    // thread's zero-due timer do not deadlock.
+    private readonly object _advanceLock = new();
+    private long _resetEpoch;
 
     public ControlledTimeProvider()
         : this(DefaultInitialUtc)
@@ -69,7 +74,7 @@ public sealed class ControlledTimeProvider : TimeProvider
 
         if (flushTargetTicks is long targetTicks)
         {
-            AdvanceToTarget(targetTicks);
+            FlushDueTimers(targetTicks);
         }
 
         return timer;
@@ -82,44 +87,55 @@ public sealed class ControlledTimeProvider : TimeProvider
             throw new ArgumentOutOfRangeException(nameof(delta), "Controlled clock advance delta cannot be negative.");
         }
 
-        long targetTicks;
-
-        lock (_gate)
+        lock (_advanceLock)
         {
-            targetTicks = checked(_utcNow.UtcTicks + delta.Ticks);
-        }
+            long targetTicks;
 
-        return AdvanceToTarget(targetTicks);
+            lock (_gate)
+            {
+                targetTicks = checked(_utcNow.UtcTicks + delta.Ticks);
+            }
+
+            return AdvanceToTarget(targetTicks);
+        }
     }
 
     public DateTimeOffset AdvanceTo(DateTimeOffset targetUtc)
     {
         var normalized = targetUtc.ToUniversalTime();
-        long targetTicks;
 
-        lock (_gate)
+        lock (_advanceLock)
         {
-            if (normalized < _utcNow)
+            long targetTicks;
+
+            lock (_gate)
             {
-                throw new ArgumentOutOfRangeException(
-                    nameof(targetUtc),
-                    $"Target UTC timestamp {normalized:O} precedes current controlled clock {_utcNow:O}.");
+                if (normalized < _utcNow)
+                {
+                    throw new ArgumentOutOfRangeException(
+                        nameof(targetUtc),
+                        $"Target UTC timestamp {normalized:O} precedes current controlled clock {_utcNow:O}.");
+                }
+
+                targetTicks = normalized.UtcTicks;
             }
 
-            targetTicks = normalized.UtcTicks;
+            return AdvanceToTarget(targetTicks);
         }
-
-        return AdvanceToTarget(targetTicks);
     }
 
     public DateTimeOffset Reset(DateTimeOffset utcNow)
     {
         var normalized = utcNow.ToUniversalTime();
 
-        lock (_gate)
+        lock (_advanceLock)
         {
-            _utcNow = normalized;
-            return _utcNow;
+            lock (_gate)
+            {
+                _utcNow = normalized;
+                _resetEpoch++;
+                return _utcNow;
+            }
         }
     }
 
@@ -147,31 +163,26 @@ public sealed class ControlledTimeProvider : TimeProvider
 
     private DateTimeOffset AdvanceToTarget(long targetTicks)
     {
+        long startResetEpoch;
+
+        lock (_gate)
+        {
+            startResetEpoch = _resetEpoch;
+        }
+
         while (true)
         {
-            TimerCallback? callback = null;
-            object? state = null;
+            TimerCallback? callback;
+            object? state;
 
             lock (_gate)
             {
-                ControlledTimer? nextTimer = null;
-                for (var i = 0; i < _timers.Count; i++)
+                if (_resetEpoch != startResetEpoch)
                 {
-                    var candidate = _timers[i];
-                    if (candidate.DueTicks is not long candidateDue || candidateDue > targetTicks)
-                    {
-                        continue;
-                    }
-
-                    if (nextTimer is null
-                        || candidateDue < nextTimer.DueTicks
-                        || (candidateDue == nextTimer.DueTicks && candidate.Sequence < nextTimer.Sequence))
-                    {
-                        nextTimer = candidate;
-                    }
+                    return _utcNow;
                 }
 
-                if (nextTimer is null)
+                if (!TryDequeueNextDueTimerLocked(targetTicks, out callback, out state, out var fireTicks))
                 {
                     if (targetTicks > _utcNow.UtcTicks)
                     {
@@ -181,27 +192,13 @@ public sealed class ControlledTimeProvider : TimeProvider
                     return _utcNow;
                 }
 
-                var fireTicks = nextTimer.DueTicks!.Value;
                 if (fireTicks > _utcNow.UtcTicks)
                 {
                     _utcNow = new DateTimeOffset(fireTicks, TimeSpan.Zero);
                 }
-
-                // Reschedule before releasing _gate so re-entrant Change/Dispose inside the callback wins.
-                if (nextTimer.PeriodTicks is long periodTicks)
-                {
-                    nextTimer.DueTicks = SaturatingAddTicks(fireTicks, periodTicks);
-                }
-                else
-                {
-                    nextTimer.DueTicks = null;
-                }
-
-                callback = nextTimer.Callback;
-                state = nextTimer.State;
             }
 
-            callback(state);
+            callback!(state);
         }
     }
 
@@ -240,6 +237,73 @@ public sealed class ControlledTimeProvider : TimeProvider
             timer.PeriodTicks = null;
             _timers.Remove(timer);
         }
+    }
+
+    private void FlushDueTimers(long maxTicks)
+    {
+        while (true)
+        {
+            TimerCallback? callback;
+            object? state;
+
+            lock (_gate)
+            {
+                if (!TryDequeueNextDueTimerLocked(maxTicks, out callback, out state, out _))
+                {
+                    return;
+                }
+            }
+
+            callback!(state);
+        }
+    }
+
+    private bool TryDequeueNextDueTimerLocked(
+        long maxTicks,
+        out TimerCallback? callback,
+        out object? state,
+        out long fireTicks)
+    {
+        ControlledTimer? nextTimer = null;
+        for (var i = 0; i < _timers.Count; i++)
+        {
+            var candidate = _timers[i];
+            if (candidate.DueTicks is not long candidateDue || candidateDue > maxTicks)
+            {
+                continue;
+            }
+
+            if (nextTimer is null
+                || candidateDue < nextTimer.DueTicks
+                || (candidateDue == nextTimer.DueTicks && candidate.Sequence < nextTimer.Sequence))
+            {
+                nextTimer = candidate;
+            }
+        }
+
+        if (nextTimer is null)
+        {
+            callback = null;
+            state = null;
+            fireTicks = 0;
+            return false;
+        }
+
+        fireTicks = nextTimer.DueTicks!.Value;
+
+        // Reschedule before releasing _gate so re-entrant Change/Dispose inside the callback wins.
+        if (nextTimer.PeriodTicks is long periodTicks)
+        {
+            nextTimer.DueTicks = SaturatingAddTicks(fireTicks, periodTicks);
+        }
+        else
+        {
+            nextTimer.DueTicks = null;
+        }
+
+        callback = nextTimer.Callback;
+        state = nextTimer.State;
+        return true;
     }
 
     private sealed class ControlledTimer : ITimer
@@ -294,7 +358,7 @@ public sealed class ControlledTimeProvider : TimeProvider
 
             if (flushTargetTicks is long targetTicks)
             {
-                _provider.AdvanceToTarget(targetTicks);
+                _provider.FlushDueTimers(targetTicks);
             }
 
             return true;
