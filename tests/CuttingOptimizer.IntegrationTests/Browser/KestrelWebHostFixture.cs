@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Routing;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -69,63 +70,32 @@ public sealed class KestrelWebHostFixture : IAsyncLifetime
     private static async Task<WebApplication> StartControlHarnessHostAsync()
     {
         var repositoryRoot = FindRepositoryRoot();
-        var uiWwwroot = Path.Combine(repositoryRoot, "src", "CuttingOptimizer.Ui", "wwwroot");
-
-        var builder = WebApplication.CreateBuilder();
+        var webProjectDir = Path.Combine(repositoryRoot, "src", "CuttingOptimizer.Web");
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ApplicationName = "CuttingOptimizer.Web",
+            ContentRootPath = webProjectDir,
+            WebRootPath = Path.Combine(webProjectDir, "wwwroot")
+        });
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel(options =>
         {
             options.Listen(IPAddress.Loopback, 0);
         });
+        builder.WebHost.UseStaticWebAssets();
+        builder.Services.AddRazorComponents()
+            .AddInteractiveServerComponents();
 
         var app = builder.Build();
-        app.UseStaticFiles(new StaticFileOptions
-        {
-            FileProvider = new PhysicalFileProvider(uiWwwroot),
-            RequestPath = "/_content/CuttingOptimizer.Ui"
-        });
+        app.UseAntiforgery();
 
-        app.MapGet("/harness/controls", async context =>
-        {
-            var invalid = string.Equals(context.Request.Query["state"], "invalid", StringComparison.OrdinalIgnoreCase);
-            var html = await RenderControlsHarnessHtmlAsync(context.RequestServices, invalid);
-            context.Response.ContentType = "text/html; charset=utf-8";
-            await context.Response.WriteAsync(html);
-        });
+        var manifestPath = Path.Combine(AppContext.BaseDirectory, "CuttingOptimizer.Web.staticwebassets.endpoints.json");
+        app.MapStaticAssets(manifestPath);
+        app.MapRazorComponents<HarnessApp>()
+            .AddInteractiveServerRenderMode();
 
         await app.StartAsync();
         return app;
-    }
-
-    private static async Task<string> RenderControlsHarnessHtmlAsync(IServiceProvider services, bool invalid)
-    {
-        var loggerFactory = services.GetRequiredService<ILoggerFactory>();
-        await using var htmlRenderer = new HtmlRenderer(services, loggerFactory);
-
-        var body = await htmlRenderer.Dispatcher.InvokeAsync(async () =>
-        {
-            var parameters = ParameterView.FromDictionary(new Dictionary<string, object?>
-            {
-                [nameof(ControlsHarnessDocument.Invalid)] = invalid
-            });
-            var rendered = await htmlRenderer.RenderComponentAsync<ControlsHarnessDocument>(parameters);
-            return rendered.ToHtmlString();
-        });
-
-        return $"""
-            <!DOCTYPE html>
-            <html lang="en">
-            <head>
-                <meta charset="utf-8" />
-                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-                <title>Controls harness — SaveIt test fixture</title>
-                <link rel="stylesheet" href="/_content/CuttingOptimizer.Ui/css/carbon.css" />
-            </head>
-            <body>
-                {body}
-            </body>
-            </html>
-            """;
     }
 
     private static string ResolveServerAddress(WebApplication app)
@@ -206,6 +176,307 @@ public sealed class KestrelWebHostFixture : IAsyncLifetime
             }
 
             base.Dispose(disposing);
+        }
+    }
+
+    public sealed class HarnessApp : ComponentBase
+    {
+        [CascadingParameter]
+        private HttpContext? HttpContext { get; set; }
+
+        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
+        {
+            var isSubpath = HttpContext?.Request.Path.StartsWithSegments("/subpath", StringComparison.OrdinalIgnoreCase) == true;
+            var baseHref = isSubpath ? "/subpath/" : "/";
+
+            builder.AddMarkupContent(0, "<!DOCTYPE html>");
+            builder.OpenElement(1, "html");
+            builder.AddAttribute(2, "lang", "en");
+
+            builder.OpenElement(3, "head");
+            builder.AddMarkupContent(4, "<meta charset=\"utf-8\" /><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />");
+            builder.OpenElement(5, "base");
+            builder.AddAttribute(6, "href", baseHref);
+            builder.CloseElement();
+            builder.OpenElement(7, "title");
+            builder.AddContent(8, "Controls harness — SaveIt test fixture");
+            builder.CloseElement();
+            builder.OpenElement(9, "link");
+            builder.AddAttribute(10, "rel", "stylesheet");
+            builder.AddAttribute(11, "href", "/_content/CuttingOptimizer.Ui/css/carbon.css");
+            builder.CloseElement();
+            builder.CloseElement();
+
+            builder.OpenElement(12, "body");
+            builder.OpenComponent<Router>(13);
+            builder.AddAttribute(14, nameof(Router.AppAssembly), typeof(KestrelWebHostFixture).Assembly);
+            builder.AddAttribute(15, nameof(Router.Found), (RenderFragment<RouteData>)(routeData => foundBuilder =>
+            {
+                foundBuilder.OpenComponent<RouteView>(16);
+                foundBuilder.AddAttribute(17, nameof(RouteView.RouteData), routeData);
+                foundBuilder.CloseComponent();
+            }));
+            builder.CloseComponent();
+
+            builder.OpenElement(18, "script");
+            builder.AddAttribute(19, "src", "/_framework/blazor.web.js");
+            builder.CloseElement();
+            builder.CloseElement();
+
+            builder.CloseElement();
+        }
+    }
+
+    [Route("/harness/controls")]
+    public sealed class ControlsHarnessPage : ComponentBase
+    {
+        [SupplyParameterFromQuery(Name = "state")]
+        public string? State { get; set; }
+
+        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
+        {
+            var invalid = string.Equals(State, "invalid", StringComparison.OrdinalIgnoreCase);
+            builder.OpenComponent<ControlsHarnessDocument>(0);
+            builder.AddAttribute(1, nameof(ControlsHarnessDocument.Invalid), invalid);
+            builder.CloseComponent();
+        }
+    }
+
+    [Route("/subpath/page")]
+    public sealed class SubpathHarnessPage : ComponentBase
+    {
+        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<ControlsHarnessDocument>(0);
+            builder.AddAttribute(1, nameof(ControlsHarnessDocument.Invalid), false);
+            builder.CloseComponent();
+        }
+    }
+
+    [Route("/harness/interactive")]
+    public sealed class InteractiveHarnessPage : ComponentBase
+    {
+        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<ControlsHarnessInteractive>(0);
+            builder.AddComponentRenderMode(new InteractiveServerRenderMode(prerender: true));
+            builder.CloseComponent();
+        }
+    }
+
+    public sealed class ControlsHarnessInteractive : ComponentBase
+    {
+        private string? _inputModeValue = "2400";
+        private int _inputModeFocusCount;
+        private int _inputModeBlurCount;
+
+        private string? _changeModeValue = "1200";
+        private int _changeModeFocusCount;
+        private int _changeModeBlurCount;
+
+        private string? _selectedUnit = "mm";
+        private int _selectFocusCount;
+        private int _selectBlurCount;
+
+        private int _buttonClickCount;
+        private int _disabledButtonClickCount;
+        private bool _notificationVisible = true;
+        private int _notificationDismissCount;
+
+        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<AppShell>(0);
+            builder.AddAttribute(1, nameof(AppShell.BrandPrefix), "SaveIt");
+            builder.AddAttribute(2, nameof(AppShell.BrandName), "Interactive Control Harness");
+            builder.AddAttribute(3, nameof(AppShell.HomeHref), "/harness/interactive");
+            builder.AddAttribute(4, nameof(AppShell.ChildContent), (RenderFragment)(contentBuilder =>
+            {
+                contentBuilder.OpenElement(10, "div");
+                contentBuilder.AddAttribute(11, "class", "cds--row");
+                contentBuilder.OpenElement(12, "div");
+                contentBuilder.AddAttribute(13, "class", "cds--col-lg-8 cds--col-md-8 cds--col-sm-4 saveit-stack");
+
+                contentBuilder.OpenElement(14, "h1");
+                contentBuilder.AddAttribute(15, "class", "saveit-page-heading");
+                contentBuilder.AddContent(16, "Interactive Carbon controls harness");
+                contentBuilder.CloseElement();
+
+                if (_notificationVisible)
+                {
+                    contentBuilder.OpenComponent<CarbonInlineNotification>(20);
+                    contentBuilder.AddAttribute(21, nameof(CarbonInlineNotification.Kind), CarbonInlineNotification.CarbonNotificationKind.Info);
+                    contentBuilder.AddAttribute(22, nameof(CarbonInlineNotification.Title), "Interactive controls ready");
+                    contentBuilder.AddAttribute(23, nameof(CarbonInlineNotification.Subtitle), "Dismiss to verify OnDismiss callback wiring.");
+                    contentBuilder.AddAttribute(24, nameof(CarbonInlineNotification.Dismissible), true);
+                    contentBuilder.AddAttribute(25, nameof(CarbonInlineNotification.OnDismiss), EventCallback.Factory.Create(this, HandleNotificationDismiss));
+                    contentBuilder.CloseComponent();
+                }
+
+                contentBuilder.OpenComponent<CarbonTextInput>(30);
+                contentBuilder.AddAttribute(31, nameof(CarbonTextInput.Id), "input-mode-input");
+                contentBuilder.AddAttribute(32, nameof(CarbonTextInput.Label), "UpdateOnInput true length");
+                contentBuilder.AddAttribute(33, nameof(CarbonTextInput.Value), _inputModeValue);
+                contentBuilder.AddAttribute(34, nameof(CarbonTextInput.ValueChanged), EventCallback.Factory.Create<string?>(this, HandleInputModeValueChanged));
+                contentBuilder.AddAttribute(35, nameof(CarbonTextInput.UpdateOnInput), true);
+                contentBuilder.AddAttribute(36, nameof(CarbonTextInput.HelperText), "Updates state on every input event.");
+                contentBuilder.AddAttribute(37, nameof(CarbonTextInput.OnFocus), EventCallback.Factory.Create<FocusEventArgs>(this, HandleInputModeFocus));
+                contentBuilder.AddAttribute(38, nameof(CarbonTextInput.OnBlur), EventCallback.Factory.Create<FocusEventArgs>(this, HandleInputModeBlur));
+                contentBuilder.CloseComponent();
+
+                contentBuilder.OpenComponent<CarbonTextInput>(40);
+                contentBuilder.AddAttribute(41, nameof(CarbonTextInput.Id), "change-mode-input");
+                contentBuilder.AddAttribute(42, nameof(CarbonTextInput.Label), "UpdateOnInput false length");
+                contentBuilder.AddAttribute(43, nameof(CarbonTextInput.Value), _changeModeValue);
+                contentBuilder.AddAttribute(44, nameof(CarbonTextInput.ValueChanged), EventCallback.Factory.Create<string?>(this, HandleChangeModeValueChanged));
+                contentBuilder.AddAttribute(45, nameof(CarbonTextInput.UpdateOnInput), false);
+                contentBuilder.AddAttribute(46, nameof(CarbonTextInput.HelperText), "Updates state on change/blur only.");
+                contentBuilder.AddAttribute(47, nameof(CarbonTextInput.OnFocus), EventCallback.Factory.Create<FocusEventArgs>(this, HandleChangeModeFocus));
+                contentBuilder.AddAttribute(48, nameof(CarbonTextInput.OnBlur), EventCallback.Factory.Create<FocusEventArgs>(this, HandleChangeModeBlur));
+                contentBuilder.CloseComponent();
+
+                contentBuilder.OpenComponent<CarbonSelect>(50);
+                contentBuilder.AddAttribute(51, nameof(CarbonSelect.Id), "interactive-unit-select");
+                contentBuilder.AddAttribute(52, nameof(CarbonSelect.Label), "Interactive unit label");
+                contentBuilder.AddAttribute(53, nameof(CarbonSelect.Value), _selectedUnit);
+                contentBuilder.AddAttribute(54, nameof(CarbonSelect.ValueChanged), EventCallback.Factory.Create<string?>(this, HandleSelectValueChanged));
+                contentBuilder.AddAttribute(55, nameof(CarbonSelect.HelperText), "Select a unit to verify selection propagation.");
+                contentBuilder.AddAttribute(56, nameof(CarbonSelect.OnFocus), EventCallback.Factory.Create<FocusEventArgs>(this, HandleSelectFocus));
+                contentBuilder.AddAttribute(57, nameof(CarbonSelect.OnBlur), EventCallback.Factory.Create<FocusEventArgs>(this, HandleSelectBlur));
+                contentBuilder.AddAttribute(58, nameof(CarbonSelect.ChildContent), (RenderFragment)(optionBuilder =>
+                {
+                    optionBuilder.OpenElement(59, "option");
+                    optionBuilder.AddAttribute(60, "value", string.Empty);
+                    optionBuilder.AddContent(61, "Select a unit");
+                    optionBuilder.CloseElement();
+
+                    optionBuilder.OpenElement(62, "option");
+                    optionBuilder.AddAttribute(63, "value", "mm");
+                    optionBuilder.AddContent(64, "Millimeters (mm)");
+                    optionBuilder.CloseElement();
+
+                    optionBuilder.OpenElement(65, "option");
+                    optionBuilder.AddAttribute(66, "value", "cm");
+                    optionBuilder.AddContent(67, "Centimeters (cm)");
+                    optionBuilder.CloseElement();
+                }));
+                contentBuilder.CloseComponent();
+
+                contentBuilder.OpenComponent<CarbonButton>(70);
+                contentBuilder.AddAttribute(71, "id", "interactive-primary-btn");
+                contentBuilder.AddAttribute(72, nameof(CarbonButton.Kind), CarbonButton.CarbonButtonKind.Primary);
+                contentBuilder.AddAttribute(73, nameof(CarbonButton.OnClick), EventCallback.Factory.Create<MouseEventArgs>(this, HandlePrimaryButtonClick));
+                contentBuilder.AddAttribute(74, nameof(CarbonButton.ChildContent), (RenderFragment)(buttonBuilder =>
+                {
+                    buttonBuilder.AddContent(75, "Primary action");
+                }));
+                contentBuilder.CloseComponent();
+
+                contentBuilder.OpenComponent<CarbonButton>(80);
+                contentBuilder.AddAttribute(81, "id", "interactive-disabled-btn");
+                contentBuilder.AddAttribute(82, nameof(CarbonButton.Kind), CarbonButton.CarbonButtonKind.Secondary);
+                contentBuilder.AddAttribute(83, nameof(CarbonButton.Disabled), true);
+                contentBuilder.AddAttribute(84, nameof(CarbonButton.OnClick), EventCallback.Factory.Create<MouseEventArgs>(this, HandleDisabledButtonClick));
+                contentBuilder.AddAttribute(85, nameof(CarbonButton.ChildContent), (RenderFragment)(buttonBuilder =>
+                {
+                    buttonBuilder.AddContent(86, "Disabled action");
+                }));
+                contentBuilder.CloseComponent();
+
+                contentBuilder.OpenElement(90, "dl");
+                contentBuilder.AddAttribute(91, "id", "harness-state");
+                foreach (var (id, value) in new (string Id, string Value)[]
+                {
+                    ("input-mode-value", _inputModeValue ?? string.Empty),
+                    ("input-mode-focus-count", _inputModeFocusCount.ToString()),
+                    ("input-mode-blur-count", _inputModeBlurCount.ToString()),
+                    ("change-mode-value", _changeModeValue ?? string.Empty),
+                    ("change-mode-focus-count", _changeModeFocusCount.ToString()),
+                    ("change-mode-blur-count", _changeModeBlurCount.ToString()),
+                    ("select-value", _selectedUnit ?? string.Empty),
+                    ("select-focus-count", _selectFocusCount.ToString()),
+                    ("select-blur-count", _selectBlurCount.ToString()),
+                    ("button-click-count", _buttonClickCount.ToString()),
+                    ("disabled-button-click-count", _disabledButtonClickCount.ToString()),
+                    ("notification-visible", _notificationVisible ? "true" : "false"),
+                    ("notification-dismiss-count", _notificationDismissCount.ToString())
+                })
+                {
+                    contentBuilder.OpenElement(92, "dt");
+                    contentBuilder.AddContent(93, id);
+                    contentBuilder.CloseElement();
+
+                    contentBuilder.OpenElement(94, "dd");
+                    contentBuilder.AddAttribute(95, "id", $"state-{id}");
+                    contentBuilder.AddContent(96, value);
+                    contentBuilder.CloseElement();
+                }
+                contentBuilder.CloseElement();
+
+                contentBuilder.CloseElement();
+                contentBuilder.CloseElement();
+            }));
+            builder.CloseComponent();
+        }
+
+        private void HandleInputModeValueChanged(string? value)
+        {
+            _inputModeValue = value;
+        }
+
+        private void HandleInputModeFocus(FocusEventArgs _)
+        {
+            _inputModeFocusCount++;
+        }
+
+        private void HandleInputModeBlur(FocusEventArgs _)
+        {
+            _inputModeBlurCount++;
+        }
+
+        private void HandleChangeModeValueChanged(string? value)
+        {
+            _changeModeValue = value;
+        }
+
+        private void HandleChangeModeFocus(FocusEventArgs _)
+        {
+            _changeModeFocusCount++;
+        }
+
+        private void HandleChangeModeBlur(FocusEventArgs _)
+        {
+            _changeModeBlurCount++;
+        }
+
+        private void HandleSelectValueChanged(string? value)
+        {
+            _selectedUnit = value;
+        }
+
+        private void HandleSelectFocus(FocusEventArgs _)
+        {
+            _selectFocusCount++;
+        }
+
+        private void HandleSelectBlur(FocusEventArgs _)
+        {
+            _selectBlurCount++;
+        }
+
+        private void HandlePrimaryButtonClick(MouseEventArgs _)
+        {
+            _buttonClickCount++;
+        }
+
+        private void HandleDisabledButtonClick(MouseEventArgs _)
+        {
+            _disabledButtonClickCount++;
+        }
+
+        private void HandleNotificationDismiss()
+        {
+            _notificationVisible = false;
+            _notificationDismissCount++;
         }
     }
 

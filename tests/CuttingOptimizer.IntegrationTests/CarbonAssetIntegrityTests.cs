@@ -9,6 +9,14 @@ public class CarbonAssetIntegrityTests
         @"/\*.*?\*/",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Singleline);
 
+    private static readonly Regex LayoutVarReferencePattern = new(
+        @"var\(\s*(--cds-layout-[a-z0-9-]+)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex LayoutVarDefinitionPattern = new(
+        @"(--cds-layout-[a-z0-9-]+)\s*:",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private static readonly Regex UrlFunctionPattern = new(
         @"url\(\s*['""]?([^'"")\s]+)['""]?\s*\)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
@@ -94,6 +102,40 @@ public class CarbonAssetIntegrityTests
         var licensePath = Path.Combine(fontsDirectory, "OFL-1.1.txt");
         Assert.True(File.Exists(licensePath), $"Missing IBM Plex SIL OFL-1.1 license notice: {licensePath}");
         Assert.Contains("SIL OPEN FONT LICENSE", File.ReadAllText(licensePath), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Bundled_carbon_assets_include_apache_license_notice()
+    {
+        var root = FindRepositoryRoot();
+        var licensePath = Path.Combine(root, "src", "CuttingOptimizer.Ui", "wwwroot", "licenses", "Apache-2.0.txt");
+        Assert.True(File.Exists(licensePath), $"Missing Carbon Apache-2.0 license notice: {licensePath}");
+
+        var licenseText = File.ReadAllText(licensePath);
+        Assert.Contains("Apache License", licenseText, StringComparison.Ordinal);
+        Assert.Contains("Version 2.0, January 2004", licenseText, StringComparison.Ordinal);
+        Assert.Contains("Copyright 2015 IBM Corp.", licenseText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Compiled_carbon_css_defines_all_referenced_layout_variables()
+    {
+        var root = FindRepositoryRoot();
+        var cssPath = Path.Combine(root, "src", "CuttingOptimizer.Ui", "wwwroot", "css", "carbon.css");
+        var cssContent = CssCommentPattern.Replace(File.ReadAllText(cssPath), string.Empty);
+
+        var defined = LayoutVarDefinitionPattern.Matches(cssContent)
+            .Select(static match => match.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+        var referenced = LayoutVarReferencePattern.Matches(cssContent)
+            .Select(static match => match.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.NotEmpty(defined);
+        var undefined = referenced.Except(defined, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        Assert.True(
+            undefined.Length == 0,
+            "Undefined Carbon layout CSS variables in carbon.css: " + string.Join(", ", undefined));
     }
 
     private static void CollectDependencyNames(

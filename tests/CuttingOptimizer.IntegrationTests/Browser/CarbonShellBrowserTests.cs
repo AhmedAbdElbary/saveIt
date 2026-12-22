@@ -60,7 +60,7 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
         var page = await context.NewPageAsync();
         var tracker = AttachRequestAndErrorTracking(page, _fixture.WebBaseUrl, allowedDocumentStatus: 404);
 
-        var response = await page.GotoAsync($"{_fixture.WebBaseUrl}/definitely-missing-page", new PageGotoOptions
+        var response = await page.GotoAsync($"{_fixture.WebBaseUrl}/definitely-missing-page?from=skip-test", new PageGotoOptions
         {
             WaitUntil = WaitUntilState.NetworkIdle
         });
@@ -70,7 +70,32 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
         Assert.Equal(1, await page.Locator("h1").CountAsync());
         Assert.Contains("Page not found", await page.Locator("h1").InnerTextAsync(), StringComparison.Ordinal);
 
+        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: false);
         await AssertNoAxeViolationsAsync(page, "Web host /not-found");
+        tracker.AssertClean();
+    }
+
+    [Fact]
+    public async Task Controls_harness_subpath_skip_link_preserves_base_path_and_query_string()
+    {
+        await using var context = await _fixture.Browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 800 }
+        });
+        var page = await context.NewPageAsync();
+        var tracker = AttachRequestAndErrorTracking(page, _fixture.HarnessBaseUrl);
+
+        var response = await page.GotoAsync($"{_fixture.HarnessBaseUrl}/subpath/page?tab=kerf", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.NetworkIdle
+        });
+
+        Assert.NotNull(response);
+        Assert.Equal(200, response.Status);
+        Assert.Equal("/subpath/", await page.Locator("base").GetAttributeAsync("href"));
+        Assert.Equal("/subpath/page?tab=kerf#main-content", await page.Locator(".cds--skip-to-content").GetAttributeAsync("href"));
+
+        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: true);
         tracker.AssertClean();
     }
 
@@ -104,6 +129,7 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
         Assert.Equal("status", await infoNotification.GetAttributeAsync("role"));
         Assert.True(await infoNotification.Locator("svg").CountAsync() >= 1);
 
+        await AssertCarbonControlDimensionsAsync(page);
         await AssertSkipLinkActivationAsync(page, requireFirstTabStop: true);
         await AssertKeyboardTabOrderAsync(page);
         await AssertNoAxeViolationsAsync(page, "Controls harness (valid)");
@@ -156,12 +182,131 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
         Assert.True(await errorNotification.Locator("svg").CountAsync() >= 1);
         Assert.Contains("Error:", await errorNotification.InnerTextAsync(), StringComparison.Ordinal);
 
+        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: true);
         await AssertNoAxeViolationsAsync(page, "Controls harness (invalid, 375px)");
         tracker.AssertClean();
     }
 
+    [Fact]
+    public async Task Controls_harness_interactive_wires_values_focus_blur_and_callbacks_via_blazor_runtime()
+    {
+        await using var context = await _fixture.Browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 800 }
+        });
+        var page = await context.NewPageAsync();
+        var tracker = AttachRequestAndErrorTracking(page, _fixture.HarnessBaseUrl);
+
+        var response = await page.GotoAsync($"{_fixture.HarnessBaseUrl}/harness/interactive", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.NetworkIdle
+        });
+
+        Assert.NotNull(response);
+        Assert.Equal(200, response.Status);
+
+        var inputModeField = page.Locator("#input-mode-input");
+        await inputModeField.FocusAsync();
+        await ExpectStateAsync(page, "state-input-mode-focus-count", "1");
+
+        await inputModeField.FillAsync("12.34abc");
+        await ExpectStateAsync(page, "state-input-mode-value", "12.34abc");
+        await inputModeField.BlurAsync();
+        await ExpectStateAsync(page, "state-input-mode-blur-count", "1");
+
+        var changeModeField = page.Locator("#change-mode-input");
+        await changeModeField.FocusAsync();
+        await ExpectStateAsync(page, "state-change-mode-focus-count", "1");
+
+        await changeModeField.PressSequentiallyAsync("99.9xyz");
+        await page.WaitForTimeoutAsync(150);
+        Assert.Equal("1200", await page.Locator("#state-change-mode-value").InnerTextAsync());
+
+        await changeModeField.BlurAsync();
+        await ExpectStateAsync(page, "state-change-mode-value", "120099.9xyz");
+        await ExpectStateAsync(page, "state-change-mode-blur-count", "1");
+
+        var selectField = page.Locator("#interactive-unit-select");
+        await selectField.FocusAsync();
+        await ExpectStateAsync(page, "state-select-focus-count", "1");
+
+        await selectField.SelectOptionAsync("cm");
+        await ExpectStateAsync(page, "state-select-value", "cm");
+        await selectField.SelectOptionAsync(string.Empty);
+        await ExpectStateAsync(page, "state-select-value", string.Empty);
+
+        await selectField.BlurAsync();
+        await ExpectStateAsync(page, "state-select-blur-count", "1");
+
+        var primaryButton = page.Locator("#interactive-primary-btn");
+        await primaryButton.ClickAsync();
+        await ExpectStateAsync(page, "state-button-click-count", "1");
+        await primaryButton.ClickAsync();
+        await ExpectStateAsync(page, "state-button-click-count", "2");
+
+        Assert.True(await page.Locator("#interactive-disabled-btn").IsDisabledAsync());
+        Assert.Equal("0", await page.Locator("#state-disabled-button-click-count").InnerTextAsync());
+
+        await page.Locator(".cds--inline-notification__close-button").ClickAsync();
+        await ExpectStateAsync(page, "state-notification-dismiss-count", "1");
+        await ExpectStateAsync(page, "state-notification-visible", "false");
+        Assert.Equal(0, await page.Locator(".cds--inline-notification").CountAsync());
+
+        await AssertNoAxeViolationsAsync(page, "Controls harness (interactive)");
+        tracker.AssertClean();
+    }
+
+    private static async Task ExpectStateAsync(IPage page, string elementId, string expected)
+    {
+        await page.WaitForFunctionAsync(
+            "([id, expected]) => (document.getElementById(id)?.textContent ?? '') === expected",
+            new[] { elementId, expected },
+            new PageWaitForFunctionOptions { Timeout = 5000 });
+    }
+
+    private static async Task AssertCarbonControlDimensionsAsync(IPage page)
+    {
+        var dimensions = await page.EvaluateAsync<Dictionary<string, double>>("""
+            () => {
+                const textInput = document.getElementById('sample-text-input');
+                const selectInput = document.getElementById('sample-select');
+                const primaryButton = document.querySelector('.cds--btn--primary.cds--btn--md');
+                const textStyle = window.getComputedStyle(textInput);
+                const selectStyle = window.getComputedStyle(selectInput);
+                const buttonStyle = window.getComputedStyle(primaryButton);
+                return {
+                    textHeight: parseFloat(textStyle.height),
+                    textPaddingInlineStart: parseFloat(textStyle.paddingInlineStart),
+                    selectHeight: parseFloat(selectStyle.height),
+                    selectPaddingInlineStart: parseFloat(selectStyle.paddingInlineStart),
+                    buttonMinHeight: parseFloat(buttonStyle.minHeight),
+                    buttonPaddingInlineStart: parseFloat(buttonStyle.paddingInlineStart),
+                    rootFontSize: parseFloat(window.getComputedStyle(document.documentElement).fontSize)
+                };
+            }
+            """);
+
+        // Carbon layout tokens at root font size (16px default):
+        // - text-input and select default to size.height.md (2.5rem = 40px) and density.padding-inline.normal (1rem = 16px).
+        // - .cds--btn defaults to size.height.lg (3rem = 48px) and calc(density.padding-inline.normal - 0.0625rem) = 15px.
+        var rootFontSize = dimensions["rootFontSize"];
+        var expectedFieldHeight = 2.5 * rootFontSize;
+        var expectedButtonHeight = 3.0 * rootFontSize;
+        var expectedPaddingInline = 1.0 * rootFontSize;
+
+        Assert.Equal(expectedFieldHeight, dimensions["textHeight"], precision: 1);
+        Assert.Equal(expectedPaddingInline, dimensions["textPaddingInlineStart"], precision: 1);
+        Assert.Equal(expectedFieldHeight, dimensions["selectHeight"], precision: 1);
+        Assert.Equal(expectedPaddingInline, dimensions["selectPaddingInlineStart"], precision: 1);
+        Assert.Equal(expectedButtonHeight, dimensions["buttonMinHeight"], precision: 1);
+        Assert.Equal(expectedPaddingInline - 1.0, dimensions["buttonPaddingInlineStart"], precision: 1);
+    }
+
     private static async Task AssertSkipLinkActivationAsync(IPage page, bool requireFirstTabStop)
     {
+        var initialUrl = new Uri(page.Url);
+        var expectedPathAndQuery = initialUrl.GetComponents(UriComponents.PathAndQuery, UriFormat.UriEscaped);
+
         var firstFocusableClass = await page.EvaluateAsync<string>("""
             () => {
                 const first = document.querySelector('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
@@ -197,6 +342,10 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
         var focusedId = await page.EvaluateAsync<string>(
             "() => document.activeElement?.id ?? ''");
         Assert.Equal("main-content", focusedId);
+
+        var afterUrl = new Uri(page.Url);
+        Assert.Equal(expectedPathAndQuery, afterUrl.GetComponents(UriComponents.PathAndQuery, UriFormat.UriEscaped));
+        Assert.Equal("#main-content", afterUrl.Fragment);
     }
 
     private static async Task AssertKeyboardTabOrderAsync(IPage page)
