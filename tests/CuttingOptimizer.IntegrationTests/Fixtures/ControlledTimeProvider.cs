@@ -166,6 +166,18 @@ public sealed class ControlledTimeProvider : TimeProvider
         return baseTicks + deltaTicks;
     }
 
+    private static long? NextPeriodicDueTicks(long firedTicks, long? periodTicks)
+    {
+        if (periodTicks is not long period)
+        {
+            return null;
+        }
+
+        // At the maximum time the next due tick cannot increase, so the timer would stay due forever.
+        var nextTicks = SaturatingAddTicks(firedTicks, period);
+        return nextTicks > firedTicks ? nextTicks : null;
+    }
+
     private DateTimeOffset AdvanceToTarget(long targetTicks)
     {
         long startResetEpoch;
@@ -269,9 +281,7 @@ public sealed class ControlledTimeProvider : TimeProvider
 
                     // Reset stopped the flush before this zero-due timer was reached; fire it once now
                     // unless a callback already ran, changed, or disposed it.
-                    triggerTimer.DueTicks = triggerTimer.PeriodTicks is long periodTicks
-                        ? SaturatingAddTicks(_utcNow.UtcTicks, periodTicks)
-                        : null;
+                    triggerTimer.DueTicks = NextPeriodicDueTicks(_utcNow.UtcTicks, triggerTimer.PeriodTicks);
                     callback = triggerTimer.Callback;
                     state = triggerTimer.State;
                     break;
@@ -324,14 +334,7 @@ public sealed class ControlledTimeProvider : TimeProvider
         nextTimer.ScheduleVersion++;
 
         // Reschedule before releasing _gate so re-entrant Change/Dispose inside the callback wins.
-        if (nextTimer.PeriodTicks is long periodTicks)
-        {
-            nextTimer.DueTicks = SaturatingAddTicks(fireTicks, periodTicks);
-        }
-        else
-        {
-            nextTimer.DueTicks = null;
-        }
+        nextTimer.DueTicks = NextPeriodicDueTicks(fireTicks, nextTimer.PeriodTicks);
 
         callback = nextTimer.Callback;
         state = nextTimer.State;

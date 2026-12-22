@@ -633,6 +633,30 @@ public sealed class PostgreSqlFixtureTests
     }
 
     [Fact]
+    public void Controlled_time_provider_stops_periodic_timer_at_maximum_time()
+    {
+        var clock = new ControlledTimeProvider(DateTimeOffset.MaxValue.AddTicks(-1));
+        var firings = 0;
+
+        using var periodicTimer = clock.CreateTimer(
+            _ =>
+            {
+                firings++;
+                if (firings > 1)
+                {
+                    throw new InvalidOperationException("Periodic timer fired again at the maximum time.");
+                }
+            },
+            state: null,
+            dueTime: TimeSpan.FromTicks(1),
+            period: TimeSpan.FromTicks(1));
+
+        Assert.Equal(DateTimeOffset.MaxValue, clock.AdvanceTo(DateTimeOffset.MaxValue));
+        Assert.Equal(DateTimeOffset.MaxValue, clock.Advance(TimeSpan.Zero));
+        Assert.Equal(1, firings);
+    }
+
+    [Fact]
     public async Task Postgres_fault_seam_injects_scripted_faults_and_recovers_on_subsequent_attempt()
     {
         await using var db = await _fixture.CreateDatabaseAsync();
