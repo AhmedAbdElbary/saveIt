@@ -105,6 +105,72 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
         tracker.AssertClean();
     }
 
+    [Theory]
+    [InlineData("/boom", "/boom#main-content", "plain path")]
+    [InlineData("/boom?tab=kerf&note=a%20b", "/boom?tab=kerf&note=a%20b#main-content", "query string")]
+    [InlineData("/subpath/boom?from=err", "/subpath/boom?from=err#main-content", "path base")]
+    [InlineData("/boom path/café?msg=hello%20world", "/boom%20path/caf%C3%A9?msg=hello%20world#main-content", "path needing encoding")]
+    public async Task Web_exception_handler_preserves_original_url_in_skip_link(
+        string requestPath,
+        string expectedHref,
+        string caseLabel)
+    {
+        await using var context = await _fixture.Browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 800 }
+        });
+        var page = await context.NewPageAsync();
+        var tracker = AttachRequestAndErrorTracking(page, _fixture.ExceptionWebBaseUrl, allowedDocumentStatus: 500);
+
+        var response = await page.GotoAsync($"{_fixture.ExceptionWebBaseUrl}{requestPath}", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.NetworkIdle
+        });
+
+        Assert.NotNull(response);
+        Assert.Equal(500, response.Status);
+        Assert.Contains("Error", await page.Locator("h1").InnerTextAsync(), StringComparison.Ordinal);
+
+        var actualHref = await page.Locator(".cds--skip-to-content").GetAttributeAsync("href");
+        Assert.True(
+            string.Equals(expectedHref, actualHref, StringComparison.Ordinal),
+            $"Expected skip-link href '{expectedHref}' for {caseLabel}, got '{actualHref}'.");
+
+        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: false);
+        tracker.AssertClean();
+    }
+
+    [Fact]
+    public async Task Web_exception_handler_double_slash_path_keeps_skip_link_same_origin_and_on_page()
+    {
+        await using var context = await _fixture.Browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 800 }
+        });
+        var page = await context.NewPageAsync();
+        var tracker = AttachRequestAndErrorTracking(page, _fixture.ExceptionWebBaseUrl, allowedDocumentStatus: 500);
+
+        var response = await page.GotoAsync($"{_fixture.ExceptionWebBaseUrl}//evil.example/boom?x=1", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.NetworkIdle
+        });
+
+        Assert.NotNull(response);
+        Assert.Equal(500, response.Status);
+        Assert.Contains("Error", await page.Locator("h1").InnerTextAsync(), StringComparison.Ordinal);
+
+        var resolvedHref = await page.EvaluateAsync<string>(
+            "() => new URL(document.querySelector('.cds--skip-to-content').getAttribute('href'), window.location.href).href");
+        var pageOrigin = new Uri(page.Url).GetLeftPart(UriPartial.Authority);
+        var resolvedUri = new Uri(resolvedHref);
+
+        Assert.Equal(pageOrigin, resolvedUri.GetLeftPart(UriPartial.Authority));
+        Assert.Equal("#main-content", resolvedUri.Fragment);
+
+        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: false);
+        tracker.AssertClean();
+    }
+
     [Fact]
     public async Task Controls_harness_subpath_skip_link_preserves_base_path_and_query_string()
     {
@@ -578,8 +644,8 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
         {
             if (message.Type == "error")
             {
-                if (allowedDocumentStatus == 404
-                    && message.Text.Contains("404", StringComparison.Ordinal))
+                if (allowedDocumentStatus.HasValue
+                    && message.Text.Contains(allowedDocumentStatus.Value.ToString(), StringComparison.Ordinal))
                 {
                     return;
                 }

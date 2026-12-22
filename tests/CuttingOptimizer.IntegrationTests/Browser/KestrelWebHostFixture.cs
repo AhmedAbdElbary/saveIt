@@ -21,10 +21,13 @@ namespace CuttingOptimizer.IntegrationTests.Browser;
 public sealed class KestrelWebHostFixture : IAsyncLifetime
 {
     private RealKestrelWebApplicationFactory? _webFactory;
+    private WebApplication? _exceptionWebApp;
     private WebApplication? _harnessApp;
     private IPlaywright? _playwright;
 
     public string WebBaseUrl { get; private set; } = string.Empty;
+
+    public string ExceptionWebBaseUrl { get; private set; } = string.Empty;
 
     public string HarnessBaseUrl { get; private set; } = string.Empty;
 
@@ -34,6 +37,9 @@ public sealed class KestrelWebHostFixture : IAsyncLifetime
     {
         _webFactory = new RealKestrelWebApplicationFactory();
         WebBaseUrl = _webFactory.StartAndGetBaseUrl();
+
+        _exceptionWebApp = await StartExceptionWebHostAsync();
+        ExceptionWebBaseUrl = ResolveServerAddress(_exceptionWebApp);
 
         _harnessApp = await StartControlHarnessHostAsync();
         HarnessBaseUrl = ResolveServerAddress(_harnessApp);
@@ -61,10 +67,72 @@ public sealed class KestrelWebHostFixture : IAsyncLifetime
             await _harnessApp.DisposeAsync();
         }
 
+        if (_exceptionWebApp is not null)
+        {
+            await _exceptionWebApp.StopAsync();
+            await _exceptionWebApp.DisposeAsync();
+        }
+
         if (_webFactory is not null)
         {
             await _webFactory.DisposeAsync();
         }
+    }
+
+    private static async Task<WebApplication> StartExceptionWebHostAsync()
+    {
+        var repositoryRoot = FindRepositoryRoot();
+        var webProjectDir = Path.Combine(repositoryRoot, "src", "CuttingOptimizer.Web");
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ApplicationName = "CuttingOptimizer.Web",
+            EnvironmentName = Environments.Production,
+            ContentRootPath = webProjectDir,
+            WebRootPath = Path.Combine(webProjectDir, "wwwroot")
+        });
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel(options =>
+        {
+            options.Listen(IPAddress.Loopback, 0);
+        });
+        builder.WebHost.UseStaticWebAssets();
+        builder.Services.AddRazorComponents()
+            .AddInteractiveServerComponents();
+
+        var app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path.StartsWithSegments("/subpath", StringComparison.OrdinalIgnoreCase, out var remaining))
+            {
+                context.Request.PathBase = context.Request.PathBase.Add("/subpath");
+                context.Request.Path = remaining;
+            }
+
+            await next();
+        });
+        app.UseExceptionHandler("/Error", createScopeForErrors: true);
+        app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+        app.Use(async (context, next) =>
+        {
+            var rawPath = context.Request.Path.Value;
+            if (string.Equals(rawPath, "/boom", StringComparison.Ordinal)
+                || string.Equals(rawPath, "/boom path/café", StringComparison.Ordinal)
+                || string.Equals(rawPath, "//evil.example/boom", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("Simulated unhandled exception for skip-link test.");
+            }
+
+            await next();
+        });
+        app.UseAntiforgery();
+
+        var manifestPath = Path.Combine(AppContext.BaseDirectory, "CuttingOptimizer.Web.staticwebassets.endpoints.json");
+        app.MapStaticAssets(manifestPath);
+        app.MapRazorComponents<CuttingOptimizer.Web.Components.App>()
+            .AddInteractiveServerRenderMode();
+
+        await app.StartAsync();
+        return app;
     }
 
     private static async Task<WebApplication> StartControlHarnessHostAsync()
@@ -210,7 +278,7 @@ public sealed class KestrelWebHostFixture : IAsyncLifetime
             builder.OpenElement(12, "body");
             builder.OpenComponent<Router>(13);
             builder.AddAttribute(14, nameof(Router.AppAssembly), typeof(KestrelWebHostFixture).Assembly);
-            builder.AddAttribute(15, nameof(Router.Found), (RenderFragment<RouteData>)(routeData => foundBuilder =>
+            builder.AddAttribute(15, nameof(Router.Found), (RenderFragment<Microsoft.AspNetCore.Components.RouteData>)(routeData => foundBuilder =>
             {
                 foundBuilder.OpenComponent<RouteView>(16);
                 foundBuilder.AddAttribute(17, nameof(RouteView.RouteData), routeData);

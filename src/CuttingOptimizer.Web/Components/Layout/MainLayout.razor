@@ -22,15 +22,30 @@
     [CascadingParameter]
     private HttpContext? HttpContext { get; set; }
 
+    private static string FormatSkipLinkHref(string originalPath, string? queryString)
+    {
+        return $"{new PathString(originalPath).ToUriComponent()}{queryString}#main-content";
+    }
+
     private string? ResolveSkipLinkHref()
     {
         var reExecute = HttpContext?.Features.Get<IStatusCodeReExecuteFeature>();
-        if (reExecute is null)
+        if (reExecute is not null)
         {
-            return null;
+            return FormatSkipLinkHref(
+                $"{reExecute.OriginalPathBase}{reExecute.OriginalPath}",
+                reExecute.OriginalQueryString);
         }
 
-        var originalPath = $"{reExecute.OriginalPathBase}{reExecute.OriginalPath}";
-        return $"{new PathString(originalPath).ToUriComponent()}{reExecute.OriginalQueryString}#main-content";
+        var exceptionFeature = HttpContext?.Features.Get<IExceptionHandlerPathFeature>();
+        if (exceptionFeature is not null)
+        {
+            var originalPath = $"{HttpContext!.Request.PathBase}{exceptionFeature.Path}";
+            return FormatSkipLinkHref(
+                originalPath,
+                HttpContext.Request.QueryString.ToUriComponent());
+        }
+
+        return null;
     }
 }
