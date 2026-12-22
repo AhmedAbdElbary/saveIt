@@ -292,6 +292,127 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
         tracker.AssertClean();
     }
 
+    [Theory]
+    [InlineData(375, 812, "375px narrow")]
+    [InlineData(320, 640, "320px 400% zoom")]
+    public async Task App_shell_navigation_remains_reachable_by_keyboard_and_touch_below_66rem(
+        int width,
+        int height,
+        string label)
+    {
+        await using var context = await _fixture.Browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = width, Height = height }
+        });
+        var page = await context.NewPageAsync();
+        var tracker = AttachRequestAndErrorTracking(page, _fixture.HarnessBaseUrl);
+
+        var response = await page.GotoAsync($"{_fixture.HarnessBaseUrl}/harness/navigation", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.NetworkIdle
+        });
+
+        Assert.NotNull(response);
+        Assert.Equal(200, response.Status);
+
+        var navLinks = page.Locator("nav.cds--header__nav a.cds--header__menu-item");
+        Assert.Equal(3, await navLinks.CountAsync());
+        Assert.Equal(3, await page.Locator("header a[href^='/harness/navigation#']").CountAsync());
+
+        foreach (var expectedText in new[] { "Jobs", "Settings", "Reports" })
+        {
+            var link = navLinks.Filter(new LocatorFilterOptions { HasText = expectedText });
+            Assert.True(await link.IsVisibleAsync(), $"Expected navigation link '{expectedText}' to be visible at {label}.");
+
+            var box = await link.BoundingBoxAsync();
+            Assert.NotNull(box);
+            Assert.True(box.Height >= 44, $"Expected '{expectedText}' target height >= 44px at {label}, got {box.Height:F1}px.");
+        }
+
+        var layout = await page.EvaluateAsync<Dictionary<string, double>>("""
+            () => {
+                const header = document.querySelector('header.cds--header').getBoundingClientRect();
+                const main = document.querySelector('main.saveit-main-content').getBoundingClientRect();
+                return {
+                    headerBottom: header.bottom,
+                    mainTop: main.top,
+                    scrollWidth: document.documentElement.scrollWidth,
+                    clientWidth: document.documentElement.clientWidth
+                };
+            }
+            """);
+        Assert.True(
+            layout["headerBottom"] <= layout["mainTop"] + 1,
+            $"Header (bottom {layout["headerBottom"]:F1}) overlapped main (top {layout["mainTop"]:F1}) at {label}.");
+        Assert.True(
+            layout["scrollWidth"] <= layout["clientWidth"] + 1,
+            $"Unexpected horizontal overflow ({layout["scrollWidth"]:F1} > {layout["clientWidth"]:F1}) at {label}.");
+
+        await page.Keyboard.PressAsync("Tab");
+        Assert.Contains("cds--skip-to-content", await page.EvaluateAsync<string>("() => document.activeElement?.className ?? ''"), StringComparison.Ordinal);
+
+        await page.Keyboard.PressAsync("Tab");
+        Assert.Contains("cds--header__name", await page.EvaluateAsync<string>("() => document.activeElement?.className ?? ''"), StringComparison.Ordinal);
+
+        foreach (var expectedText in new[] { "Jobs", "Settings", "Reports" })
+        {
+            await page.Keyboard.PressAsync("Tab");
+            var activeText = await page.EvaluateAsync<string>("() => (document.activeElement?.textContent ?? '').trim()");
+            Assert.Equal(expectedText, activeText);
+        }
+
+        await AssertNoAxeViolationsAsync(page, $"AppShell navigation ({label})");
+        tracker.AssertClean();
+    }
+
+    [Fact]
+    public async Task App_shell_navigation_stays_inline_in_wide_header_without_duplicates_and_passes_a11y()
+    {
+        await using var context = await _fixture.Browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 800 }
+        });
+        var page = await context.NewPageAsync();
+        var tracker = AttachRequestAndErrorTracking(page, _fixture.HarnessBaseUrl);
+
+        var response = await page.GotoAsync($"{_fixture.HarnessBaseUrl}/harness/navigation", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.NetworkIdle
+        });
+
+        Assert.NotNull(response);
+        Assert.Equal(200, response.Status);
+
+        var navLinks = page.Locator("nav.cds--header__nav a.cds--header__menu-item");
+        Assert.Equal(3, await navLinks.CountAsync());
+        Assert.Equal(3, await page.Locator("header a[href^='/harness/navigation#']").CountAsync());
+
+        foreach (var expectedText in new[] { "Jobs", "Settings", "Reports" })
+        {
+            var link = navLinks.Filter(new LocatorFilterOptions { HasText = expectedText });
+            Assert.True(await link.IsVisibleAsync(), $"Expected navigation link '{expectedText}' to be visible at 1280px.");
+        }
+
+        var headerMetrics = await page.EvaluateAsync<Dictionary<string, double>>("""
+            () => {
+                const header = document.querySelector('header.cds--header');
+                const nav = document.querySelector('nav.cds--header__nav');
+                const headerRect = header.getBoundingClientRect();
+                const navRect = nav.getBoundingClientRect();
+                return {
+                    headerHeight: headerRect.height,
+                    navTop: navRect.top,
+                    headerTop: headerRect.top
+                };
+            }
+            """);
+        Assert.Equal(48, headerMetrics["headerHeight"], precision: 1);
+        Assert.Equal(headerMetrics["headerTop"], headerMetrics["navTop"], precision: 1);
+
+        await AssertNoAxeViolationsAsync(page, "AppShell navigation (1280px wide)");
+        tracker.AssertClean();
+    }
+
     private static async Task ExpectStateAsync(IPage page, string elementId, string expected)
     {
         await page.WaitForFunctionAsync(

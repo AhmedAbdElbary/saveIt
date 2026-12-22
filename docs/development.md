@@ -379,7 +379,7 @@ Local Carbon Design System assets are owned by `src/CuttingOptimizer.Ui`:
   `$use-flexbox-grid: true`), imports only used Carbon modules, and declares
   relative `@font-face` rules for the bundled IBM Plex `.woff2` files so assets
   resolve on both `/` and `/saveIt/` with zero external/CDN requests.
-- `src/CuttingOptimizer.Ui/wwwroot/css/carbon.css` (264,425 bytes),
+- `src/CuttingOptimizer.Ui/wwwroot/css/carbon.css` (265,321 bytes),
   `src/CuttingOptimizer.Ui/wwwroot/fonts/*` (`.woff2` + `OFL-1.1.txt`), and
   `src/CuttingOptimizer.Ui/wwwroot/licenses/Apache-2.0.txt` (Carbon license) are
   committed so .NET-only builds and `pages.yml` do not require Node; CI verifies

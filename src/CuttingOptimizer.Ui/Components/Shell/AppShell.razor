@@ -4,7 +4,7 @@
 
 <a class="cds--skip-to-content" href="@BuildSkipLinkHref()" data-enhance-nav="false">@SkipLinkText</a>
 
-<header class="cds--header" aria-label="@HeaderAriaLabel">
+<header class="cds--header@(NavigationContent is not null ? " saveit-header--has-nav" : null)" aria-label="@HeaderAriaLabel">
     <a class="cds--header__name" href="@HomeHref">
         @if (!string.IsNullOrWhiteSpace(BrandPrefix))
         {
@@ -16,7 +16,7 @@
 
     @if (NavigationContent is not null)
     {
-        <nav class="cds--header__nav" aria-label="@NavigationAriaLabel">
+        <nav class="cds--header__nav saveit-header-nav" aria-label="@NavigationAriaLabel">
             @NavigationContent
         </nav>
     }

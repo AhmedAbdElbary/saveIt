@@ -253,6 +253,61 @@ public sealed class KestrelWebHostFixture : IAsyncLifetime
         }
     }
 
+    [Route("/harness/navigation")]
+    public sealed class NavigationHarnessPage : ComponentBase
+    {
+        protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<AppShell>(0);
+            builder.AddAttribute(1, nameof(AppShell.BrandPrefix), "SaveIt");
+            builder.AddAttribute(2, nameof(AppShell.BrandName), "1D Cutting Optimizer");
+            builder.AddAttribute(3, nameof(AppShell.HomeHref), "/harness/navigation");
+            builder.AddAttribute(4, nameof(AppShell.NavigationContent), (RenderFragment)(navBuilder =>
+            {
+                navBuilder.OpenElement(10, "ul");
+                navBuilder.AddAttribute(11, "class", "cds--header__menu-bar");
+                foreach (var (href, label) in new (string Href, string Label)[]
+                {
+                    ("/harness/navigation#jobs", "Jobs"),
+                    ("/harness/navigation#settings", "Settings"),
+                    ("/harness/navigation#reports", "Reports")
+                })
+                {
+                    navBuilder.OpenElement(12, "li");
+                    navBuilder.OpenElement(13, "a");
+                    navBuilder.AddAttribute(14, "class", "cds--header__menu-item");
+                    navBuilder.AddAttribute(15, "href", href);
+                    navBuilder.AddContent(16, label);
+                    navBuilder.CloseElement();
+                    navBuilder.CloseElement();
+                }
+
+                navBuilder.CloseElement();
+            }));
+            builder.AddAttribute(5, nameof(AppShell.ChildContent), (RenderFragment)(contentBuilder =>
+            {
+                contentBuilder.OpenElement(20, "div");
+                contentBuilder.AddAttribute(21, "class", "cds--row");
+                contentBuilder.OpenElement(22, "div");
+                contentBuilder.AddAttribute(23, "class", "cds--col-lg-8 cds--col-md-8 cds--col-sm-4 saveit-stack");
+
+                contentBuilder.OpenElement(24, "h1");
+                contentBuilder.AddAttribute(25, "class", "saveit-page-heading");
+                contentBuilder.AddContent(26, "Navigation harness");
+                contentBuilder.CloseElement();
+
+                contentBuilder.OpenElement(27, "p");
+                contentBuilder.AddAttribute(28, "class", "saveit-page-lead");
+                contentBuilder.AddContent(29, "Exercises populated AppShell NavigationContent across narrow and wide viewports.");
+                contentBuilder.CloseElement();
+
+                contentBuilder.CloseElement();
+                contentBuilder.CloseElement();
+            }));
+            builder.CloseComponent();
+        }
+    }
+
     [Route("/harness/interactive")]
     public sealed class InteractiveHarnessPage : ComponentBase
     {
