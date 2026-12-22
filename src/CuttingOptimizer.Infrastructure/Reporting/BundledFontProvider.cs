@@ -90,11 +90,6 @@ internal sealed class BundledFontProvider : IDisposable
         foreach (var rune in text.EnumerateRunes())
         {
             var codePoint = rune.Value;
-            if (codePoint is '\r' or '\n' or '\t')
-            {
-                continue;
-            }
-
             if (_regularGlyphFont.ContainsGlyph(codePoint) && _boldGlyphFont.ContainsGlyph(codePoint))
             {
                 continue;

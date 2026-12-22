@@ -294,6 +294,36 @@ public class SkiaCutSheetPdfRendererTests
         Assert.Contains("material", ex.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Steel\nBar", "Tube", "material", "U+000A")]
+    [InlineData("Steel", "Tube\tA", "profile", "U+0009")]
+    public void Render_uncovered_control_character_throws_explicit_exception_naming_code_point(
+        string material,
+        string profile,
+        string expectedField,
+        string expectedCodePoint)
+    {
+        var settings = new CuttingSettings(
+            LengthUnit.Millimeter,
+            Parse("100", LengthUnit.Millimeter),
+            Parse("0", LengthUnit.Millimeter),
+            KerfAccountingMode.ActualCut,
+            Parse("0", LengthUnit.Millimeter));
+        var problem = CuttingProblemFactory.Create(material, profile, settings, [new("P1", Parse("50", LengthUnit.Millimeter), 1)]).Value!;
+        var plan = CuttingPlanValidator.Validate(
+            problem,
+            CuttingPlanCandidate.FromProblem(problem, [new([new("P1", 0, Parse("50", LengthUnit.Millimeter))])], "Heuristic", "1.0.0")).Value!;
+
+        var ex = Assert.Throws<CutSheetRenderingException>(() =>
+        {
+            new SkiaCutSheetPdfRenderer().Render(
+                CutSheetReportModel.FromCommittedResult(Wrap(plan, JobStatus.Succeeded, JobTerminationReason.Completed)));
+        });
+
+        Assert.Contains(expectedCodePoint, ex.Message, StringComparison.Ordinal);
+        Assert.Contains(expectedField, ex.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Render_many_bars_paginates_cleanly_without_clipping_and_numbers_all_pages()
     {
