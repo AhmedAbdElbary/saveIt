@@ -1,9 +1,11 @@
 @page "/settings"
 @rendermode InteractiveServer
+@using CuttingOptimizer.Application.Configuration
 @using CuttingOptimizer.Application.Execution
 @using CuttingOptimizer.Application.Settings
 @using CuttingOptimizer.Ui.Components.Settings
 @inject ServerLimits ServerLimits
+@inject IPortableSettingsSerializer PortableSettingsSerializer
 
 <PageTitle>Cutting settings — SaveIt</PageTitle>
 
@@ -17,7 +19,12 @@
 
         @if (_draft is not null)
         {
-            <SettingsForm Draft="_draft" />
+            <SettingsForm Draft="_draft">
+                <ActionsContent>
+                    <SettingsFileActions Draft="_draft"
+                                         Serializer="PortableSettingsSerializer" />
+                </ActionsContent>
+            </SettingsForm>
         }
     </div>
 </div>

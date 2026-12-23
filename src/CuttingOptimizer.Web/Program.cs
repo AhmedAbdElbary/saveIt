@@ -1,3 +1,5 @@
+using CuttingOptimizer.Application.Configuration;
+using CuttingOptimizer.Infrastructure.Configuration;
 using CuttingOptimizer.Web.Components;
 using CuttingOptimizer.Web.Configuration;
 using CuttingOptimizer.Web.Http;
@@ -6,6 +8,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddOptimizationLimits();
 builder.Services.AddApiV1Boundary();
 builder.Services.AddPreviewEvaluation();
+builder.Services.AddSingleton<IPortableSettingsSerializer, PortableSettingsJsonSerializer>();
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();

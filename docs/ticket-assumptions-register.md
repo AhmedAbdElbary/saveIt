@@ -348,7 +348,33 @@ affected tickets: [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/
     owner/auth data, DB settings, or server ceilings.
 - Follow-through: Approval closes the `TA-020` specification gate only. It does
   **not** implement the serializer (`#22` / P1-20) or approve a file-upload HTTP
-  endpoint (`TA-021` / `#36` / P1-34 remains `Pending approval`).
+  endpoint (`TA-021` / `#36` / P1-34 is tracked separately below).
+
+## TA-021 contract and approval evidence
+
+Owner: [P1-34 / #36](https://github.com/AhmedAbdElbary/saveIt/issues/36);
+affected tickets: [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22),
+[P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26).
+
+- Approval evidence: User authorized proceeding with best judgment on
+  `2026-12-22 08:26 UTC`; Developer 2 (Neon) approved Option A for `#36`
+  (plan `v1`, base `515f8a69a18474c76cb34da856ec082fb87c9273`).
+- Approved transport (in-circuit Blazor handoff, no new HTTP endpoint):
+  - **Import:** Native `<InputFile>` inside `CuttingOptimizer.Ui`
+    `SettingsFileActions.razor` with two-layer 1 MiB (`1,048,576` bytes) cap:
+    pre-flight `file.Size > PortableSettingsConstants.MaxFileSizeBytes`
+    rejection before `OpenReadStream` (zero bytes streamed over SignalR), plus
+    `OpenReadStream(maxAllowedSize: PortableSettingsConstants.MaxFileSizeBytes + 1)`
+    fed directly into `IPortableSettingsSerializer.ImportAsync(...)`. Default
+    SignalR `MaximumReceiveMessageSize` is **not** globally increased.
+  - **Export:** Canonical UTF-8 bytes from `IPortableSettingsSerializer.Export`
+    downloaded via a colocated ES module
+    (`./_content/CuttingOptimizer.Ui/Components/Settings/SettingsFileActions.razor.js`)
+    using `Blob` + temporary `<a download="cutting-optimizer-settings.json">`
+    and deferred `URL.revokeObjectURL`.
+- Reusability: Keeps `CuttingOptimizer.Ui` free of `Infrastructure`/`Web`
+  dependencies (`TA-040`) and preserves transient in-memory draft semantics
+  (zero database profiles, zero `localStorage`/`sessionStorage`).
 
 ## TA-039 contract and approval evidence
 
@@ -552,7 +578,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-018 | [P1-16 / #15](https://github.com/AhmedAbdElbary/saveIt/issues/15) | Infrastructure-failure classification and expired-attempt reconciliation need no further details. | Pending approval | Define classifier/reconciliation behavior, lease-free cancellation convergence, and retry exhaustion without changing the approved three-attempt/1s/5s policy. |
 | TA-019 | [P1-18 / #24](https://github.com/AhmedAbdElbary/saveIt/issues/24); [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-14 / #20](https://github.com/AhmedAbdElbary/saveIt/issues/20), [P1-16 / #15](https://github.com/AhmedAbdElbary/saveIt/issues/15), [P1-30 / #35](https://github.com/AhmedAbdElbary/saveIt/issues/35) | A job in Queued state necessarily has no usage eligibility. | Invalid assumption | Eligibility follows the committed initial start, not state/attempt count. A queued retry retains earlier eligibility; a claimed but unstarted job may have an attempt and still be ineligible. |
 | TA-020 | [P1-19 / #21](https://github.com/AhmedAbdElbary/saveIt/issues/21); [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-34 / #36](https://github.com/AhmedAbdElbary/saveIt/issues/36) | Portable configuration field names, exact length representation, version, and migration policy require a separate approved contract distinct from the `/api/v1` schema. | Approved | Historically, assuming `#11` (`TA-010`) approved the portable file format was invalid. The separate portable settings JSON v1 contract was explicitly approved on `2026-12-22` (`07:38–07:39 UTC`) for `#21`: see [TA-020 contract and approval evidence](#ta-020-contract-and-approval-evidence), [portable settings contract](portable-settings-contract.md), and `QD-048`–`QD-050`. Implementation (`#22`) and transport (`TA-021` / `#36`) remain pending. |
-| TA-021 | [P1-34 / #36](https://github.com/AhmedAbdElbary/saveIt/issues/36); [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26) | Settings file handoff requires or already has an approved new HTTP endpoint. | Pending approval | Choose in-circuit/server Application handoff or obtain approval for the route. Enforce the approved 1 MiB cap consistently; do not assume framework upload/message defaults match it. |
+| TA-021 | [P1-34 / #36](https://github.com/AhmedAbdElbary/saveIt/issues/36); [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26) | Settings file handoff requires or already has an approved new HTTP endpoint. | Approved | User authorized best judgment (`2026-12-22 08:26 UTC`); approved Option A in-circuit Blazor `<InputFile>` (two-layer 1 MiB cap: pre-flight `file.Size` guard + `OpenReadStream(MaxFileSizeBytes + 1)` -> `IPortableSettingsSerializer.ImportAsync`) + scoped JS Blob ES module (`cutting-optimizer-settings.json`). No new HTTP endpoint and no global SignalR limit escalation. See [TA-021 contract and approval evidence](#ta-021-contract-and-approval-evidence). |
 | TA-022 | [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27); [P1-06 / #10](https://github.com/AhmedAbdElbary/saveIt/issues/10), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12) | Optimizer/job/usage fake interfaces already exist when the independent preview ticket becomes ready. | Invalid assumption | Resolved for #27: no optimizer interface exists on `1321625`, and `PreviewEvaluator` takes only `ServerLimits` with zero `Jobs/*`, optimizer, usage, or persistence dependencies. Verified by reflection tests and standalone DI/endpoint execution in `PreviewEvaluatorTests` and `PreviewEndpointTests`. |
 | TA-023 | [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27); [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11) | The illustrative preview geometry/revision DTO is completely specified. | Approved | User approved recommended Option A on 2026-12-22 at 08:26 UTC for [#27](https://github.com/AhmedAbdElbary/saveIt/issues/27). See [TA-023 contract and approval evidence](#ta-023-contract-and-approval-evidence). |
 | TA-024 | [P1-22 / #23](https://github.com/AhmedAbdElbary/saveIt/issues/23) | Exact Carbon theme, native control wrappers, and early browser/a11y CI integration are settled. | Approved | User approved on 2026-12-22 07:45–07:50 UTC: Carbon `white` theme (`$prefix: 'cds'`, tree-shaken modules, `$css--font-face: false`), local bundled IBM Plex Sans (400/600) + Mono (400) `.woff2` (SIL OFL-1.1) with relative URLs and committed deterministic `wwwroot/css/carbon.css`; minimal native wrappers (`AppShell`, `CarbonIcon`, `CarbonButton`, `CarbonTextInput`, `CarbonSelect`, `CarbonInlineNotification`) in `CuttingOptimizer.Ui`; test-only harness in `CuttingOptimizer.IntegrationTests/Browser/`; `CuttingOptimizer.Web/Program.cs`, `CuttingOptimizer.Web.Wasm/*`, and `pages.yml` untouched; two-job Linux CI (`build-and-test` excluding `Category=Browser` + `browser-and-a11y` job). Verified locally on Windows (2026-12-22); hosted Linux CI pending PR run. |

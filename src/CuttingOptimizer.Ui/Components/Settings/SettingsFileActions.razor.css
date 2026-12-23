@@ -1,0 +1,44 @@
+.saveit-settings-file-control {
+    position: relative;
+    display: inline-flex;
+    min-width: 0;
+}
+
+.saveit-settings-file-label {
+    cursor: pointer;
+    margin: 0;
+}
+
+.saveit-settings-file-label--disabled {
+    cursor: not-allowed;
+}
+
+.saveit-settings-file-control:focus-within .saveit-settings-file-label {
+    outline: 2px solid var(--cds-focus, #0f62fe);
+    outline-offset: 2px;
+}
+
+.saveit-settings-file-helper {
+    flex: 1 0 100%;
+    margin: 0;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: var(--cds-text-secondary, #525252);
+    overflow-wrap: anywhere;
+}
+
+.saveit-settings-file-feedback {
+    flex: 1 0 100%;
+    min-width: 0;
+}
+
+.saveit-settings-file-errors {
+    margin: 0.25rem 0 0;
+    padding-inline-start: 1.25rem;
+    overflow-wrap: anywhere;
+}
+
+.saveit-settings-file-errors code {
+    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.8125rem;
+}
