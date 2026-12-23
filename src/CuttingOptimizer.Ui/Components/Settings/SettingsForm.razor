@@ -90,7 +90,7 @@
                                   Required="true"
                                   OnFocus="@(_ => HandleFocusAsync(PreviewSettingKey.Unit))"
                                   OnBlur="@(_ => HandleBlur(SettingsDraftFieldPaths.Unit))">
-                        <option value="">Select a length unit</option>
+                        <option value="" disabled="@(values.Unit.Length > 0)">Select a length unit</option>
                         <option value="mm">Millimeters (mm)</option>
                         <option value="cm">Centimeters (cm)</option>
                         <option value="m">Meters (m)</option>
