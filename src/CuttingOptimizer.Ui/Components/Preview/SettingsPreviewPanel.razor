@@ -329,6 +329,8 @@
                 $"{FormatLen(bar.ReusableRemnantLength, unit)} {unit.Symbol} (reusable remnant)",
             PreviewRemainderClassification.Scrap =>
                 $"{FormatLen(bar.ScrapLength, unit)} {unit.Symbol} (scrap)",
+            _ when bar.RemainingLength.InternalValue > 0 =>
+                $"{FormatLen(bar.RemainingLength, unit)} {unit.Symbol} (unused stock)",
             _ => $"0 {unit.Symbol} (none)"
         };
     }

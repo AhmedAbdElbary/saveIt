@@ -94,6 +94,7 @@ public sealed class SettingsPreviewBrowserTests : IClassFixture<KestrelWebHostFi
 
         await ExpectAttrAsync(page, ".saveit-preview-panel", "data-preview-sample", "near-end-boundary");
         await ExpectAttrAsync(page, ".saveit-preview-panel", "data-evaluation-status", "Infeasible");
+        await ExpectTextAsync(page, ".saveit-balance-grid", "100 mm (unused stock)");
 
         // Enable partial kerf at stock end -> 99 mm fits with 1 mm kerf and 2 mm blade overhang.
         await page.Locator("#settings-actual-cut-boundary-policy").SelectOptionAsync("AllowPartialKerfAtStockEnd");
@@ -128,8 +129,8 @@ public sealed class SettingsPreviewBrowserTests : IClassFixture<KestrelWebHostFi
         await page.Locator("#settings-end-trim").FillAsync("5");
         await page.Locator("#preview-sample-select").SelectOptionAsync("trimmed-bar");
 
+        await ExpectTextAsync(page, ".saveit-balance-equation", "120 = 5 + 5 + 104 + 6 + 0 mm (balanced)");
         await ExpectAttrAsync(page, ".saveit-preview-panel", "data-evaluation-status", "Feasible");
-        Assert.Contains("120 = 5 + 5 + 104 + 6 + 0 mm (balanced)", await page.Locator(".saveit-balance-equation").InnerTextAsync(), StringComparison.OrdinalIgnoreCase);
 
         // Remainder threshold equality (9 mm remainder on 100 mm bar with [50, 35] and 3 mm blade).
         await page.Locator("#settings-start-trim").FillAsync("0");
@@ -137,25 +138,25 @@ public sealed class SettingsPreviewBrowserTests : IClassFixture<KestrelWebHostFi
         await page.Locator("#settings-stock-length").FillAsync("100");
         await page.Locator("#preview-sample-select").SelectOptionAsync("remainder-threshold");
         await page.Locator("#settings-min-reusable-remnant").FillAsync("9");
+        await ExpectTextAsync(page, ".saveit-balance-grid", "9 mm (reusable remnant)");
         await ExpectAttrAsync(page, ".saveit-preview-panel", "data-evaluation-status", "Feasible");
         Assert.Equal(1, await page.Locator(".saveit-svg-segment[data-segment-type='ReusableRemnant']").CountAsync());
 
         await page.Locator("#settings-min-reusable-remnant").FillAsync("10");
+        await ExpectTextAsync(page, ".saveit-balance-grid", "9 mm (scrap)");
         await ExpectAttrAsync(page, ".saveit-preview-panel", "data-evaluation-status", "Feasible");
         Assert.Equal(1, await page.Locator(".saveit-svg-segment[data-segment-type='Scrap']").CountAsync());
 
         // Switching units updates displayed sample dimensions without changing physical lengths.
         await page.Locator("#settings-unit").SelectOptionAsync("cm");
+        await ExpectTextAsync(page, "[data-sample-demand-box='true']", ": 5 cm");
+        await ExpectTextAsync(page, "[data-sample-demand-box='true']", ": 3.5 cm");
         await ExpectAttrAsync(page, ".saveit-preview-panel", "data-evaluation-status", "Feasible");
-        var sampleText = await page.Locator("[data-sample-demand-box='true']").InnerTextAsync();
-        Assert.Contains("5 cm", sampleText, StringComparison.Ordinal);
-        Assert.Contains("3.5 cm", sampleText, StringComparison.Ordinal);
 
         // Zero kerf still emits a separating cut cue and not-to-scale callout.
         await page.Locator("#settings-unit").SelectOptionAsync("mm");
         await page.Locator("#settings-blade-width").FillAsync("0");
-        await ExpectAttrAsync(page, ".saveit-diagram-wrapper", "data-has-not-to-scale-detail", "true");
-        Assert.Contains("0 mm kerf", await page.Locator("[data-not-to-scale='true']").InnerTextAsync(), StringComparison.OrdinalIgnoreCase);
+        await ExpectTextAsync(page, "[data-not-to-scale='true']", "0 mm kerf");
 
         tracker.AssertClean();
     }
@@ -203,7 +204,7 @@ public sealed class SettingsPreviewBrowserTests : IClassFixture<KestrelWebHostFi
 
         await page.Locator("#settings-start-trim").FocusAsync();
         await ExpectAttrAsync(page, ".saveit-preview-panel", "data-highlighted-setting", "startTrim");
-        Assert.Equal(1, await page.Locator(".saveit-svg-segment[data-segment-type='StartTrim'][data-highlighted='true']").CountAsync());
+        await Assertions.Expect(page.Locator(".saveit-svg-segment[data-segment-type='StartTrim'][data-highlighted='true']")).ToHaveCountAsync(1);
         Assert.Contains("trimming kerf", await page.Locator(".saveit-context-card").InnerTextAsync(), StringComparison.OrdinalIgnoreCase);
 
         await page.Locator("#settings-objective").FocusAsync();
@@ -290,6 +291,12 @@ public sealed class SettingsPreviewBrowserTests : IClassFixture<KestrelWebHostFi
             "([sel, attr, exp]) => (document.querySelector(sel)?.getAttribute(attr) ?? '') === exp",
             new[] { selector, attribute, expected },
             new PageWaitForFunctionOptions { Timeout = 5000 });
+    }
+
+    /// <summary>Retries until the text changes, for edits that leave the status attributes unchanged.</summary>
+    private static async Task ExpectTextAsync(IPage page, string selector, string expected)
+    {
+        await Assertions.Expect(page.Locator(selector)).ToContainTextAsync(expected);
     }
 
     private static async Task AssertNoAxeViolationsAsync(IPage page, string contextLabel)

@@ -298,6 +298,56 @@ public sealed class SettingsPreviewCoordinatorTests
         Assert.Contains("Simulated backend error.", coordinator.Current.FailureMessage, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("rejection")]
+    [InlineData("exception")]
+    [InlineData("revision-mismatch")]
+    public async Task Focus_change_during_pending_failed_evaluation_is_preserved_in_error_state(string failureKind)
+    {
+        var evaluator = new PreviewEvaluator();
+        PreviewEvaluationRequest? capturedRequest = null;
+        var tcs = new TaskCompletionSource<CreationResult<PreviewEvaluationResult>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var draft = new SettingsDraftController();
+        using var coordinator = new SettingsPreviewCoordinator(
+            draft,
+            (request, _) =>
+            {
+                capturedRequest = request;
+                return tcs.Task;
+            });
+
+        draft.SetActiveSetting(PreviewSettingKey.StockLength);
+        ApplyValidMmDraft(draft, stockLength: "100", bladeWidth: "3", kerfMode: "ActualCut", minReusable: "10");
+        Assert.Equal(PreviewSettingKey.StockLength, capturedRequest!.ActiveSetting);
+
+        draft.SetActiveSetting(PreviewSettingKey.Objective);
+
+        switch (failureKind)
+        {
+            case "rejection":
+                tcs.SetResult(CreationResult<PreviewEvaluationResult>.Failure(
+                    [new ValidationError("preview", "Simulated server rejection.")]));
+                break;
+            case "exception":
+                tcs.SetException(new InvalidOperationException("Simulated backend error."));
+                break;
+            default:
+                var evaluated = evaluator.Evaluate(capturedRequest).Value!;
+                tcs.SetResult(CreationResult<PreviewEvaluationResult>.Success(
+                    evaluated with { InputRevision = capturedRequest.InputRevision + 99 }));
+                break;
+        }
+
+        await WaitUntilAsync(() => coordinator.Current.Status == SettingsPreviewStatus.EvaluationError);
+
+        var state = coordinator.Current;
+        Assert.Equal(PreviewSettingKey.Objective, state.ActiveSetting);
+        Assert.Equal(PreviewSettingKey.Objective, state.EffectiveHighlightedSetting);
+        Assert.Equal(PreviewSettingKey.Objective, state.ActiveFeedback!.SettingKey);
+    }
+
     [Fact]
     public async Task Mismatched_response_revision_is_rejected_as_evaluation_error()
     {

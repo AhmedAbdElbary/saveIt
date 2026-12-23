@@ -418,6 +418,11 @@ public sealed class SettingsPreviewCoordinator : IDisposable
                 ctsToDispose = cts;
             }
 
+            // Focus can change without a new input revision, so resolve it at completion time.
+            var activeSetting = _draft.ActiveSetting;
+            var highlighted = activeSetting ?? _lastChangedSetting;
+            var completionSnapshot = snapshot with { ActiveSetting = activeSetting };
+
             // Discard stale or out-of-order responses that no longer match the newest revision/request.
             if (_disposed
                 || requestSequence != _latestRequestSequence
@@ -427,10 +432,9 @@ public sealed class SettingsPreviewCoordinator : IDisposable
             }
             else if (exceptionMessage is not null)
             {
-                var highlighted = snapshot.ActiveSetting ?? _lastChangedSetting;
                 nextState = BuildUnavailableState(
                     SettingsPreviewStatus.EvaluationError,
-                    snapshot,
+                    completionSnapshot,
                     requestSequence,
                     _selectedSample,
                     _lastValidResult,
@@ -443,10 +447,9 @@ public sealed class SettingsPreviewCoordinator : IDisposable
             {
                 var evalErrors = outcome?.Errors ?? Array.AsReadOnly(new[] { new ValidationError("preview", "Preview evaluation returned no result.") });
                 var failureMessage = BuildEvaluationErrorMessage(evalErrors);
-                var highlighted = snapshot.ActiveSetting ?? _lastChangedSetting;
                 nextState = BuildUnavailableState(
                     SettingsPreviewStatus.EvaluationError,
-                    snapshot,
+                    completionSnapshot,
                     requestSequence,
                     _selectedSample,
                     _lastValidResult,
@@ -457,11 +460,10 @@ public sealed class SettingsPreviewCoordinator : IDisposable
             }
             else if (outcome.Value.InputRevision != request.InputRevision)
             {
-                var highlighted = snapshot.ActiveSetting ?? _lastChangedSetting;
                 var mismatchMessage = $"Preview response revision ({outcome.Value.InputRevision}) did not match requested revision ({request.InputRevision}).";
                 nextState = BuildUnavailableState(
                     SettingsPreviewStatus.EvaluationError,
-                    snapshot,
+                    completionSnapshot,
                     requestSequence,
                     _selectedSample,
                     _lastValidResult,
@@ -474,12 +476,11 @@ public sealed class SettingsPreviewCoordinator : IDisposable
             {
                 var result = outcome.Value;
                 _lastValidResult = result;
-                var highlighted = _draft.ActiveSetting ?? _lastChangedSetting;
                 nextState = new SettingsPreviewState(
                     SettingsPreviewStatus.Ready,
                     result.InputRevision,
                     requestSequence,
-                    _draft.ActiveSetting,
+                    activeSetting,
                     highlighted,
                     _selectedSample,
                     result,
