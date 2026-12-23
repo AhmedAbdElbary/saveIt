@@ -36,7 +36,7 @@ public sealed class PostgreSqlJobExecutionLeaseTests
         var barrier = new DeterministicCheckpointBarrier(workerCount);
         var tClaim = clock.Advance(TimeSpan.FromSeconds(2)).UtcDateTime;
         var attemptIds = Enumerable.Range(0, workerCount).Select(static _ => Guid.NewGuid()).ToArray();
-        var port = new PostgreSqlJobExecutionLeasePort(db.DataSource);
+        var port = new PostgreSqlJobExecutionLeasePort(db.DataSource, clock);
 
         var results = await Task.WhenAll(attemptIds.Select(async attemptId =>
         {
@@ -167,9 +167,7 @@ public sealed class PostgreSqlJobExecutionLeaseTests
 
         var port = new PostgreSqlJobExecutionLeasePort(db.DataSource);
 
-        // Before retry backoff elapses (t0 + 3.999s), retryStarted is NOT claimable; no other job is due either before t0 + 10s?
-        // Actually newerFreshJob has created_at_utc = t0 + 10s and next_attempt_at_utc = NULL, so it IS eligible immediately.
-        // Push newerFreshJob out after retryStarted's due time to test ordering explicitly.
+        // Push newerFreshJob's ready time past retryStarted's due time so backoff blocking is asserted before newerFreshJob becomes eligible.
         await using (var conn = await db.OpenConnectionAsync())
         {
             await ExecAsync(
@@ -200,6 +198,201 @@ public sealed class PostgreSqlJobExecutionLeaseTests
         // Interrupted, cancelled, and exhausted jobs remain unclaimable.
         var noneLeft = await port.TryClaimNextAsync(new ClaimAttemptCommand(Guid.NewGuid(), t0.AddSeconds(100)));
         Assert.False(noneLeft.IsClaimed);
+    }
+
+    [Fact]
+    public async Task TryClaimNextAsync_orders_simultaneously_due_jobs_by_ready_time_then_created_at_then_job_id()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var t0 = new DateTime(2026, 12, 23, 10, 25, 0, DateTimeKind.Utc);
+        var tieLowerId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var tieHigherId = Guid.Parse("00000000-0000-0000-0000-000000000002");
+
+        // All 7 jobs are simultaneously due at tClaim = t0 + 30s.
+        var retryCreatedFirstDueLatest = PersistedJobSeedBuilder.CreateRetryPendingJob(t0, priorAttemptStarted: false);
+        var retryCreatedSecondDueEarliest = PersistedJobSeedBuilder.CreateRetryPendingJob(t0.AddSeconds(5), priorAttemptStarted: false);
+        var freshCreatedMiddle = PersistedJobSeedBuilder.CreateQueuedJob(t0.AddSeconds(15));
+        var freshTieHigherId = PersistedJobSeedBuilder.CreateQueuedJob(t0.AddSeconds(16), jobId: tieHigherId);
+        var freshTieLowerId = PersistedJobSeedBuilder.CreateQueuedJob(t0.AddSeconds(16), jobId: tieLowerId);
+        var retryTieCreatedLater = PersistedJobSeedBuilder.CreateRetryPendingJob(t0.AddSeconds(14), priorAttemptStarted: false);
+        var retryTieCreatedEarlier = PersistedJobSeedBuilder.CreateRetryPendingJob(t0.AddSeconds(12), priorAttemptStarted: false);
+
+        await using (var ctx = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await retryCreatedFirstDueLatest.SaveAsync(ctx);
+            await retryCreatedSecondDueEarliest.SaveAsync(ctx);
+            await freshCreatedMiddle.SaveAsync(ctx);
+            await freshTieHigherId.SaveAsync(ctx);
+            await freshTieLowerId.SaveAsync(ctx);
+            await retryTieCreatedLater.SaveAsync(ctx);
+            await retryTieCreatedEarlier.SaveAsync(ctx);
+        }
+
+        // Set explicit retry ready times so ready-time order diverges from creation order and ties occur.
+        await using (var conn = await db.OpenConnectionAsync())
+        {
+            await ExecAsync(conn, null, "UPDATE public.jobs SET next_attempt_at_utc = @due WHERE job_id = @id;", ("due", t0.AddSeconds(20)), ("id", retryCreatedFirstDueLatest.Job.JobId));
+            await ExecAsync(conn, null, "UPDATE public.jobs SET next_attempt_at_utc = @due WHERE job_id = @id;", ("due", t0.AddSeconds(10)), ("id", retryCreatedSecondDueEarliest.Job.JobId));
+            await ExecAsync(conn, null, "UPDATE public.jobs SET next_attempt_at_utc = @due WHERE job_id = @id;", ("due", t0.AddSeconds(18)), ("id", retryTieCreatedLater.Job.JobId));
+            await ExecAsync(conn, null, "UPDATE public.jobs SET next_attempt_at_utc = @due WHERE job_id = @id;", ("due", t0.AddSeconds(18)), ("id", retryTieCreatedEarlier.Job.JobId));
+        }
+
+        Guid[] expectedOrder =
+        [
+            retryCreatedSecondDueEarliest.Job.JobId, // ready t0+10s (created t0+5s)
+            freshCreatedMiddle.Job.JobId,            // ready t0+15s (created t0+15s)
+            tieLowerId,                              // ready t0+16s, created t0+16s, lower job_id
+            tieHigherId,                             // ready t0+16s, created t0+16s, higher job_id
+            retryTieCreatedEarlier.Job.JobId,        // ready t0+18s, created t0+12s
+            retryTieCreatedLater.Job.JobId,          // ready t0+18s, created t0+14s
+            retryCreatedFirstDueLatest.Job.JobId     // ready t0+20s (created t0+0s)
+        ];
+
+        var port = new PostgreSqlJobExecutionLeasePort(db.DataSource);
+        var tClaim = t0.AddSeconds(30);
+        var actualOrder = new List<Guid>(expectedOrder.Length);
+
+        for (var i = 0; i < expectedOrder.Length; i++)
+        {
+            var claimed = await port.TryClaimNextAsync(new ClaimAttemptCommand(Guid.NewGuid(), tClaim));
+            Assert.True(claimed.IsClaimed);
+            actualOrder.Add(claimed.Lease!.JobId);
+        }
+
+        Assert.Equal(expectedOrder, actualOrder);
+        Assert.False((await port.TryClaimNextAsync(new ClaimAttemptCommand(Guid.NewGuid(), tClaim))).IsClaimed);
+    }
+
+    [Fact]
+    public async Task RenewLeaseAsync_rejects_lease_that_expires_during_row_lock_wait()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var t0 = new DateTime(2026, 12, 23, 10, 45, 0, DateTimeKind.Utc);
+        var attemptId = Guid.NewGuid();
+        var seed = PersistedJobSeedBuilder.CreateClaimedUnstartedJob(t0, attemptId: attemptId);
+        await using (var ctx = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await seed.SaveAsync(ctx);
+        }
+
+        // Claim happened at t0+1s, so lease expires at t0+31s. Start renewal request at second 29 (t0+30s).
+        var leaseExpiry = seed.Job.LeaseExpiresAtUtc!.Value;
+        var clock = new ControlledTimeProvider(new DateTimeOffset(leaseExpiry.AddSeconds(-1), TimeSpan.Zero));
+        var port = new PostgreSqlJobExecutionLeasePort(db.DataSource, clock);
+
+        await using var lockScope = await db.BeginTransactionScopeAsync();
+        await ExecAsync(
+            lockScope.Connection,
+            lockScope.Transaction,
+            "SELECT job_id FROM public.jobs WHERE job_id = @id FOR UPDATE;",
+            ("id", seed.Job.JobId));
+
+        var renewTask = port.RenewLeaseAsync(
+            new RenewLeaseCommand(seed.Job.JobId, attemptId, seed.Job.FenceToken, clock.GetUtcNow().UtcDateTime));
+        await WaitForLockWaitAsync(db, "FROM public.jobs", "transactionid");
+        Assert.False(renewTask.IsCompleted);
+
+        // Advance clock 2s across expiry while blocked on the row lock (effectiveUtcNow = leaseExpiry + 1s).
+        clock.Advance(TimeSpan.FromSeconds(2));
+        await lockScope.RollbackAsync();
+
+        var result = await renewTask.WaitAsync(WaitTimeout);
+        Assert.Equal(LeaseRenewalOutcome.FenceMismatchOrNotFound, result.Outcome);
+        Assert.Null(result.LeaseExpiresAtUtc);
+
+        await using var verifyCtx = PersistedJobSeedBuilder.CreateDbContext(db);
+        var job = await verifyCtx.Jobs.AsNoTracking().SingleAsync(j => j.JobId == seed.Job.JobId);
+        Assert.Equal(leaseExpiry, job.LeaseExpiresAtUtc);
+    }
+
+    [Fact]
+    public async Task CommitComputationStartAsync_rejects_lease_that_expires_during_job_or_attempt_row_lock_wait()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var t0 = new DateTime(2026, 12, 23, 10, 48, 0, DateTimeKind.Utc);
+        var attemptId1 = Guid.NewGuid();
+        var seed1 = PersistedJobSeedBuilder.CreateClaimedUnstartedJob(t0, attemptId: attemptId1);
+        var attemptId2 = Guid.NewGuid();
+        var seed2 = PersistedJobSeedBuilder.CreateClaimedUnstartedJob(t0, attemptId: attemptId2);
+        await using (var ctx = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await seed1.SaveAsync(ctx);
+            await seed2.SaveAsync(ctx);
+        }
+
+        // Case 1: wait on public.jobs row lock crosses lease expiry.
+        var expiry1 = seed1.Job.LeaseExpiresAtUtc!.Value;
+        var clock1 = new ControlledTimeProvider(new DateTimeOffset(expiry1.AddSeconds(-1), TimeSpan.Zero));
+        var port1 = new PostgreSqlJobExecutionLeasePort(db.DataSource, clock1);
+
+        await using (var jobLockScope = await db.BeginTransactionScopeAsync())
+        {
+            await ExecAsync(
+                jobLockScope.Connection,
+                jobLockScope.Transaction,
+                "SELECT job_id FROM public.jobs WHERE job_id = @id FOR UPDATE;",
+                ("id", seed1.Job.JobId));
+
+            var startTask1 = port1.CommitComputationStartAsync(
+                new CommitStartCommand(seed1.Job.JobId, attemptId1, seed1.Job.FenceToken, "BoundedLocalSearch1D", "1.0.0", clock1.GetUtcNow().UtcDateTime));
+            await WaitForLockWaitAsync(db, "FROM public.jobs", "transactionid");
+            Assert.False(startTask1.IsCompleted);
+
+            clock1.Advance(TimeSpan.FromSeconds(2));
+            await jobLockScope.RollbackAsync();
+
+            var result1 = await startTask1.WaitAsync(WaitTimeout);
+            Assert.Equal(CommitStartOutcome.FenceOrLeaseInvalid, result1.Outcome);
+            Assert.Null(result1.InitialStartCommittedAtUtc);
+        }
+
+        // Case 2: wait on public.job_attempts row lock crosses lease expiry after public.jobs lock is already acquired.
+        var expiry2 = seed2.Job.LeaseExpiresAtUtc!.Value;
+        var clock2 = new ControlledTimeProvider(new DateTimeOffset(expiry2.AddSeconds(-1), TimeSpan.Zero));
+        var port2 = new PostgreSqlJobExecutionLeasePort(db.DataSource, clock2);
+
+        await using (var attemptLockScope = await db.BeginTransactionScopeAsync())
+        {
+            await ExecAsync(
+                attemptLockScope.Connection,
+                attemptLockScope.Transaction,
+                "SELECT attempt_id FROM public.job_attempts WHERE job_id = @jobId AND attempt_id = @attemptId FOR UPDATE;",
+                ("jobId", seed2.Job.JobId),
+                ("attemptId", attemptId2));
+
+            var startTask2 = port2.CommitComputationStartAsync(
+                new CommitStartCommand(seed2.Job.JobId, attemptId2, seed2.Job.FenceToken, "BoundedLocalSearch1D", "1.0.0", clock2.GetUtcNow().UtcDateTime));
+            await WaitForLockWaitAsync(db, "FROM public.job_attempts", "transactionid");
+            Assert.False(startTask2.IsCompleted);
+
+            clock2.Advance(TimeSpan.FromSeconds(2));
+            await attemptLockScope.RollbackAsync();
+
+            var result2 = await startTask2.WaitAsync(WaitTimeout);
+            Assert.Equal(CommitStartOutcome.FenceOrLeaseInvalid, result2.Outcome);
+            Assert.Null(result2.InitialStartCommittedAtUtc);
+        }
+
+        await using var verifyCtx = PersistedJobSeedBuilder.CreateDbContext(db);
+        foreach (var (jobId, attemptId) in new[] { (seed1.Job.JobId, attemptId1), (seed2.Job.JobId, attemptId2) })
+        {
+            var job = await verifyCtx.Jobs.AsNoTracking().SingleAsync(j => j.JobId == jobId);
+            Assert.Equal(JobStatus.Queued, job.Status);
+            Assert.Null(job.InitialStartCommittedAtUtc);
+
+            var attempt = await verifyCtx.JobAttempts.AsNoTracking().SingleAsync(a => a.JobId == jobId && a.AttemptId == attemptId);
+            Assert.Equal(AttemptStatus.Claimed, attempt.Status);
+            Assert.Equal(SolverExecutionEvidence.NotStarted, attempt.ExecutionEvidence);
+            Assert.Null(attempt.StartedAtUtc);
+
+            Assert.Equal(0, await verifyCtx.JobUsageRecords.CountAsync(u => u.JobId == jobId));
+        }
     }
 
     [Fact]
@@ -279,7 +472,7 @@ public sealed class PostgreSqlJobExecutionLeaseTests
             await terminal.SaveAsync(ctx);
         }
 
-        var port = new PostgreSqlJobExecutionLeasePort(db.DataSource);
+        var port = new PostgreSqlJobExecutionLeasePort(db.DataSource, new ControlledTimeProvider(new DateTimeOffset(t0, TimeSpan.Zero)));
         var claimTime = claimed.Job.LeaseExpiresAtUtc!.Value.Subtract(JobExecutionPolicy.LeaseDuration);
 
         // Renew at +5s extends expiry to +35s with unchanged fence.
@@ -516,7 +709,7 @@ public sealed class PostgreSqlJobExecutionLeaseTests
             await ExecAsync(coordinator, null, "SELECT pg_advisory_lock(@key);", ("key", advisoryLockKey));
             lockHeld = true;
 
-            var port = new PostgreSqlJobExecutionLeasePort(db.DataSource);
+            var port = new PostgreSqlJobExecutionLeasePort(db.DataSource, new ControlledTimeProvider(new DateTimeOffset(t0, TimeSpan.Zero)));
             var tStart = t0.AddSeconds(5);
             var tCancel = t0.AddSeconds(6);
 
@@ -609,7 +802,7 @@ public sealed class PostgreSqlJobExecutionLeaseTests
             await retrySeed.SaveAsync(ctx);
         }
 
-        var port = new PostgreSqlJobExecutionLeasePort(db.DataSource);
+        var port = new PostgreSqlJobExecutionLeasePort(db.DataSource, new ControlledTimeProvider(new DateTimeOffset(t0, TimeSpan.Zero)));
         var secondAttemptId = Guid.NewGuid();
         var tRetryClaim = t0.AddSeconds(10);
         var claim = await port.TryClaimNextAsync(new ClaimAttemptCommand(secondAttemptId, tRetryClaim));
@@ -658,7 +851,7 @@ public sealed class PostgreSqlJobExecutionLeaseTests
             await seed.SaveAsync(ctx);
         }
 
-        var port = new PostgreSqlJobExecutionLeasePort(db.DataSource);
+        var port = new PostgreSqlJobExecutionLeasePort(db.DataSource, new ControlledTimeProvider(new DateTimeOffset(t0, TimeSpan.Zero)));
         var secondAttemptId = Guid.NewGuid();
         var tClaim = t0.AddSeconds(10);
         var claim = await port.TryClaimNextAsync(new ClaimAttemptCommand(secondAttemptId, tClaim));
@@ -710,7 +903,7 @@ public sealed class PostgreSqlJobExecutionLeaseTests
             EXECUTE FUNCTION public.test_fail_usage_insert();
             """);
 
-        var port = new PostgreSqlJobExecutionLeasePort(db.DataSource);
+        var port = new PostgreSqlJobExecutionLeasePort(db.DataSource, new ControlledTimeProvider(new DateTimeOffset(t0, TimeSpan.Zero)));
         var tStart = t0.AddSeconds(5);
 
         var ex = await Assert.ThrowsAsync<PostgresException>(async () =>

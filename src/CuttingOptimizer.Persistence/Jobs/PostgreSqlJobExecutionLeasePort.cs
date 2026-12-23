@@ -211,11 +211,13 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
         """;
 
     private readonly NpgsqlDataSource _dataSource;
+    private readonly TimeProvider _timeProvider;
 
-    public PostgreSqlJobExecutionLeasePort(NpgsqlDataSource dataSource)
+    public PostgreSqlJobExecutionLeasePort(NpgsqlDataSource dataSource, TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(dataSource);
         _dataSource = dataSource;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<ClaimAttemptResult> TryClaimNextAsync(
@@ -225,6 +227,8 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
         ArgumentNullException.ThrowIfNull(command);
         RequireNonEmpty(command.AttemptId, nameof(command));
         RequireUtc(command.UtcNow, nameof(command));
+
+        var entryTimestamp = _timeProvider.GetTimestamp();
 
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection
@@ -252,9 +256,10 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
                 reader.GetString(5));
         }
 
+        var effectiveUtcNow = ComputeEffectiveUtcNow(command.UtcNow, entryTimestamp);
         var nextAttemptNumber = checked(candidate.AttemptCount + 1);
         var nextFenceToken = checked(candidate.FenceToken + 1);
-        var leaseExpiresAtUtc = command.UtcNow.Add(JobExecutionPolicy.LeaseDuration);
+        var leaseExpiresAtUtc = effectiveUtcNow.Add(JobExecutionPolicy.LeaseDuration);
 
         // Insert the attempt row before updating jobs.active_attempt_id so fk_jobs_active_attempt holds immediately as well as on commit.
         // Duplicate (job_id, attempt_id) intentionally fails with pk_job_attempts (23505) and rolls back cleanly per TA-039.
@@ -264,7 +269,7 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
             AddUuidParameter(insertAttemptCommand, "attemptId", command.AttemptId);
             AddIntParameter(insertAttemptCommand, "attemptNumber", nextAttemptNumber);
             AddBigIntParameter(insertAttemptCommand, "fenceToken", nextFenceToken);
-            AddTimestampTzParameter(insertAttemptCommand, "claimedAtUtc", command.UtcNow);
+            AddTimestampTzParameter(insertAttemptCommand, "claimedAtUtc", effectiveUtcNow);
             await insertAttemptCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
@@ -274,7 +279,7 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
             AddBigIntParameter(updateJobCommand, "nextFenceToken", nextFenceToken);
             AddTimestampTzParameter(updateJobCommand, "leaseExpiresAtUtc", leaseExpiresAtUtc);
             AddIntParameter(updateJobCommand, "nextAttemptNumber", nextAttemptNumber);
-            AddTimestampTzParameter(updateJobCommand, "utcNow", command.UtcNow);
+            AddTimestampTzParameter(updateJobCommand, "utcNow", effectiveUtcNow);
             AddUuidParameter(updateJobCommand, "jobId", candidate.JobId);
             AddBigIntParameter(updateJobCommand, "observedFenceToken", candidate.FenceToken);
             AddIntParameter(updateJobCommand, "observedAttemptCount", candidate.AttemptCount);
@@ -316,6 +321,8 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
             return new LeaseRenewalResult(LeaseRenewalOutcome.FenceMismatchOrNotFound, null, null);
         }
 
+        var entryTimestamp = _timeProvider.GetTimestamp();
+
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection
             .BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
@@ -345,16 +352,18 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
             return new LeaseRenewalResult(LeaseRenewalOutcome.AlreadyTerminal, null, row.PendingInterruption);
         }
 
-        if (!HasLiveLeaseOwnership(row.ActiveAttemptId, row.FenceToken, row.LeaseExpiresAtUtc, command.AttemptId, command.FenceToken, command.UtcNow))
+        var effectiveUtcNow = ComputeEffectiveUtcNow(command.UtcNow, entryTimestamp);
+
+        if (!HasLiveLeaseOwnership(row.ActiveAttemptId, row.FenceToken, row.LeaseExpiresAtUtc, command.AttemptId, command.FenceToken, effectiveUtcNow))
         {
             return new LeaseRenewalResult(LeaseRenewalOutcome.FenceMismatchOrNotFound, null, row.PendingInterruption);
         }
 
-        var newLeaseExpiresAtUtc = command.UtcNow.Add(JobExecutionPolicy.LeaseDuration);
+        var newLeaseExpiresAtUtc = effectiveUtcNow.Add(JobExecutionPolicy.LeaseDuration);
         await using (var updateCommand = CreateCommand(connection, transaction, UpdateJobLeaseRenewalSql))
         {
             AddTimestampTzParameter(updateCommand, "newLeaseExpiresAtUtc", newLeaseExpiresAtUtc);
-            AddTimestampTzParameter(updateCommand, "utcNow", command.UtcNow);
+            AddTimestampTzParameter(updateCommand, "utcNow", effectiveUtcNow);
             AddUuidParameter(updateCommand, "jobId", command.JobId);
             AddUuidParameter(updateCommand, "attemptId", command.AttemptId);
             AddBigIntParameter(updateCommand, "fenceToken", command.FenceToken);
@@ -373,6 +382,8 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(command);
+
+        var entryTimestamp = _timeProvider.GetTimestamp();
 
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection
@@ -408,7 +419,9 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
             return new CommitStartResult(CommitStartOutcome.AlreadyTerminal, jobRow.InitialStartCommittedAtUtc, jobRow.PendingInterruption);
         }
 
-        if (!HasLiveLeaseOwnership(jobRow.ActiveAttemptId, jobRow.FenceToken, jobRow.LeaseExpiresAtUtc, command.AttemptId, command.FenceToken, command.UtcNow))
+        var effectiveUtcNow = ComputeEffectiveUtcNow(command.UtcNow, entryTimestamp);
+
+        if (!HasLiveLeaseOwnership(jobRow.ActiveAttemptId, jobRow.FenceToken, jobRow.LeaseExpiresAtUtc, command.AttemptId, command.FenceToken, effectiveUtcNow))
         {
             return new CommitStartResult(CommitStartOutcome.FenceOrLeaseInvalid, jobRow.InitialStartCommittedAtUtc, jobRow.PendingInterruption);
         }
@@ -442,6 +455,14 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
                 ReadNullableUtcDateTime(reader, 3));
         }
 
+        // Re-evaluate elapsed time after acquiring the attempt row lock so waits on either lock cannot bypass lease expiry.
+        effectiveUtcNow = ComputeEffectiveUtcNow(command.UtcNow, entryTimestamp);
+
+        if (!HasLiveLeaseOwnership(jobRow.ActiveAttemptId, jobRow.FenceToken, jobRow.LeaseExpiresAtUtc, command.AttemptId, command.FenceToken, effectiveUtcNow))
+        {
+            return new CommitStartResult(CommitStartOutcome.FenceOrLeaseInvalid, jobRow.InitialStartCommittedAtUtc, jobRow.PendingInterruption);
+        }
+
         if (attemptRow.Status != AttemptStatus.Claimed
             || attemptRow.FenceToken != command.FenceToken
             || attemptRow.StartedAtUtc.HasValue
@@ -452,13 +473,13 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
 
         var encodedAlgorithmName = PostgresNulCodec.Encode(command.AlgorithmName);
         var encodedAlgorithmVersion = PostgresNulCodec.Encode(command.AlgorithmVersion);
-        var effectiveInitialStartUtc = jobRow.InitialStartCommittedAtUtc ?? command.UtcNow;
+        var effectiveInitialStartUtc = jobRow.InitialStartCommittedAtUtc ?? effectiveUtcNow;
 
         await using (var updateJobCommand = CreateCommand(connection, transaction, UpdateJobStartSql))
         {
             AddTextParameter(updateJobCommand, "algorithmName", encodedAlgorithmName);
             AddTextParameter(updateJobCommand, "algorithmVersion", encodedAlgorithmVersion);
-            AddTimestampTzParameter(updateJobCommand, "utcNow", command.UtcNow);
+            AddTimestampTzParameter(updateJobCommand, "utcNow", effectiveUtcNow);
             AddUuidParameter(updateJobCommand, "jobId", command.JobId);
             AddUuidParameter(updateJobCommand, "attemptId", command.AttemptId);
             AddBigIntParameter(updateJobCommand, "fenceToken", command.FenceToken);
@@ -469,7 +490,7 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
 
         await using (var updateAttemptCommand = CreateCommand(connection, transaction, UpdateAttemptStartSql))
         {
-            AddTimestampTzParameter(updateAttemptCommand, "utcNow", command.UtcNow);
+            AddTimestampTzParameter(updateAttemptCommand, "utcNow", effectiveUtcNow);
             AddTextParameter(updateAttemptCommand, "algorithmName", encodedAlgorithmName);
             AddTextParameter(updateAttemptCommand, "algorithmVersion", encodedAlgorithmVersion);
             AddUuidParameter(updateAttemptCommand, "jobId", command.JobId);
@@ -489,7 +510,7 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
             AddUuidParameter(insertUsageCommand, "attemptId", command.AttemptId);
             AddTextParameter(insertUsageCommand, "trustedOwner", jobRow.EncodedTrustedOwner);
             AddBigIntParameter(insertUsageCommand, "expandedPieceCount", jobRow.ExpandedPieceCount);
-            AddTimestampTzParameter(insertUsageCommand, "utcNow", command.UtcNow);
+            AddTimestampTzParameter(insertUsageCommand, "utcNow", effectiveUtcNow);
             AddIntParameter(insertUsageCommand, "schemaVersion", jobRow.SchemaVersion);
             AddJsonbParameter(insertUsageCommand, "effectiveLimitsJson", jobRow.EffectiveLimitsJson);
             AddTextParameter(insertUsageCommand, "algorithmName", encodedAlgorithmName);
@@ -502,7 +523,7 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
             await using var updateUsageCommand = CreateCommand(connection, transaction, UpdateExistingUsageRecordOnRetryStartSql);
             AddTextParameter(updateUsageCommand, "algorithmName", encodedAlgorithmName);
             AddTextParameter(updateUsageCommand, "algorithmVersion", encodedAlgorithmVersion);
-            AddTimestampTzParameter(updateUsageCommand, "utcNow", command.UtcNow);
+            AddTimestampTzParameter(updateUsageCommand, "utcNow", effectiveUtcNow);
             AddUuidParameter(updateUsageCommand, "jobId", command.JobId);
 
             var updatedUsageRows = await updateUsageCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
@@ -512,6 +533,17 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
         return new CommitStartResult(CommitStartOutcome.Started, effectiveInitialStartUtc, null);
+    }
+
+    private DateTime ComputeEffectiveUtcNow(DateTime commandUtcNow, long entryTimestamp)
+    {
+        var elapsed = _timeProvider.GetElapsedTime(entryTimestamp);
+        if (elapsed <= TimeSpan.Zero)
+        {
+            return commandUtcNow;
+        }
+
+        return commandUtcNow.Add(elapsed);
     }
 
     private static bool IsTerminal(JobStatus status)
