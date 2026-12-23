@@ -83,9 +83,9 @@ The preview is illustrative rule evaluation, not optimization. It must not
 invoke the optimizer, submit a background optimization job, create an eligible
 usage record, or claim feasibility for an actual job.
 
-Use the same domain validation and accounting rules as the optimizer. Run rule
-evaluation on the server through an application boundary; browser code renders
-the returned geometry and explanations rather than duplicating cutting logic.
+Use the same domain validation and accounting rules as the optimizer. Run the
+Application evaluator on the server for hosted mode and locally for TA-040
+standalone WASM. Render its geometry and explanations without duplicating cutting logic.
 Keep sample demand and evaluation resource use bounded.
 
 Update the preview after a valid edit without requiring a settings save or job
@@ -119,6 +119,16 @@ preview and announce meaningful updates without overwhelming users.
 
 Very narrow kerf segments may need a labeled callout or enlarged detail. Do not
 misrepresent the stock scale; mark any enlarged detail as not to scale.
+
+## Standalone browser workspace (#63)
+
+At `/` and `/optimize`, keep the local-mode notice visible. Import and export
+only portable settings, using browser limits. Actual demand uses separate
+material, profile, identifiers, quantities and explicitly selected length units.
+Lock inputs during search and keep Cancel available. Edits invalidate results;
+reload discards state. Show raw termination, algorithm/version, evaluation
+counts and no optimality claim. Print only validated plans, retaining interrupted
+status. No server job, history, authoritative usage or PDF endpoint is involved.
 
 ## Acceptance criteria
 

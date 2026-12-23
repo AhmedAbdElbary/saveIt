@@ -12,7 +12,7 @@ using Microsoft.Extensions.FileProviders.Physical;
 
 namespace CuttingOptimizer.IntegrationTests;
 
-public class WasmStaticPublishSmokeTests
+public partial class WasmStaticPublishSmokeTests
 {
     private static readonly Regex AssetReferencePattern = new(
         @"(?:src|href)=""([^""]+)""",
@@ -225,18 +225,37 @@ public class WasmStaticPublishSmokeTests
         Assert.DoesNotContain("/api/v1", indexContent, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static async Task<WebApplication> StartStaticHostAsync(string wwwroot, string? pathBase)
+    private static async Task<WebApplication> StartStaticHostAsync(
+        string wwwroot, string? pathBase, bool useKestrel = false)
     {
         var builder = WebApplication.CreateBuilder();
-        builder.WebHost.UseTestServer();
+        if (useKestrel)
+        {
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+        }
+        else
+        {
+            builder.WebHost.UseTestServer();
+        }
 
         var app = builder.Build();
         if (!string.IsNullOrEmpty(pathBase))
         {
             app.UsePathBase(pathBase);
+            app.Use(async (context, next) =>
+            {
+                if (!context.Request.PathBase.Equals(pathBase, StringComparison.Ordinal))
+                {
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                    return;
+                }
+
+                await next();
+            });
         }
 
         var fileProvider = new PhysicalFileProvider(wwwroot, ExclusionFilters.None);
+        app.Lifetime.ApplicationStopped.Register(fileProvider.Dispose);
         var contentTypeProvider = new FileExtensionContentTypeProvider();
         contentTypeProvider.Mappings[".wasm"] = "application/wasm";
         contentTypeProvider.Mappings[".dat"] = "application/octet-stream";

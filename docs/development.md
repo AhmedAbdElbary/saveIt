@@ -28,7 +28,7 @@ unavailable.
 
 After the locked **solution** restore above, run the dedicated architecture
 suite from the repository root. `CuttingOptimizer.ArchitectureTests` directly
-references all six production projects, so running it standalone builds and
+references all eight production projects, so running it standalone builds and
 verifies the full production graph in the active configuration and target
 framework.
 
@@ -38,15 +38,17 @@ dotnet test tests\CuttingOptimizer.ArchitectureTests\CuttingOptimizer.Architectu
 
 [`ProjectReferenceBoundaryTests`](../tests/CuttingOptimizer.ArchitectureTests/ProjectReferenceBoundaryTests.cs)
 and [`CompiledLayerDependencyTests`](../tests/CuttingOptimizer.ArchitectureTests/CompiledLayerDependencyTests.cs)
-enforce the following rules. The normal solution test run includes all seven
-checks; confirm the run discovers all seven methods.
+enforce the following rules. The normal solution test run includes both suites.
 
 | Rule | Test |
 | --- | --- |
-| Six production and three test projects on disk and in the solution | `ProjectReferenceBoundaryTests.Solution_contains_exactly_the_approved_projects` |
-| Exact direct project references across all nine projects (TA-003) | `ProjectReferenceBoundaryTests.Direct_project_references_match_the_approved_matrix` |
+| Eight production and three test projects on disk and in the solution | `ProjectReferenceBoundaryTests.Solution_contains_exactly_the_approved_projects` |
+| Exact direct project references across all eleven projects (TA-003) | `ProjectReferenceBoundaryTests.Direct_project_references_match_the_approved_matrix` |
+| Browser package graph excludes hosted and database dependencies | `ProjectReferenceBoundaryTests.Ui_and_wasm_do_not_declare_or_restore_server_or_database_dependencies` |
+| Only the portable JSON adapter may be explicitly compiled from sibling sources | `ProjectReferenceBoundaryTests.Browser_projects_share_only_the_approved_portable_adapter_source` |
+| Browser assemblies exclude database and server hosting references | `CompiledLayerDependencyTests.Ui_and_wasm_do_not_depend_on_ef_core_or_aspnetcore_server_hosting` |
 | Domain and Shared use the base SDK without extra dependencies in project declarations, lockfiles or restored assets | `ProjectReferenceBoundaryTests.Domain_and_shared_have_no_external_or_framework_dependencies` |
-| All six production assemblies are present and readable in the active output | `CompiledLayerDependencyTests.All_six_production_assemblies_are_present_and_readable` |
+| All eight production assemblies are present and readable in the active output | `CompiledLayerDependencyTests.All_production_assemblies_are_present_and_readable` |
 | Emitted internal `CuttingOptimizer.*` assembly references stay within approved layer edges (allows unused declared edges and Web's transitive Domain types; rejects sibling coupling, core -> Shared, and production -> tests) | `CompiledLayerDependencyTests.Production_assemblies_only_emit_permitted_internal_layer_dependencies` |
 | Domain and Application reject emitted JSON serialization (`System.Text.Json`, `Newtonsoft.Json`, `System.Runtime.Serialization.Json`, `Utf8Json`), EF Core / `Npgsql`, and `Microsoft.AspNetCore` assembly references | `CompiledLayerDependencyTests.Domain_and_application_do_not_depend_on_json_ef_core_or_aspnetcore` |
 | Evaluator rejects forbidden internal edges and core dependencies with source, target, and rule details | `CompiledLayerDependencyTests.Evaluator_rejects_forbidden_internal_edges_and_core_dependencies_with_actionable_details` |
@@ -82,7 +84,9 @@ the commands, discovered counts, results and any unverified cases in the handoff
   and the `AddPersistence` registration extension when persistence is added.
 - `CuttingOptimizer.Infrastructure` owns external adapters and its
   `AddInfrastructure` registration extension when adapters are added.
-- `CuttingOptimizer.Web` is the composition root. It owns host, endpoint, and
+- `CuttingOptimizer.Ui` owns shared Carbon assets and Razor components.
+- `CuttingOptimizer.Web.Wasm` composes the standalone browser application.
+- `CuttingOptimizer.Web` is the server composition root. It owns host, endpoint, and
   worker wiring and calls adapter registration extensions; it does not own
   persistence or infrastructure implementations.
 - `CuttingOptimizer.Shared` is reserved for external contracts and has no
@@ -91,6 +95,28 @@ the commands, discovered counts, results and any unverified cases in the handoff
 The approved direct-reference graph and compiled layer boundaries are enforced
 by `CuttingOptimizer.ArchitectureTests`. Do not add a reference to make a local
 change convenient; update the approved contract first.
+
+## Standalone browser verification (#63)
+
+After locked restore, Release build and Chromium setup (see Carbon section),
+run the same static browser checks as the Pages workflow:
+
+```powershell
+dotnet test tests\CuttingOptimizer.IntegrationTests -c Release --no-build --no-restore --filter "FullyQualifiedName~WasmStaticPublishSmokeTests&Category=Browser"
+```
+
+The tests publish twice (default `/` and `-p:WasmBaseHref=/saveIt/`) and
+serve only the published `wwwroot` with a Pages-style `404.html`. They verify
+`.nojekyll`, boot resources, direct `/optimize` loads and reloads, unknown
+routes, accessibility, preview, settings files, local solving, cancellation
+and print media. Only the fallback navigation itself should return 404.
+No hosted application, PostgreSQL or external API is needed for these checks.
+Live deployment remains manual and is not verified by a local test.
+
+Browser limits are 250,000 evaluations and 10 seconds unless the user requests
+lower limits. `OptimizeAsync` shares the synchronous optimizer's deterministic
+search and full validation. Its built-in loops yield in batches; deadlines are
+cooperative, not hard process termination or bounds on rendering and printing.
 
 ## Exact metric length contract (P1-02)
 

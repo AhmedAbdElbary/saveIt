@@ -31,8 +31,9 @@ Phase 1 is an internal, single-owner application, not a public service. It inclu
 The baseline stack is C# / .NET 10, Clean Architecture and DDD, EF Core,
 PostgreSQL 18 for local development, tests, production, and CI, and a dedicated
 Blazor Web project. PostgreSQL 18 is the only supported database; older
-SQLite/dual-provider requirements are superseded. All optimization executes on
-the server.
+SQLite/dual-provider requirements are superseded. Hosted optimization executes on
+the server. The separate TA-040 static edition runs the same heuristic locally
+with cooperative yields, no backend, persistence, jobs or usage records.
 
 ## 2. The 1D problem contract
 
@@ -234,7 +235,7 @@ optimization job and does not create job-usage eligibility.
 
 ## 7. Architecture and project boundaries
 
-Retain the six production projects and three test projects.
+Retain the eight production projects and three test projects.
 
 | Project | Responsibility |
 | --- | --- |
@@ -243,6 +244,8 @@ Retain the six production projects and three test projects.
 | CuttingOptimizer.Persistence | EF Core, database mappings, provider-specific migrations, and persistence implementations. |
 | CuttingOptimizer.Infrastructure | External adapters, configuration serialization, PDF rendering, and operational diagnostics. |
 | CuttingOptimizer.Web | Minimal internal UI, API entry points, worker hosting, and composition root. |
+| CuttingOptimizer.Ui | Shared Carbon shell, controls, assets, settings and preview. |
+| CuttingOptimizer.Web.Wasm | Browser-only composition and print. Compile the strict portable settings adapter from its single Infrastructure source without referencing that assembly. |
 | CuttingOptimizer.Shared | External contracts only. Not a general-purpose domain or infrastructure utility project. |
 | CuttingOptimizer.UnitTests | Domain invariants, heuristic behavior, and hand-worked examples. |
 | CuttingOptimizer.IntegrationTests | API, job lifecycle, persistence, and cross-component behavior. |

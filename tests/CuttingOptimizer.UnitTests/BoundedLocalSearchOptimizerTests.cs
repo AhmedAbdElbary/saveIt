@@ -940,6 +940,90 @@ public class BoundedLocalSearchOptimizerTests
         });
     }
 
+    [Theory]
+    [InlineData(1200, SolverTerminationReason.WorkBudgetExhausted)]
+    [InlineData(3000, SolverTerminationReason.WorkBudgetExhausted)]
+    [InlineData(10000, SolverTerminationReason.Completed)]
+    public async Task Async_search_matches_synchronous_plans_and_accounting_across_batches(
+        long budget,
+        SolverTerminationReason reason)
+    {
+        var problem = Problem([new("a", Units(60), 50)], objective: OptimizationObjective.WasteThenBars);
+        var limits = EffectiveExecutionLimits.Create(new RequestedExecutionLimits(budget, TimeSpan.FromSeconds(5))).Value!;
+        var optimizer = new BoundedLocalSearchOptimizer(timeProvider: new FakeTimeProvider());
+        var expected = optimizer.Optimize(problem, limits);
+
+        var actual = await optimizer.OptimizeAsync(problem, limits);
+
+        Assert.Equal(reason, actual.SolverTerminationReason);
+        Assert.Equal(expected.EvaluationsUsed, actual.EvaluationsUsed);
+        Assert.Equal(expected.WorkBudget, actual.WorkBudget);
+        Assert.Equal(expected.LastCheckpoint, actual.LastCheckpoint);
+        Assert.Equal(expected.AlgorithmName, actual.AlgorithmName);
+        Assert.Equal(expected.AlgorithmVersion, actual.AlgorithmVersion);
+        Assert.False(actual.OptimalityProven);
+        Assert.Equal(expected.Seeds.Count, actual.Seeds.Count);
+        AssertPlansIdentical(expected.SelectedPlan!, actual.SelectedPlan!);
+    }
+
+    [Theory]
+    [InlineData(2000, SearchCheckpointStage.SeedDemandExpansion, false)]
+    [InlineData(50, SearchCheckpointStage.SeedPlacementEvaluation, true)]
+    [InlineData(30, SearchCheckpointStage.RelocateEvaluation, true)]
+    public async Task Cancellation_at_first_yield_stops_inside_search_and_preserves_only_validated_plans(
+        int quantity,
+        SearchCheckpointStage stage,
+        bool hasPlan)
+    {
+        var problem = Problem([new("a", Units(60), quantity)]);
+        var limits = EffectiveExecutionLimits.Create().Value!;
+        var optimizer = new BoundedLocalSearchOptimizer(timeProvider: new FakeTimeProvider());
+        using var cancellation = new CancellationTokenSource();
+        var previous = SynchronizationContext.Current;
+        ValueTask<CuttingOptimizationResult> operation;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(new CancelOnPostContext(cancellation));
+            operation = optimizer.OptimizeAsync(problem, limits, cancellation.Token);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        var result = await operation;
+
+        Assert.Equal(SolverTerminationReason.Cancelled, result.SolverTerminationReason);
+        Assert.Equal(stage, result.LastCheckpoint!.Value.Stage);
+        Assert.Equal(hasPlan, result.HasSelectedPlan);
+        Assert.False(result.OptimalityProven);
+        if (result.SelectedPlan is { } plan)
+        {
+            Assert.Equal(SolverTerminationReason.Cancelled, plan.SolverTerminationReason);
+            AssertAllExpandedInstancesPresentOnce(problem, plan);
+            AssertMaterialBalance(plan);
+        }
+    }
+
+    [Fact]
+    public async Task Async_search_honors_injected_seed_and_original_deadline()
+    {
+        var problem = Problem([new("a", Units(60), 30)]);
+        var limits = EffectiveExecutionLimits.Create().Value!;
+        var clock = new FakeTimeProvider();
+        var seed = new TriggeringSeedOptimizer(new DeterministicSeedOptimizer(), 62, () =>
+        {
+            clock.Advance(limits.ExecutionTime);
+        });
+
+        var result = await new BoundedLocalSearchOptimizer(seed, clock).OptimizeAsync(problem, limits);
+
+        Assert.Equal(62, seed.ObservedCheckpoints);
+        Assert.Equal(SolverTerminationReason.TimedOut, result.SolverTerminationReason);
+        Assert.Equal(31, result.EvaluationsUsed);
+        AssertAllExpandedInstancesPresentOnce(problem, result.SelectedPlan!);
+    }
+
     private static OptimizationJobState FinalizeJob(
         CuttingProblem problem,
         EffectiveExecutionLimits limits,
@@ -1051,6 +1135,15 @@ public class BoundedLocalSearchOptimizerTests
                 Assert.Equal(left.Length.InternalValue, right.Length.InternalValue);
                 Assert.Equal(left.AccountedKerf.InternalValue, right.AccountedKerf.InternalValue);
             }
+        }
+    }
+
+    private sealed class CancelOnPostContext(CancellationTokenSource cancellation) : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            cancellation.Cancel();
+            base.Post(callback, state);
         }
     }
 

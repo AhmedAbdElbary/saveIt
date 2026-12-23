@@ -125,9 +125,9 @@ If saving fails, report the failure explicitly.
 
 ## Documentation authority and current project state
 
-The repository contains the .NET 10 solution and its six production projects and
-three test projects. The cutting optimizer, persistence behavior, and product
-workflows are not yet implemented. Recheck the checkout before making claims
+The repository contains the .NET 10 solution and its eight production projects and
+three test projects. The bounded optimizer and standalone browser workflow are
+distinct from hosted job processing. Recheck the checkout before making claims
 about capabilities; update this statement as later work is accepted.
 
 | Document | Responsibility |
@@ -199,10 +199,16 @@ with a live settings preview, and domain/integration coverage.
 
 Use C# / .NET 10, Clean Architecture and DDD, EF Core, PostgreSQL 18 for local
 development, tests, production, and CI, and a dedicated Blazor Web project. All
-optimization runs on the server. PostgreSQL 18 is the only supported database;
+hosted optimization runs on the server. PostgreSQL 18 is the only supported database;
 do not add SQLite or another provider.
 
-Retain these six production projects and three test projects:
+TA-040 (#63) permits a separate static browser edition. Run the same
+Application optimizer cooperatively in memory without backend, durable jobs,
+usage or database dependencies. Use browser print only for validated local
+plans; never present these as saved server results. Only the portable settings
+JSON adapter source may be linked into WASM, not the Infrastructure assembly.
+
+Retain these eight production projects and three test projects:
 
 | Project | Boundary |
 | --- | --- |
@@ -211,6 +217,8 @@ Retain these six production projects and three test projects:
 | `CuttingOptimizer.Persistence` | EF Core, mappings, provider-specific migrations, and persistence implementations. |
 | `CuttingOptimizer.Infrastructure` | External adapters, settings serialization, PDF rendering, and operational diagnostics. |
 | `CuttingOptimizer.Web` | Blazor UI, API entry points, worker hosting, and composition root. |
+| `CuttingOptimizer.Ui` | Shared browser-safe Carbon components and assets. |
+| `CuttingOptimizer.Web.Wasm` | Standalone browser composition, local workspace and print. |
 | `CuttingOptimizer.Shared` | External contracts/DTOs only; not a general-purpose utilities project or a dependency that couples Domain to transport. |
 | `CuttingOptimizer.UnitTests` | Domain invariants, heuristic behavior, and hand-worked examples. |
 | `CuttingOptimizer.IntegrationTests` | API, persistence, jobs, and cross-component behavior. |
@@ -224,11 +232,13 @@ The approved project-reference matrix is exact:
 | `CuttingOptimizer.Application` | `CuttingOptimizer.Domain` |
 | `CuttingOptimizer.Persistence` | `CuttingOptimizer.Application`, `CuttingOptimizer.Domain` |
 | `CuttingOptimizer.Infrastructure` | `CuttingOptimizer.Application`, `CuttingOptimizer.Domain` |
-| `CuttingOptimizer.Web` | `CuttingOptimizer.Application`, `CuttingOptimizer.Persistence`, `CuttingOptimizer.Infrastructure`, `CuttingOptimizer.Shared` |
+| `CuttingOptimizer.Web` | `CuttingOptimizer.Application`, `CuttingOptimizer.Persistence`, `CuttingOptimizer.Infrastructure`, `CuttingOptimizer.Shared`, `CuttingOptimizer.Ui` |
+| `CuttingOptimizer.Ui` | `CuttingOptimizer.Application`, `CuttingOptimizer.Domain` |
+| `CuttingOptimizer.Web.Wasm` | `CuttingOptimizer.Ui`, `CuttingOptimizer.Application`, `CuttingOptimizer.Domain` |
 | `CuttingOptimizer.Shared` | None |
 | `CuttingOptimizer.UnitTests` | `CuttingOptimizer.Domain`, `CuttingOptimizer.Application` |
 | `CuttingOptimizer.IntegrationTests` | `CuttingOptimizer.Web`, `CuttingOptimizer.Persistence`, `CuttingOptimizer.Infrastructure`, `CuttingOptimizer.Shared` |
-| `CuttingOptimizer.ArchitectureTests` | `CuttingOptimizer.Domain`, `CuttingOptimizer.Application`, `CuttingOptimizer.Persistence`, `CuttingOptimizer.Infrastructure`, `CuttingOptimizer.Web`, `CuttingOptimizer.Shared` |
+| `CuttingOptimizer.ArchitectureTests` | All eight production projects |
 
 Adapters implement Application interfaces; Web composes them. Keep optimizer
 interfaces small with dimension-specific input/results. Preserve extension
@@ -439,8 +449,8 @@ The configuration screen requires one shared live annotated 1D stock-bar preview
   not invented geometric effects or claims of a newly computed optimum.
 - Clearly label sample demand and example values. Do not confuse samples with
   job inputs, production defaults, or actual optimization results.
-- Use server-side evaluation of the same domain rules through an Application
-  boundary. Browser code renders the evaluation, not a second rule engine.
+- Use the same Application preview evaluator on the server for hosted mode
+  and locally for standalone WASM. Never implement a second rule engine.
 - Preview evaluation must not invoke the optimizer, create optimization jobs,
   or create usage eligibility. Keep sample evaluation bounded.
 - Update without a settings save/job submission. Match asynchronous responses

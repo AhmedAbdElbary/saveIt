@@ -188,5 +188,7 @@ Evaluate preview geometry from explicitly labeled sample demand without invoking
 the optimizer or creating a job/usage record. Browser code renders the evaluation
 and must not become a second cutting-rule authority.
 
-Persist effective settings and versioned results. PDFs read those saved values;
+In hosted mode, persist effective settings and versioned results. PDFs read those saved values;
 changing a default or preview must not reinterpret a historical job.
+Standalone WASM instead prints the validated in-memory plan with its effective
+settings and termination reason. Never derive cut-sheet accounting from preview samples.

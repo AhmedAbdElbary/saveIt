@@ -1,0 +1,73 @@
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+
+@{
+    var settings = Plan.Settings;
+    var totals = Plan.Totals;
+}
+<CarbonButton id="print-sheet" OnClick="PrintAsync">Print cut sheet / Save as PDF</CarbonButton>
+<section id="cut-sheet" aria-label="Validated cut sheet">
+    <h2>@Plan.Material · @Plan.Profile</h2>
+    <p>Validated local plan · @Plan.SolverTerminationReason · @settings.Objective</p>
+    <p>Stock @Format(settings.StockLength), start trim @Format(settings.StartTrim), end trim @Format(settings.EndTrim).
+        Blade @Format(settings.BladeWidth), @settings.KerfAccountingMode, @settings.BoundaryPolicy.
+        Reusable from @Format(settings.MinimumReusableLength).</p>
+    <p>@totals.UsedBarCount bars · @totals.TotalPieceCount pieces · stock @Total(totals.TotalStockInternalUnits) ·
+        pieces @Total(totals.TotalPiecesInternalUnits) · trims @Total(totals.TotalTrimsInternalUnits) ·
+        accounted kerf @Total(totals.TotalAccountedKerfInternalUnits) · scrap @Total(totals.TotalScrapInternalUnits) ·
+        discarded @Total(totals.TotalDiscardedInternalUnits) · reusable @Total(totals.TotalReusableRemnantInternalUnits)</p>
+    @foreach (var bar in Plan.Bars)
+    {
+        var accounting = bar.Accounting;
+        var offset = accounting.StartTrim.InternalValue;
+        <article>
+            <h3>Bar @(bar.BarIndex + 1)</h3>
+            <svg viewBox="0 0 1000 32" width="100%" aria-hidden="true" focusable="false">
+                <rect width="1000" height="32" fill="none" stroke="currentColor" />
+                @foreach (var piece in bar.Placements)
+                {
+                    <rect x="@Scale(offset)" width="@Scale(piece.Length.InternalValue)" y="2" height="28"
+                          fill="var(--cds-layer-accent-01, #e0e0e0)" stroke="currentColor" />
+                    offset += piece.Length.InternalValue + piece.AccountedKerf.InternalValue;
+                }
+            </svg>
+            <p>Cut order (piece length / accounted kerf):</p>
+            <ol>
+                @foreach (var piece in bar.Placements)
+                {
+                    <li>@piece.LineId: @Format(piece.Length) / @Format(piece.AccountedKerf)</li>
+                }
+            </ol>
+            <p>Kerf @Format(accounting.AccountedKerf) · scrap @Format(accounting.ScrapLength) ·
+                reusable @Format(accounting.ReusableRemnantLength)</p>
+        </article>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public required CuttingPlan Plan { get; set; }
+
+    private static string Total(long stored)
+    {
+        // Aggregate lengths can exceed the individual Length range.
+        var perMillimeter = LengthOperations.Parse("1", LengthUnit.Millimeter, allowZero: false);
+        return ((decimal)stored / perMillimeter.InternalValue).ToString("0.######", CultureInfo.InvariantCulture) + " mm";
+    }
+
+    private string Format(Length length)
+    {
+        var unit = Plan.Settings.Unit!;
+        return $"{LengthOperations.Format(LengthOperations.WithDisplayUnit(length, unit))} {unit.Symbol}";
+    }
+
+    private string Scale(long stored)
+    {
+        return (1000d * stored / Plan.Settings.StockLength.InternalValue).ToString(CultureInfo.InvariantCulture);
+    }
+
+    private async Task PrintAsync()
+    {
+        await JS.InvokeVoidAsync("window.print");
+    }
+}

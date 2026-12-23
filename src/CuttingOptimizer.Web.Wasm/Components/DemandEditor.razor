@@ -1,0 +1,174 @@
+<p>One material and profile per run. Up to @Limits.MaximumDemandRows rows and @Limits.MaximumExpandedPieces pieces.
+    Demand units are independent of the settings display unit.</p>
+<div class="field-row">
+    <CarbonTextInput Id="material" Label="Material" Required="true" UpdateOnInput="true"
+                     @bind-Value="_material" @bind-Value:after="EditedAsync" ErrorText="@Error("material")" />
+    <CarbonTextInput Id="profile" Label="Profile" Required="true" UpdateOnInput="true"
+                     @bind-Value="_profile" @bind-Value:after="EditedAsync" ErrorText="@Error("profile")" />
+    <CarbonSelect @key="_unitRevision" Id="demand-unit" Label="Demand length unit" Required="true"
+                  Value="@_unit?.Symbol" ValueChanged="ChangeUnitAsync" ErrorText="@Error("unit")">
+        <option value="">Select unit</option>
+        @foreach (var unit in Units)
+        {
+            <option value="@unit.Symbol">@unit.Name (@unit.Symbol)</option>
+        }
+    </CarbonSelect>
+</div>
+@for (var i = 0; i < _rows.Count; i++)
+{
+    var row = _rows[i];
+    var field = $"demand[{i}]";
+    <div class="field-row" @key="row">
+        <CarbonTextInput Id="@($"piece-id-{i}")" Label="@($"Row {i + 1} identifier")" Required="true"
+                         UpdateOnInput="true" @bind-Value="row.Id" @bind-Value:after="EditedAsync"
+                         ErrorText="@Error($"{field}.lineId")" />
+        <CarbonTextInput Id="@($"piece-length-{i}")" Label="@($"Piece length {_unit?.Symbol}")" Required="true"
+                         UpdateOnInput="true" @bind-Value="row.Length" @bind-Value:after="EditedAsync"
+                         ErrorText="@Error($"{field}.length")" />
+        <CarbonTextInput Id="@($"piece-quantity-{i}")" Label="Quantity" Required="true"
+                         UpdateOnInput="true" @bind-Value="row.Quantity" @bind-Value:after="EditedAsync"
+                         ErrorText="@Error($"{field}.quantity")" />
+        <CarbonButton Kind="CarbonButton.CarbonButtonKind.Ghost" Disabled="@(_rows.Count == 1)"
+                      OnClick="@(() => RemoveAsync(row))">Remove row @(i + 1)</CarbonButton>
+    </div>
+}
+<CarbonButton Kind="CarbonButton.CarbonButtonKind.Tertiary" Disabled="@(_rows.Count >= Limits.MaximumDemandRows)"
+              OnClick="AddAsync">Add row</CarbonButton>
+@if (_errors.Count != 0)
+{
+    <p role="alert">Correct the highlighted demand fields before optimizing.</p>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public required DemandLimits Limits { get; set; }
+
+    [Parameter]
+    public EventCallback Changed { get; set; }
+
+    private static readonly LengthUnit[] Units = [LengthUnit.Millimeter, LengthUnit.Centimeter, LengthUnit.Meter];
+    private readonly List<Row> _rows = [new()];
+    private readonly Dictionary<string, string> _errors = [];
+    private string? _material;
+    private string? _profile;
+    private LengthUnit? _unit;
+    private int _unitRevision;
+
+    public CuttingProblem? Validate(CuttingSettings settings)
+    {
+        _errors.Clear();
+        if (_unit is null)
+        {
+            _errors["unit"] = "Select a demand unit.";
+        }
+
+        var pieces = new List<RequiredPiece>();
+        for (var i = 0; i < _rows.Count; i++)
+        {
+            var row = _rows[i];
+            var field = $"demand[{i}]";
+            if (!long.TryParse(row.Quantity, NumberStyles.None, CultureInfo.InvariantCulture, out var quantity))
+            {
+                _errors[$"{field}.quantity"] = "Enter a positive whole number.";
+            }
+
+            Length length = default;
+            if (_unit is not null)
+            {
+                try
+                {
+                    length = LengthOperations.Parse(row.Length ?? "", _unit, allowZero: false);
+                    var fit = CuttingBar.EvaluateFreshBar(settings, length);
+                    if (!fit.IsSuccess)
+                    {
+                        _errors[$"{field}.length"] = fit.Errors[0].Reason;
+                    }
+                    else if (fit.Value is { IsFeasible: false } placement)
+                    {
+                        _errors[$"{field}.length"] = $"Cannot fit fresh stock: {placement.FailureReason}.";
+                    }
+                }
+                catch (Exception ex) when (ex is FormatException or ArgumentOutOfRangeException or OverflowException)
+                {
+                    _errors[$"{field}.length"] = ex.Message;
+                }
+            }
+
+            pieces.Add(new RequiredPiece(row.Id, length, quantity));
+        }
+
+        var result = CuttingProblemFactory.Create(_material, _profile, settings, pieces, Limits);
+        foreach (var error in result.Errors)
+        {
+            _errors.TryAdd(error.Field, error.Reason);
+        }
+
+        StateHasChanged();
+        return _errors.Count == 0 ? result.Value : null;
+    }
+
+    private string? Error(string field)
+    {
+        return _errors.GetValueOrDefault(field);
+    }
+
+    private async Task ChangeUnitAsync(string? symbol)
+    {
+        var next = Units.SingleOrDefault(unit => unit.Symbol == symbol);
+        if (_unit is not null && next != _unit)
+        {
+            var converted = new Dictionary<Row, string>();
+            foreach (var row in _rows.Where(row => !string.IsNullOrEmpty(row.Length)))
+            {
+                if (next is null)
+                {
+                    _unitRevision++;
+                    _errors["unit"] = "Clear piece lengths before removing the unit.";
+                    return;
+                }
+                try
+                {
+                    var length = LengthOperations.Parse(row.Length!, _unit, allowZero: false);
+                    converted[row] = LengthOperations.Format(LengthOperations.WithDisplayUnit(length, next));
+                }
+                catch (Exception ex) when (ex is FormatException or ArgumentOutOfRangeException or OverflowException)
+                {
+                    _unitRevision++;
+                    _errors["unit"] = "Correct piece lengths before converting units.";
+                    return;
+                }
+            }
+            foreach (var (row, text) in converted)
+            {
+                row.Length = text;
+            }
+        }
+        _unit = next;
+        await EditedAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        _rows.Add(new Row());
+        await EditedAsync();
+    }
+
+    private async Task RemoveAsync(Row row)
+    {
+        _rows.Remove(row);
+        await EditedAsync();
+    }
+
+    private async Task EditedAsync()
+    {
+        _errors.Clear();
+        await Changed.InvokeAsync();
+    }
+
+    private sealed class Row
+    {
+        public string? Id { get; set; }
+        public string? Length { get; set; }
+        public string? Quantity { get; set; }
+    }
+}

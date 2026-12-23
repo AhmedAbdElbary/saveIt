@@ -405,6 +405,24 @@ affected tickets: [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/
 
 ## TA-040 contract and approval evidence
 
+### Phase B decisions for [#63](https://github.com/AhmedAbdElbary/saveIt/issues/63)
+
+Approved 2026-12-23 in the Phase B planning session, before implementation:
+
+- The user delegated serializer selection and approved the plan to compile only
+  `PortableSettingsJsonSerializer.cs` as a linked browser adapter source. Guard
+  this exception; no Infrastructure assembly reference or TA-003 graph change.
+- The user approved a shared async search path with the synchronous interface
+  unchanged. Yield within search, not just at entry, preserving TA-009 accounting.
+- The user approved one transient `/` and `/optimize` workspace. Demand has
+  explicit units independent of settings. Lock inputs during search, cancel on
+  disposal, clear stale results on edits and clear local state on reload. Print
+  only validated plans and preserve interrupted status. Label browser ceilings.
+  The user also approved host-specific preview wording and an import-busy
+  notification so runs cannot start while a settings file is being read.
+- The user approved scoped guide synchronization, the app-managed branch name
+  exception and the planned size. No permission to deploy or change issue state.
+
 Owner: [P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63);
 other affected ticket: [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3) (`TA-003`).
 
