@@ -1,0 +1,132 @@
+@using CuttingOptimizer.Application.Preview
+@using CuttingOptimizer.Domain
+
+@{
+    var boundaryActive = HighlightedSetting is PreviewSettingKey.KerfAccountingMode or PreviewSettingKey.ActualCutBoundaryPolicy;
+    var objectiveActive = HighlightedSetting is PreviewSettingKey.Objective;
+}
+
+<div class="saveit-worked-examples">
+    <section class="saveit-example-card @(boundaryActive ? "saveit-example-card--highlighted" : string.Empty)"
+             aria-labelledby="preview-boundary-example-heading"
+             data-example-kind="boundary-policy"
+             data-highlighted="@(boundaryActive ? "true" : "false")">
+        <h3 id="preview-boundary-example-heading" class="saveit-example-heading">
+            Boundary policy worked example (100 / 3 / 99 mm)
+        </h3>
+        <p class="saveit-example-note">
+            <strong>Illustrative example — not configuration defaults.</strong>
+            @BoundaryExample.Explanation
+        </p>
+        <div class="saveit-table-scroll" tabindex="0" role="region" aria-label="Boundary policy worked example table">
+            <table class="saveit-example-table">
+                <caption class="cds--visually-hidden">
+                    Illustrative comparison of a 99 mm piece on 100 mm stock with a 3 mm blade across accounting and boundary policies.
+                </caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Accounting</th>
+                        <th scope="col">Boundary policy</th>
+                        <th scope="col">Feasible?</th>
+                        <th scope="col">Kerf</th>
+                        <th scope="col">Overhang</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in BoundaryExample.Cases)
+                    {
+                        <tr>
+                            <td>@item.KerfAccountingMode</td>
+                            <td>@item.BoundaryPolicy</td>
+                            <td>@(item.IsFeasible ? "Yes" : "No")</td>
+                            <td>@(item.AccountedKerf is { } kerf ? $"{FormatLen(kerf, BoundaryExample.Unit)} {BoundaryExample.Unit.Symbol}" : "—")</td>
+                            <td>@(item.BladeOverhang is { } oh ? $"{FormatLen(oh, BoundaryExample.Unit)} {BoundaryExample.Unit.Symbol}" : "—")</td>
+                        </tr>
+                    }
+                    <tr>
+                        <td>ConservativePerPiece</td>
+                        <td>AllowPartialKerfAtStockEnd</td>
+                        <td>Invalid</td>
+                        <td>—</td>
+                        <td>—</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="saveit-example-card @(objectiveActive ? "saveit-example-card--highlighted" : string.Empty)"
+             aria-labelledby="preview-objective-example-heading"
+             data-example-kind="objective-comparison"
+             data-highlighted="@(objectiveActive ? "true" : "false")">
+        <h3 id="preview-objective-example-heading" class="saveit-example-heading">
+            Objective priority worked comparison (60 + 35 mm)
+        </h3>
+        <p class="saveit-example-note">
+            <strong>Illustrative example — not a newly computed optimum.</strong>
+            @ObjectiveComparison.Explanation
+        </p>
+        <div class="saveit-table-scroll" tabindex="0" role="region" aria-label="Objective priority worked comparison table">
+            <table class="saveit-example-table">
+                <caption class="cds--visually-hidden">
+                    Illustrative objective ranking comparison for 60 mm and 35 mm pieces on 100 mm stock.
+                </caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Candidate</th>
+                        <th scope="col">Bars</th>
+                        <th scope="col">Discarded</th>
+                        <th scope="col">Reusable remnants</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var candidate in ObjectiveComparison.Candidates)
+                    {
+                        <tr>
+                            <td>@candidate.Label</td>
+                            <td>@candidate.UsedBarCount</td>
+                            <td>@FormatLen(candidate.DiscardedLength, ObjectiveComparison.Unit) @ObjectiveComparison.Unit.Symbol</td>
+                            <td>@FormatRemnants(candidate.ReusableRemnants, ObjectiveComparison.Unit)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="saveit-example-winners">
+            <span><strong>BarsThenWaste prefers:</strong> @ObjectiveComparison.BarsThenWastePreferredLabel.</span>
+            <span><strong>WasteThenBars prefers:</strong> @ObjectiveComparison.WasteThenBarsPreferredLabel.</span>
+        </p>
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public required PreviewBoundaryPolicyExample BoundaryExample { get; set; }
+
+    [Parameter, EditorRequired]
+    public required PreviewObjectiveWorkedComparison ObjectiveComparison { get; set; }
+
+    [Parameter]
+    public PreviewSettingKey? HighlightedSetting { get; set; }
+
+    private static string FormatLen(Length length, LengthUnit unit)
+    {
+        return LengthOperations.Format(LengthOperations.WithDisplayUnit(length, unit));
+    }
+
+    private static string FormatRemnants(IReadOnlyList<Length> remnants, LengthUnit unit)
+    {
+        if (remnants.Count == 0)
+        {
+            return "None";
+        }
+
+        var parts = new List<string>(remnants.Count);
+        foreach (var remnant in remnants)
+        {
+            parts.Add($"{FormatLen(remnant, unit)} {unit.Symbol}");
+        }
+
+        return string.Join(", ", parts);
+    }
+}
