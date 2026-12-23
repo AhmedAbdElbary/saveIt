@@ -1,0 +1,32 @@
+@page "/settings"
+@rendermode InteractiveServer
+@using CuttingOptimizer.Application.Execution
+@using CuttingOptimizer.Application.Settings
+@using CuttingOptimizer.Ui.Components.Settings
+@inject ServerLimits ServerLimits
+
+<PageTitle>Cutting settings — SaveIt</PageTitle>
+
+<div class="cds--row">
+    <div class="cds--col-lg-12 cds--col-md-8 cds--col-sm-4">
+        <h1 class="saveit-page-heading">Cutting settings</h1>
+        <p class="saveit-page-lead">
+            Configure the 1D cutting parameters for your current session. Only approved defaults are prefilled;
+            portable file import/export, live preview, and job submission will connect to this draft in subsequent Phase 1 tickets.
+        </p>
+
+        @if (_draft is not null)
+        {
+            <SettingsForm Draft="_draft" />
+        }
+    </div>
+</div>
+
+@code {
+    private SettingsDraftController? _draft;
+
+    protected override void OnInitialized()
+    {
+        _draft = new SettingsDraftController(ServerLimits);
+    }
+}

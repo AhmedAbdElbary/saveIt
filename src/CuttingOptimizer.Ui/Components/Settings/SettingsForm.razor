@@ -1,0 +1,592 @@
+@using System.Globalization
+@using CuttingOptimizer.Application.Preview
+@using CuttingOptimizer.Application.Settings
+@implements IDisposable
+
+@{
+    var snapshot = _snapshot;
+    var values = snapshot.Values;
+    var activeKey = snapshot.ActiveSetting is { } key ? PreviewSettingKeys.ToWireName(key) : string.Empty;
+    var unitSuffix = GetUnitSuffix(values.Unit);
+    var hasVisibleNonRequiredError = HasVisibleNonRequiredError(snapshot);
+    var crossFieldErrors = snapshot.CrossFieldErrors;
+}
+
+<section class="saveit-settings-root"
+         aria-label="Cutting settings configuration"
+         data-interactive="@(_isInteractive ? "true" : "false")"
+         data-input-revision="@snapshot.InputRevision"
+         data-active-setting="@activeKey"
+         data-draft-valid="@(snapshot.IsValid ? "true" : "false")">
+    <div class="saveit-stack">
+        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Info"
+                                  Title="Transient in-memory draft"
+                                  Subtitle="Changes are kept in memory for this session only. Refreshing or leaving this page discards unexported changes; no browser storage or database settings profiles are used." />
+
+        @if (snapshot.IsValid && snapshot.ValidatedDraft is { } valid)
+        {
+            <div class="saveit-settings-status" role="status" aria-live="polite">
+                <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Success"
+                                          Title="Valid settings draft"
+                                          Subtitle="@BuildValidSummaryText(valid)" />
+                <dl class="saveit-settings-summary-list">
+                    <div class="saveit-settings-summary-item">
+                        <dt>Active unit</dt>
+                        <dd>@valid.Unit.Name (@valid.Unit.Symbol)</dd>
+                    </div>
+                    <div class="saveit-settings-summary-item">
+                        <dt>Usable stock length</dt>
+                        <dd>@(LengthOperations.Format(LengthOperations.WithDisplayUnit(valid.UsableLength, valid.Unit))) @valid.Unit.Symbol</dd>
+                    </div>
+                    <div class="saveit-settings-summary-item">
+                        <dt>Effective candidate evaluations</dt>
+                        <dd>@valid.EffectiveLimits.CandidateEvaluations.ToString("N0", CultureInfo.InvariantCulture) (@(valid.RequestedLimits is null ? "server ceiling" : "requested limit"))</dd>
+                    </div>
+                    <div class="saveit-settings-summary-item">
+                        <dt>Effective execution time</dt>
+                        <dd>@valid.EffectiveLimits.ExecutionTime.ToString("c", CultureInfo.InvariantCulture) (@(valid.RequestedLimits is null ? "server ceiling" : "requested limit"))</dd>
+                    </div>
+                </dl>
+            </div>
+        }
+        else if (hasVisibleNonRequiredError || crossFieldErrors.Count > 0)
+        {
+            <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                      Title="Settings draft has validation errors">
+                @if (crossFieldErrors.Count > 0)
+                {
+                    <ul class="saveit-settings-error-list">
+                        @foreach (var error in crossFieldErrors)
+                        {
+                            <li>@error.Message</li>
+                        }
+                    </ul>
+                }
+                else
+                {
+                    <span>Fix the highlighted fields before using this settings draft.</span>
+                }
+            </CarbonInlineNotification>
+        }
+        else
+        {
+            <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Warning"
+                                      Role="status"
+                                      Title="Settings draft is incomplete"
+                                      Subtitle="@BuildIncompleteSummaryText(snapshot)" />
+        }
+
+        <form class="saveit-settings-form" novalidate @onsubmit="HandleFormSubmit" @onsubmit:preventDefault="true">
+            <fieldset class="saveit-settings-fieldset">
+                <legend class="saveit-settings-legend">Units and stock</legend>
+                <div class="saveit-settings-grid">
+                    <CarbonSelect Id="settings-unit"
+                                  Name="unit"
+                                  Label="Length unit (required)"
+                                  Value="@values.Unit"
+                                  ValueChanged="@(value => HandleLocalEditAsync(SettingsDraftFieldPaths.Unit, value, Draft.SetUnit, markAllLengths: false))"
+                                  HelperText="Switching units converts valid lengths losslessly without changing physical values. Unparseable values are preserved for correction."
+                                  ErrorText="@GetVisibleFieldError(snapshot, SettingsDraftFieldPaths.Unit)"
+                                  Required="true"
+                                  OnFocus="@(_ => HandleFocusAsync(PreviewSettingKey.Unit))"
+                                  OnBlur="@(_ => HandleBlur(SettingsDraftFieldPaths.Unit))">
+                        <option value="" disabled="@(values.Unit.Length > 0)">Select a length unit</option>
+                        <option value="mm">Millimeters (mm)</option>
+                        <option value="cm">Centimeters (cm)</option>
+                        <option value="m">Meters (m)</option>
+                    </CarbonSelect>
+
+                    <CarbonTextInput Id="settings-stock-length"
+                                     Name="stockLength"
+                                     Label="@FormatLengthLabel("Stock length (required)", unitSuffix)"
+                                     Type="text"
+                                     Value="@values.StockLength"
+                                     ValueChanged="@(value => HandleLocalEditAsync(SettingsDraftFieldPaths.StockLength, value, Draft.SetStockLength, markAllLengths: false))"
+                                     UpdateOnInput="true"
+                                     HelperText="Must be greater than 0 and at most 10 km. Use exact ASCII decimals with no signs, spaces, or unit suffixes."
+                                     ErrorText="@GetVisibleFieldError(snapshot, SettingsDraftFieldPaths.StockLength)"
+                                     Required="true"
+                                     Autocomplete="off"
+                                     inputmode="decimal"
+                                     OnFocus="@(_ => HandleFocusAsync(PreviewSettingKey.StockLength))"
+                                     OnBlur="@(_ => HandleBlur(SettingsDraftFieldPaths.StockLength))" />
+
+                    <CarbonTextInput Id="settings-start-trim"
+                                     Name="startTrim"
+                                     Label="@FormatLengthLabel("Start trim allowance", unitSuffix)"
+                                     Type="text"
+                                     Value="@values.StartTrim"
+                                     ValueChanged="@(value => HandleLocalEditAsync(SettingsDraftFieldPaths.StartTrim, value, Draft.SetStartTrim, markAllLengths: false))"
+                                     UpdateOnInput="true"
+                                     HelperText="Approved default is 0. Already includes its trimming kerf."
+                                     ErrorText="@GetVisibleFieldError(snapshot, SettingsDraftFieldPaths.StartTrim)"
+                                     Autocomplete="off"
+                                     inputmode="decimal"
+                                     OnFocus="@(_ => HandleFocusAsync(PreviewSettingKey.StartTrim))"
+                                     OnBlur="@(_ => HandleBlur(SettingsDraftFieldPaths.StartTrim))" />
+
+                    <CarbonTextInput Id="settings-end-trim"
+                                     Name="endTrim"
+                                     Label="@FormatLengthLabel("End trim allowance", unitSuffix)"
+                                     Type="text"
+                                     Value="@values.EndTrim"
+                                     ValueChanged="@(value => HandleLocalEditAsync(SettingsDraftFieldPaths.EndTrim, value, Draft.SetEndTrim, markAllLengths: false))"
+                                     UpdateOnInput="true"
+                                     HelperText="Approved default is 0. Independent end allowance; already includes its trimming kerf."
+                                     ErrorText="@GetVisibleFieldError(snapshot, SettingsDraftFieldPaths.EndTrim)"
+                                     Autocomplete="off"
+                                     inputmode="decimal"
+                                     OnFocus="@(_ => HandleFocusAsync(PreviewSettingKey.EndTrim))"
+                                     OnBlur="@(_ => HandleBlur(SettingsDraftFieldPaths.EndTrim))" />
+                </div>
+            </fieldset>
+
+            <fieldset class="saveit-settings-fieldset">
+                <legend class="saveit-settings-legend">Kerf and remnants</legend>
+                <div class="saveit-settings-grid">
+                    <CarbonTextInput Id="settings-blade-width"
+                                     Name="bladeWidth"
+                                     Label="@FormatLengthLabel("Blade width (required)", unitSuffix)"
+                                     Type="text"
+                                     Value="@values.BladeWidth"
+                                     ValueChanged="@(value => HandleLocalEditAsync(SettingsDraftFieldPaths.BladeWidth, value, Draft.SetBladeWidth, markAllLengths: false))"
+                                     UpdateOnInput="true"
+                                     HelperText="Zero (0) is valid. Represents the configured blade thickness before boundary overhang rules."
+                                     ErrorText="@GetVisibleFieldError(snapshot, SettingsDraftFieldPaths.BladeWidth)"
+                                     Required="true"
+                                     Autocomplete="off"
+                                     inputmode="decimal"
+                                     OnFocus="@(_ => HandleFocusAsync(PreviewSettingKey.BladeWidth))"
+                                     OnBlur="@(_ => HandleBlur(SettingsDraftFieldPaths.BladeWidth))" />
+
+                    <CarbonSelect Id="settings-kerf-accounting-mode"
+                                  Name="kerfAccountingMode"
+                                  Label="Kerf accounting mode (required)"
+                                  Value="@values.KerfAccountingMode"
+                                  ValueChanged="@(value => HandleLocalEditAsync(SettingsDraftFieldPaths.KerfAccountingMode, value, Draft.SetKerfAccountingMode, markAllLengths: false))"
+                                  HelperText="Actual-cut exempts an exact fit from extra kerf. Conservative reserves a full kerf for every piece."
+                                  ErrorText="@GetVisibleFieldError(snapshot, SettingsDraftFieldPaths.KerfAccountingMode)"
+                                  Required="true"
+                                  OnFocus="@(_ => HandleFocusAsync(PreviewSettingKey.KerfAccountingMode))"
+                                  OnBlur="@(_ => HandleBlur(SettingsDraftFieldPaths.KerfAccountingMode))">
+                        <option value="">Select a kerf accounting mode</option>
+                        <option value="ActualCut">Actual cut</option>
+                        <option value="ConservativePerPiece">Conservative per piece</option>
+                    </CarbonSelect>
+
+                    <CarbonSelect Id="settings-actual-cut-boundary-policy"
+                                  Name="actualCutBoundaryPolicy"
+                                  Label="Actual-cut boundary policy"
+                                  Value="@values.ActualCutBoundaryPolicy"
+                                  ValueChanged="@(value => HandleLocalEditAsync(SettingsDraftFieldPaths.ActualCutBoundaryPolicy, value, Draft.SetActualCutBoundaryPolicy, markAllLengths: false))"
+                                  HelperText="Approved default is Require full kerf. Partial kerf overhang applies only to actual-cut accounting and is incompatible with conservative mode."
+                                  ErrorText="@GetVisibleFieldError(snapshot, SettingsDraftFieldPaths.ActualCutBoundaryPolicy)"
+                                  OnFocus="@(_ => HandleFocusAsync(PreviewSettingKey.ActualCutBoundaryPolicy))"
+                                  OnBlur="@(_ => HandleBlur(SettingsDraftFieldPaths.ActualCutBoundaryPolicy))">
+                        <option value="RequireFullKerf">Require full kerf</option>
+                        <option value="AllowPartialKerfAtStockEnd">Allow partial kerf at stock end</option>
+                    </CarbonSelect>
+
+                    <CarbonTextInput Id="settings-min-reusable-remnant"
+                                     Name="minReusableRemnant"
+                                     Label="@FormatLengthLabel("Minimum reusable remnant (required)", unitSuffix)"
+                                     Type="text"
+                                     Value="@values.MinReusableRemnant"
+                                     ValueChanged="@(value => HandleLocalEditAsync(SettingsDraftFieldPaths.MinReusableRemnant, value, Draft.SetMinReusableRemnant, markAllLengths: false))"
+                                     UpdateOnInput="true"
+                                     HelperText="Zero (0) is valid. A positive remainder equal to or longer than this threshold is reusable; shorter positive remainders are scrap."
+                                     ErrorText="@GetVisibleFieldError(snapshot, SettingsDraftFieldPaths.MinReusableRemnant)"
+                                     Required="true"
+                                     Autocomplete="off"
+                                     inputmode="decimal"
+                                     OnFocus="@(_ => HandleFocusAsync(PreviewSettingKey.MinReusableRemnant))"
+                                     OnBlur="@(_ => HandleBlur(SettingsDraftFieldPaths.MinReusableRemnant))" />
+                </div>
+            </fieldset>
+
+            <fieldset class="saveit-settings-fieldset">
+                <legend class="saveit-settings-legend">Objective and optional execution limits</legend>
+                <div class="saveit-settings-grid">
+                    <CarbonSelect Id="settings-objective"
+                                  Name="objective"
+                                  Label="Objective priority"
+                                  Value="@values.Objective"
+                                  ValueChanged="@(value => HandleLocalEditAsync(SettingsDraftFieldPaths.Objective, value, Draft.SetObjective, markAllLengths: false))"
+                                  HelperText="Approved default is Fewest bars, then least discarded material. These are heuristic priorities, not optimality guarantees."
+                                  ErrorText="@GetVisibleFieldError(snapshot, SettingsDraftFieldPaths.Objective)"
+                                  OnFocus="@(_ => HandleFocusAsync(PreviewSettingKey.Objective))"
+                                  OnBlur="@(_ => HandleBlur(SettingsDraftFieldPaths.Objective))">
+                        <option value="BarsThenWaste">Fewest bars, then least discarded material</option>
+                        <option value="WasteThenBars">Least discarded material, then fewest bars</option>
+                    </CarbonSelect>
+
+                    <CarbonTextInput Id="settings-requested-evaluations"
+                                     Name="requestedCandidateEvaluations"
+                                     Label="Requested candidate evaluations (optional)"
+                                     Type="text"
+                                     Value="@values.RequestedCandidateEvaluations"
+                                     ValueChanged="@(value => HandleLocalEditAsync(SettingsDraftFieldPaths.RequestedCandidateEvaluations, value, Draft.SetRequestedCandidateEvaluations, markAllLengths: false))"
+                                     UpdateOnInput="true"
+                                     HelperText="@BuildEvaluationsHelperText(snapshot)"
+                                     ErrorText="@GetVisibleFieldError(snapshot, SettingsDraftFieldPaths.RequestedCandidateEvaluations)"
+                                     Autocomplete="off"
+                                     inputmode="numeric"
+                                     OnFocus="@(_ => HandleFocusAsync(PreviewSettingKey.RequestedLimits))"
+                                     OnBlur="@(_ => HandleBlur(SettingsDraftFieldPaths.RequestedCandidateEvaluations))" />
+
+                    <CarbonTextInput Id="settings-requested-execution-time"
+                                     Name="requestedExecutionTime"
+                                     Label="Requested execution time (optional)"
+                                     Type="text"
+                                     Value="@values.RequestedExecutionTime"
+                                     ValueChanged="@(value => HandleLocalEditAsync(SettingsDraftFieldPaths.RequestedExecutionTime, value, Draft.SetRequestedExecutionTime, markAllLengths: false))"
+                                     UpdateOnInput="true"
+                                     HelperText="@BuildExecutionTimeHelperText(snapshot)"
+                                     ErrorText="@GetVisibleFieldError(snapshot, SettingsDraftFieldPaths.RequestedExecutionTime)"
+                                     Autocomplete="off"
+                                     Placeholder="00:00:10"
+                                     OnFocus="@(_ => HandleFocusAsync(PreviewSettingKey.RequestedLimits))"
+                                     OnBlur="@(_ => HandleBlur(SettingsDraftFieldPaths.RequestedExecutionTime))" />
+                </div>
+            </fieldset>
+
+            @if (ShowResetButton || ActionsContent is not null)
+            {
+                <div class="saveit-settings-actions">
+                    @if (ShowResetButton)
+                    {
+                        <CarbonButton id="settings-reset-button"
+                                      Kind="CarbonButton.CarbonButtonKind.Secondary"
+                                      Type="button"
+                                      OnClick="HandleResetAsync">
+                            Reset draft
+                        </CarbonButton>
+                    }
+
+                    @ActionsContent
+                </div>
+            }
+        </form>
+    </div>
+</section>
+
+@code {
+    private static readonly string[] RequiredFieldPaths =
+    [
+        SettingsDraftFieldPaths.Unit,
+        SettingsDraftFieldPaths.StockLength,
+        SettingsDraftFieldPaths.BladeWidth,
+        SettingsDraftFieldPaths.KerfAccountingMode,
+        SettingsDraftFieldPaths.MinReusableRemnant
+    ];
+
+    private readonly HashSet<string> _touchedFields = new(StringComparer.Ordinal);
+    private SettingsDraftController? _subscribedDraft;
+    private SettingsDraftSnapshot _snapshot = null!;
+    private SettingsDraftInput _lastObservedValues = null!;
+    private bool _isInteractive;
+    private bool _suppressExternalTouchDetection;
+
+    [Parameter, EditorRequired]
+    public required SettingsDraftController Draft { get; set; }
+
+    [Parameter]
+    public bool ShowResetButton { get; set; } = true;
+
+    [Parameter]
+    public RenderFragment? ActionsContent { get; set; }
+
+    [Parameter]
+    public EventCallback<SettingsDraftSnapshot> OnDraftChanged { get; set; }
+
+    [Parameter]
+    public EventCallback<PreviewSettingKey?> OnActiveSettingChanged { get; set; }
+
+    public void Dispose()
+    {
+        UnsubscribeDraft();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(_subscribedDraft, Draft))
+        {
+            UnsubscribeDraft();
+            _subscribedDraft = Draft;
+            _subscribedDraft.Changed += HandleExternalDraftChanged;
+            _subscribedDraft.ActiveSettingChanged += HandleExternalActiveSettingChanged;
+            _snapshot = _subscribedDraft.Current;
+            _lastObservedValues = _snapshot.Values;
+            _touchedFields.Clear();
+        }
+        else
+        {
+            _snapshot = _subscribedDraft.Current;
+        }
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && !_isInteractive)
+        {
+            _isInteractive = true;
+            StateHasChanged();
+        }
+    }
+
+    private void UnsubscribeDraft()
+    {
+        if (_subscribedDraft is not null)
+        {
+            _subscribedDraft.Changed -= HandleExternalDraftChanged;
+            _subscribedDraft.ActiveSettingChanged -= HandleExternalActiveSettingChanged;
+            _subscribedDraft = null;
+        }
+    }
+
+    private void HandleFormSubmit()
+    {
+        // Form submission is prevented to keep the transient in-memory draft intact.
+    }
+
+    private async Task HandleLocalEditAsync(
+        string fieldPath,
+        string? value,
+        Func<string?, SettingsDraftSnapshot> setter,
+        bool markAllLengths)
+    {
+        _touchedFields.Add(fieldPath);
+        if (markAllLengths)
+        {
+            _touchedFields.Add(SettingsDraftFieldPaths.StockLength);
+        }
+
+        _suppressExternalTouchDetection = true;
+        try
+        {
+            _snapshot = setter(value);
+            _lastObservedValues = _snapshot.Values;
+        }
+        finally
+        {
+            _suppressExternalTouchDetection = false;
+        }
+
+        if (OnDraftChanged.HasDelegate)
+        {
+            await OnDraftChanged.InvokeAsync(_snapshot);
+        }
+    }
+
+    private async Task HandleFocusAsync(PreviewSettingKey settingKey)
+    {
+        _suppressExternalTouchDetection = true;
+        try
+        {
+            Draft.SetActiveSetting(settingKey);
+            _snapshot = Draft.Current;
+        }
+        finally
+        {
+            _suppressExternalTouchDetection = false;
+        }
+
+        if (OnActiveSettingChanged.HasDelegate)
+        {
+            await OnActiveSettingChanged.InvokeAsync(settingKey);
+        }
+    }
+
+    private void HandleBlur(string fieldPath)
+    {
+        _touchedFields.Add(fieldPath);
+        StateHasChanged();
+    }
+
+    private async Task HandleResetAsync()
+    {
+        _touchedFields.Clear();
+        _suppressExternalTouchDetection = true;
+        try
+        {
+            _snapshot = Draft.Reset();
+            _lastObservedValues = _snapshot.Values;
+        }
+        finally
+        {
+            _suppressExternalTouchDetection = false;
+        }
+
+        if (OnDraftChanged.HasDelegate)
+        {
+            await OnDraftChanged.InvokeAsync(_snapshot);
+        }
+
+        if (OnActiveSettingChanged.HasDelegate)
+        {
+            await OnActiveSettingChanged.InvokeAsync(null);
+        }
+    }
+
+    private void HandleExternalDraftChanged(SettingsDraftSnapshot snapshot)
+    {
+        if (_suppressExternalTouchDetection)
+        {
+            return;
+        }
+
+        // External updates such as ApplyDraft surface all errors immediately.
+        if (!Equals(_lastObservedValues, snapshot.Values))
+        {
+            MarkAllFieldsTouched();
+        }
+
+        _snapshot = snapshot;
+        _lastObservedValues = snapshot.Values;
+        _ = InvokeAsync(async () =>
+        {
+            if (OnDraftChanged.HasDelegate)
+            {
+                await OnDraftChanged.InvokeAsync(snapshot);
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    private void HandleExternalActiveSettingChanged(PreviewSettingKey? activeSetting)
+    {
+        if (_suppressExternalTouchDetection)
+        {
+            return;
+        }
+
+        _snapshot = Draft.Current;
+        _ = InvokeAsync(async () =>
+        {
+            if (OnActiveSettingChanged.HasDelegate)
+            {
+                await OnActiveSettingChanged.InvokeAsync(activeSetting);
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    private void MarkAllFieldsTouched()
+    {
+        _touchedFields.Add(SettingsDraftFieldPaths.Unit);
+        _touchedFields.Add(SettingsDraftFieldPaths.StockLength);
+        _touchedFields.Add(SettingsDraftFieldPaths.BladeWidth);
+        _touchedFields.Add(SettingsDraftFieldPaths.KerfAccountingMode);
+        _touchedFields.Add(SettingsDraftFieldPaths.ActualCutBoundaryPolicy);
+        _touchedFields.Add(SettingsDraftFieldPaths.StartTrim);
+        _touchedFields.Add(SettingsDraftFieldPaths.EndTrim);
+        _touchedFields.Add(SettingsDraftFieldPaths.MinReusableRemnant);
+        _touchedFields.Add(SettingsDraftFieldPaths.Objective);
+        _touchedFields.Add(SettingsDraftFieldPaths.RequestedCandidateEvaluations);
+        _touchedFields.Add(SettingsDraftFieldPaths.RequestedExecutionTime);
+    }
+
+    private string? GetVisibleFieldError(SettingsDraftSnapshot snapshot, string fieldPath)
+    {
+        var error = snapshot.GetFieldError(fieldPath);
+        if (string.IsNullOrWhiteSpace(error))
+        {
+            return null;
+        }
+
+        // Always display non-required errors (invalid syntax, precision, range, policy conflict, limits) immediately.
+        if (!IsUntouchedBlankRequiredField(snapshot, fieldPath))
+        {
+            return error;
+        }
+
+        return null;
+    }
+
+    private bool IsUntouchedBlankRequiredField(SettingsDraftSnapshot snapshot, string fieldPath)
+    {
+        if (_touchedFields.Contains(fieldPath))
+        {
+            return false;
+        }
+
+        var values = snapshot.Values;
+        return fieldPath switch
+        {
+            SettingsDraftFieldPaths.Unit => values.Unit.Length == 0,
+            SettingsDraftFieldPaths.StockLength => values.StockLength.Length == 0,
+            SettingsDraftFieldPaths.BladeWidth => values.BladeWidth.Length == 0,
+            SettingsDraftFieldPaths.KerfAccountingMode => values.KerfAccountingMode.Length == 0,
+            SettingsDraftFieldPaths.MinReusableRemnant => values.MinReusableRemnant.Length == 0,
+            _ => false
+        };
+    }
+
+    private bool HasVisibleNonRequiredError(SettingsDraftSnapshot snapshot)
+    {
+        foreach (var error in snapshot.Errors)
+        {
+            if (string.Equals(error.Field, SettingsDraftFieldPaths.Settings, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (!IsUntouchedBlankRequiredField(snapshot, error.Field))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string BuildIncompleteSummaryText(SettingsDraftSnapshot snapshot)
+    {
+        var missingCount = 0;
+        foreach (var path in RequiredFieldPaths)
+        {
+            if (snapshot.HasError(path))
+            {
+                missingCount++;
+            }
+        }
+
+        return missingCount == 1
+            ? "1 required field is missing. Only approved defaults (zero trims, Require full kerf, Fewest bars then waste) are prefilled."
+            : $"{missingCount} required fields are missing. Only approved defaults (zero trims, Require full kerf, Fewest bars then waste) are prefilled.";
+    }
+
+    private static string BuildValidSummaryText(ValidatedSettingsDraft valid)
+    {
+        if (valid.UsableLength.InternalValue == 0)
+        {
+            return "Settings are structurally valid, but usable length is 0 after trims so no positive piece can fit.";
+        }
+
+        return "All required settings and limits are valid in memory. No job has been submitted and no optimizer was invoked.";
+    }
+
+    private static string BuildEvaluationsHelperText(SettingsDraftSnapshot snapshot)
+    {
+        var ceiling = snapshot.ServerLimits.MaximumCandidateEvaluations.ToString("N0", CultureInfo.InvariantCulture);
+        return $"Leave both limit fields blank to use server ceilings. Digits only (no commas), between 1 and {ceiling}.";
+    }
+
+    private static string BuildExecutionTimeHelperText(SettingsDraftSnapshot snapshot)
+    {
+        var ceiling = snapshot.ServerLimits.MaximumExecutionTime.ToString("c", CultureInfo.InvariantCulture);
+        return $"Required if candidate evaluations are set. Invariant [d.]hh:mm:ss[.fffffff] format (e.g., 00:00:10); maximum {ceiling}.";
+    }
+
+    private static string GetUnitSuffix(string unitRaw)
+    {
+        return unitRaw is "mm" or "cm" or "m" ? unitRaw : string.Empty;
+    }
+
+    private static string FormatLengthLabel(string baseLabel, string unitSuffix)
+    {
+        return unitSuffix.Length == 0 ? baseLabel : $"{baseLabel} [{unitSuffix}]";
+    }
+}
