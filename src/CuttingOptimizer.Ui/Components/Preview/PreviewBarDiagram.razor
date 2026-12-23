@@ -1,0 +1,610 @@
+@using System.Globalization
+@using CuttingOptimizer.Application.Preview
+@using CuttingOptimizer.Domain
+
+@{
+    var bar = Result.Bar;
+    var unit = Result.Unit;
+    var totalOverhang = ComputeTotalOverhangInternalUnits(Result.Segments);
+    var totalSpan = (double)bar.StockLength.InternalValue + (double)totalOverhang;
+    var stockWidth = ProjectWidth(bar.StockLength.InternalValue, totalSpan);
+    var usableStart = ProjectX(bar.StartTrim.InternalValue, totalSpan);
+    var usableWidth = ProjectWidth(bar.UsableLength.InternalValue, totalSpan);
+    var detailTarget = FindEnlargedDetailTarget(Result.Segments, totalSpan);
+    var titleId = $"{DiagramIdPrefix}-title";
+    var descId = $"{DiagramIdPrefix}-desc";
+    var trimPatternId = $"{DiagramIdPrefix}-hatch-trim";
+    var kerfPatternId = $"{DiagramIdPrefix}-hatch-kerf";
+    var overhangPatternId = $"{DiagramIdPrefix}-hatch-overhang";
+    var remnantPatternId = $"{DiagramIdPrefix}-hatch-remnant";
+    var scrapPatternId = $"{DiagramIdPrefix}-hatch-scrap";
+}
+
+<div class="saveit-diagram-wrapper @(IsStale ? "saveit-diagram-wrapper--stale" : string.Empty)"
+     data-stale="@(IsStale ? "true" : "false")"
+     data-has-overhang="@(totalOverhang > 0 ? "true" : "false")"
+     data-has-not-to-scale-detail="@(detailTarget is not null ? "true" : "false")">
+
+    @if (IsStale)
+    {
+        <div class="saveit-stale-banner" role="note" data-stale-banner="true">
+            <strong>Stale diagram</strong> — showing previous valid preview (revision @Result.InputRevision) for context only. It does not represent your current settings.
+        </div>
+    }
+
+    <div class="saveit-diagram-svg-frame">
+        <svg class="saveit-bar-svg"
+             viewBox="0 0 800 184"
+             role="img"
+             aria-labelledby="@titleId @descId"
+             xmlns="http://www.w3.org/2000/svg"
+             focusable="false">
+            <title id="@titleId">
+                @(IsStale ? "Stale " : string.Empty)1D stock-bar preview diagram (@Result.SampleLabel)
+            </title>
+            <desc id="@descId">
+                @Result.TextSummary
+            </desc>
+
+            <defs>
+                <pattern id="@trimPatternId" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <rect width="8" height="8" fill="#e0e0e0" />
+                    <line x1="0" y1="0" x2="0" y2="8" stroke="#525252" stroke-width="2" />
+                </pattern>
+                <pattern id="@kerfPatternId" width="6" height="6" patternUnits="userSpaceOnUse">
+                    <rect width="6" height="6" fill="#ffd7d9" />
+                    <line x1="0" y1="0" x2="6" y2="6" stroke="#a2191f" stroke-width="1.2" />
+                    <line x1="6" y1="0" x2="0" y2="6" stroke="#a2191f" stroke-width="1.2" />
+                </pattern>
+                <pattern id="@overhangPatternId" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+                    <rect width="8" height="8" fill="#fff1f1" />
+                    <line x1="0" y1="0" x2="0" y2="8" stroke="#a2191f" stroke-width="2" />
+                </pattern>
+                <pattern id="@remnantPatternId" width="8" height="6" patternUnits="userSpaceOnUse">
+                    <rect width="8" height="6" fill="#defbe6" />
+                    <line x1="0" y1="3" x2="8" y2="3" stroke="#0e6027" stroke-width="1.2" />
+                </pattern>
+                <pattern id="@scrapPatternId" width="8" height="8" patternUnits="userSpaceOnUse">
+                    <rect width="8" height="8" fill="#fcf4d6" />
+                    <circle cx="2" cy="2" r="1.1" fill="#684e00" />
+                    <circle cx="6" cy="6" r="1.1" fill="#684e00" />
+                </pattern>
+            </defs>
+
+            <!-- Original stock bracket (top) -->
+            <line x1="@Fmt(PlotLeft)" y1="30" x2="@Fmt(PlotLeft + stockWidth)" y2="30" stroke="#161616" stroke-width="1.2" />
+            <line x1="@Fmt(PlotLeft)" y1="24" x2="@Fmt(PlotLeft)" y2="36" stroke="#161616" stroke-width="1.2" />
+            <line x1="@Fmt(PlotLeft + stockWidth)" y1="24" x2="@Fmt(PlotLeft + stockWidth)" y2="36" stroke="#161616" stroke-width="1.2" />
+            <text x="@Fmt(PlotLeft + (stockWidth / 2.0))"
+                  y="20"
+                  text-anchor="middle"
+                  fill="#161616"
+                  font-size="12"
+                  font-weight="600">
+                Stock: @FormatLen(bar.StockLength, unit) @unit.Symbol
+            </text>
+
+            <!-- Stock outer frame (base proportional bar) -->
+            <rect x="@Fmt(PlotLeft)"
+                  y="@Fmt(BarTop)"
+                  width="@Fmt(stockWidth)"
+                  height="@Fmt(BarHeight)"
+                  fill="#f4f4f4"
+                  stroke="#161616"
+                  stroke-width="1.5" />
+
+            <!-- Render every server-evaluated segment proportionally -->
+            @foreach (var segment in Result.Segments)
+            {
+                var x = ProjectX(segment.StartInternalUnits, totalSpan);
+                var w = ProjectWidth(segment.LengthInternalUnits, totalSpan);
+                var highlighted = IsSegmentHighlighted(segment, HighlightedSetting);
+                var fill = ResolveFill(segment.SegmentType, trimPatternId, kerfPatternId, overhangPatternId, remnantPatternId, scrapPatternId);
+                var stroke = highlighted ? "#0f62fe" : ResolveStroke(segment.SegmentType);
+                var strokeWidth = highlighted ? "3" : "1.2";
+                var dashArray = segment.SegmentType is PreviewSegmentType.BladeOverhang or PreviewSegmentType.Scrap
+                    ? "4,2"
+                    : null;
+                var segLength = LengthOperations.FromInternalUnits(segment.LengthInternalUnits, unit, allowZero: true);
+
+                <g class="saveit-svg-segment"
+                   data-segment-type="@segment.SegmentType"
+                   data-highlighted="@(highlighted ? "true" : "false")"
+                   data-exact-fit="@(segment.IsExactFit ? "true" : "false")"
+                   data-overhang="@(segment.IsOverhang ? "true" : "false")">
+                    @if (segment.SegmentType == PreviewSegmentType.Kerf && segment.LengthInternalUnits == 0)
+                    {
+                        <!-- Zero-kerf separating cut: dashed tick line without removing stock material -->
+                        <line x1="@Fmt(x)"
+                              y1="@Fmt(BarTop - 8)"
+                              x2="@Fmt(x)"
+                              y2="@Fmt(BarTop + BarHeight + 8)"
+                              stroke="@(highlighted ? "#0f62fe" : "#161616")"
+                              stroke-width="@(highlighted ? "3" : "1.6")"
+                              stroke-dasharray="4,2" />
+                        @RenderSvgText(ClampLabelX(x), BarTop - 11, "middle", "#161616", "10", null, "Cut (0)")
+                    }
+                    else
+                    {
+                        <rect x="@Fmt(x)"
+                              y="@Fmt(BarTop)"
+                              width="@Fmt(w)"
+                              height="@Fmt(BarHeight)"
+                              fill="@fill"
+                              stroke="@stroke"
+                              stroke-width="@strokeWidth"
+                              stroke-dasharray="@dashArray" />
+
+                        @if (segment.SegmentType == PreviewSegmentType.ReusableRemnant && w >= 4)
+                        {
+                            <!-- Extra inner border gives non-color double-frame cue for reusable remnants -->
+                            <rect x="@Fmt(x + 2.5)"
+                                  y="@Fmt(BarTop + 2.5)"
+                                  width="@Fmt(Math.Max(0, w - 5))"
+                                  height="@Fmt(BarHeight - 5)"
+                                  fill="none"
+                                  stroke="#0e6027"
+                                  stroke-width="1" />
+                        }
+
+                        @if (segment.SegmentType == PreviewSegmentType.Piece && segment.IsExactFit)
+                        {
+                            <!-- Double edge mark highlights actual-cut exact fit (zero extra kerf) -->
+                            <line x1="@Fmt(x + w - 3)"
+                                  y1="@Fmt(BarTop)"
+                                  x2="@Fmt(x + w - 3)"
+                                  y2="@Fmt(BarTop + BarHeight)"
+                                  stroke="#0f62fe"
+                                  stroke-width="1.5"
+                                  stroke-dasharray="3,2" />
+                        }
+
+                        @if (segment.SegmentType == PreviewSegmentType.Kerf && w < 2)
+                        {
+                            <!-- Hairline indicator only; bar rectangle stays true to scale -->
+                            <line x1="@Fmt(x + (w / 2.0))"
+                                  y1="@Fmt(BarTop - 6)"
+                                  x2="@Fmt(x + (w / 2.0))"
+                                  y2="@Fmt(BarTop + BarHeight + 6)"
+                                  stroke="@(highlighted ? "#0f62fe" : "#a2191f")"
+                                  stroke-width="@(highlighted ? "2.5" : "1.2")" />
+                        }
+
+                        @if (highlighted)
+                        {
+                            <polygon points="@FormatHighlightMarker(x + (w / 2.0), BarTop - 2)"
+                                     fill="#0f62fe" />
+                        }
+
+                        @if (w >= 46)
+                        {
+                            var labelText = BuildSegmentShortLabel(segment, segLength, unit);
+                            @RenderSvgText(x + (w / 2.0), BarTop + (BarHeight / 2.0) - 2, "middle", "#161616", "11", "600", labelText)
+                            @RenderSvgText(x + (w / 2.0), BarTop + (BarHeight / 2.0) + 13, "middle", "#161616", "10", null, $"{LengthOperations.Format(segLength)} {unit.Symbol}")
+                        }
+                        else if (w >= 20)
+                        {
+                            @RenderSvgText(x + (w / 2.0), BarTop + (BarHeight / 2.0) + 4, "middle", "#161616", "10", "600", BuildSegmentTinyCode(segment))
+                        }
+                    }
+                </g>
+            }
+
+            <!-- Stock-end boundary marker when overhang extends beyond the stock -->
+            @if (totalOverhang > 0)
+            {
+                var stockEndX = PlotLeft + stockWidth;
+                <line x1="@Fmt(stockEndX)"
+                      y1="@Fmt(BarTop - 10)"
+                      x2="@Fmt(stockEndX)"
+                      y2="@Fmt(BarTop + BarHeight + 10)"
+                      stroke="#a2191f"
+                      stroke-width="2"
+                      stroke-dasharray="4,2" />
+                @RenderSvgText(ClampLabelX(stockEndX), BarTop + BarHeight + 24, "middle", "#a2191f", "10", "600", "Stock end")
+            }
+
+            <!-- Usable length bracket (bottom) -->
+            @if (usableWidth > 0)
+            {
+                var usableY = BarTop + BarHeight + (totalOverhang > 0 ? 40 : 28);
+                <line x1="@Fmt(usableStart)" y1="@Fmt(usableY)" x2="@Fmt(usableStart + usableWidth)" y2="@Fmt(usableY)" stroke="#161616" stroke-width="1.2" />
+                <line x1="@Fmt(usableStart)" y1="@Fmt(usableY - 5)" x2="@Fmt(usableStart)" y2="@Fmt(usableY + 5)" stroke="#161616" stroke-width="1.2" />
+                <line x1="@Fmt(usableStart + usableWidth)" y1="@Fmt(usableY - 5)" x2="@Fmt(usableStart + usableWidth)" y2="@Fmt(usableY + 5)" stroke="#161616" stroke-width="1.2" />
+                @RenderSvgText(usableStart + (usableWidth / 2.0), usableY + 16, "middle", "#161616", "11", null, $"Usable: {FormatLen(bar.UsableLength, unit)} {unit.Symbol} (Ts {FormatLen(bar.StartTrim, unit)}, Te {FormatLen(bar.EndTrim, unit)})")
+            }
+
+            <text x="@Fmt(PlotLeft)"
+                  y="174"
+                  fill="#525252"
+                  font-size="10">
+                Main bar drawn to scale (@(totalOverhang > 0 ? "including overhang span" : "full stock span")).
+            </text>
+        </svg>
+    </div>
+
+    @if (detailTarget is not null)
+    {
+        <div class="saveit-detail-callout" data-not-to-scale="true">
+            <div class="saveit-detail-header">
+                <span class="saveit-detail-badge">Enlarged detail (not to scale)</span>
+                <span class="saveit-detail-caption">@detailTarget.Heading</span>
+            </div>
+            <svg class="saveit-detail-svg"
+                 viewBox="0 0 600 84"
+                 role="img"
+                 aria-label="@detailTarget.AccessibleLabel"
+                 xmlns="http://www.w3.org/2000/svg"
+                 focusable="false">
+                <rect x="20" y="20" width="210" height="38" fill="#edf5ff" stroke="#161616" stroke-width="1.5" />
+                <text x="125" y="43" text-anchor="middle" fill="#161616" font-size="12" font-weight="600">
+                    @detailTarget.LeftLabel
+                </text>
+
+                @if (detailTarget.IsZeroKerf)
+                {
+                    <line x1="230" y1="12" x2="230" y2="66" stroke="#161616" stroke-width="2.5" stroke-dasharray="5,3" />
+                    @RenderSvgText(345, 34, "middle", "#161616", "12", "600", $"Separating cut (0 {unit.Symbol} kerf)")
+                    @RenderSvgText(345, 51, "middle", "#525252", "11", null, "Cut is still required; modeled material loss is 0.")
+                }
+                else
+                {
+                    <rect x="230" y="20" width="110" height="38" fill="url(#@kerfPatternId)" stroke="#a2191f" stroke-width="1.5" />
+                    @RenderSvgText(285, 36, "middle", "#161616", "11", "600", "Kerf loss")
+                    @RenderSvgText(285, 50, "middle", "#161616", "11", null, detailTarget.AccountedKerfText)
+
+                    @if (detailTarget.HasOverhang)
+                    {
+                        <line x1="340" y1="10" x2="340" y2="68" stroke="#a2191f" stroke-width="2" stroke-dasharray="4,2" />
+                        <rect x="340" y="20" width="130" height="38" fill="url(#@overhangPatternId)" stroke="#a2191f" stroke-width="1.5" stroke-dasharray="4,2" />
+                        @RenderSvgText(405, 36, "middle", "#161616", "11", "600", "Blade overhang")
+                        @RenderSvgText(405, 50, "middle", "#161616", "11", null, detailTarget.OverhangText)
+                        @RenderSvgText(530, 36, "middle", "#525252", "10", null, "Blade width")
+                        @RenderSvgText(530, 50, "middle", "#161616", "11", "600", detailTarget.ConfiguredBladeText)
+                    }
+                    else
+                    {
+                        @RenderSvgText(465, 36, "middle", "#525252", "11", null, $"Configured blade: {detailTarget.ConfiguredBladeText}")
+                        @RenderSvgText(465, 52, "middle", "#525252", "10", null, "Not to scale — enlarged for legibility.")
+                    }
+                }
+            </svg>
+        </div>
+    }
+
+    <ul class="saveit-diagram-legend" aria-label="Diagram legend">
+        <li>
+            <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true" focusable="false">
+                <rect x="1" y="1" width="18" height="12" fill="url(#@trimPatternId)" stroke="#161616" stroke-width="1.2" />
+            </svg>
+            <span>Start / end trim (includes trimming kerf)</span>
+        </li>
+        <li>
+            <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true" focusable="false">
+                <rect x="1" y="1" width="18" height="12" fill="#edf5ff" stroke="#161616" stroke-width="1.2" />
+            </svg>
+            <span>Produced piece (dashed double right edge = exact fit)</span>
+        </li>
+        <li>
+            <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true" focusable="false">
+                <rect x="1" y="1" width="18" height="12" fill="url(#@kerfPatternId)" stroke="#a2191f" stroke-width="1.2" />
+            </svg>
+            <span>Accounted kerf (dashed line = 0-kerf separating cut)</span>
+        </li>
+        <li>
+            <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true" focusable="false">
+                <rect x="1" y="1" width="18" height="12" fill="url(#@overhangPatternId)" stroke="#a2191f" stroke-width="1.2" stroke-dasharray="3,2" />
+            </svg>
+            <span>Blade overhang (outside stock end)</span>
+        </li>
+        <li>
+            <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true" focusable="false">
+                <rect x="1" y="1" width="18" height="12" fill="url(#@remnantPatternId)" stroke="#0e6027" stroke-width="1.2" />
+                <rect x="3" y="3" width="14" height="8" fill="none" stroke="#0e6027" stroke-width="0.9" />
+            </svg>
+            <span>Reusable remnant (&ge; threshold)</span>
+        </li>
+        <li>
+            <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true" focusable="false">
+                <rect x="1" y="1" width="18" height="12" fill="url(#@scrapPatternId)" stroke="#684e00" stroke-width="1.2" stroke-dasharray="3,2" />
+            </svg>
+            <span>Scrap (&lt; threshold)</span>
+        </li>
+    </ul>
+</div>
+
+@code {
+    private const double PlotLeft = 40.0;
+    private const double PlotWidth = 720.0;
+    private const double BarTop = 58.0;
+    private const double BarHeight = 54.0;
+    private const double NarrowSegmentThresholdUnits = 24.0;
+
+    [Parameter, EditorRequired]
+    public required PreviewEvaluationResult Result { get; set; }
+
+    [Parameter]
+    public PreviewSettingKey? HighlightedSetting { get; set; }
+
+    [Parameter]
+    public bool IsStale { get; set; }
+
+    [Parameter]
+    public string DiagramIdPrefix { get; set; } = "preview-bar";
+
+    private static long ComputeTotalOverhangInternalUnits(IReadOnlyList<PreviewBarSegment> segments)
+    {
+        long total = 0;
+        foreach (var segment in segments)
+        {
+            if (segment.SegmentType == PreviewSegmentType.BladeOverhang)
+            {
+                total = checked(total + segment.LengthInternalUnits);
+            }
+        }
+
+        return total;
+    }
+
+    private static double ProjectX(long internalUnits, double totalSpan)
+    {
+        if (totalSpan <= 0)
+        {
+            return PlotLeft;
+        }
+
+        return PlotLeft + ((double)internalUnits / totalSpan * PlotWidth);
+    }
+
+    private static double ProjectWidth(long lengthInternalUnits, double totalSpan)
+    {
+        if (totalSpan <= 0 || lengthInternalUnits <= 0)
+        {
+            return 0.0;
+        }
+
+        return (double)lengthInternalUnits / totalSpan * PlotWidth;
+    }
+
+    private static double ClampLabelX(double x)
+    {
+        return Math.Clamp(x, PlotLeft + 24.0, PlotLeft + PlotWidth - 24.0);
+    }
+
+    private static bool IsSegmentHighlighted(PreviewBarSegment segment, PreviewSettingKey? highlightedSetting)
+    {
+        if (highlightedSetting is not { } key)
+        {
+            return false;
+        }
+
+        if (key == PreviewSettingKey.Unit)
+        {
+            return true;
+        }
+
+        foreach (var affected in segment.AffectedBySettings)
+        {
+            if (affected == key)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string ResolveFill(
+        PreviewSegmentType segmentType,
+        string trimPatternId,
+        string kerfPatternId,
+        string overhangPatternId,
+        string remnantPatternId,
+        string scrapPatternId)
+    {
+        return segmentType switch
+        {
+            PreviewSegmentType.StartTrim or PreviewSegmentType.EndTrim => $"url(#{trimPatternId})",
+            PreviewSegmentType.Piece => "#edf5ff",
+            PreviewSegmentType.Kerf => $"url(#{kerfPatternId})",
+            PreviewSegmentType.BladeOverhang => $"url(#{overhangPatternId})",
+            PreviewSegmentType.ReusableRemnant => $"url(#{remnantPatternId})",
+            PreviewSegmentType.Scrap => $"url(#{scrapPatternId})",
+            _ => "#f4f4f4"
+        };
+    }
+
+    private static string ResolveStroke(PreviewSegmentType segmentType)
+    {
+        return segmentType switch
+        {
+            PreviewSegmentType.Kerf or PreviewSegmentType.BladeOverhang => "#a2191f",
+            PreviewSegmentType.ReusableRemnant => "#0e6027",
+            PreviewSegmentType.Scrap => "#684e00",
+            _ => "#161616"
+        };
+    }
+
+    private static string BuildSegmentShortLabel(PreviewBarSegment segment, Length length, LengthUnit unit)
+    {
+        return segment.SegmentType switch
+        {
+            PreviewSegmentType.StartTrim => "Start trim",
+            PreviewSegmentType.EndTrim => "End trim",
+            PreviewSegmentType.Piece => segment.IsExactFit
+                ? $"{segment.LineId}#{segment.InstanceIndex} (Exact)"
+                : $"{segment.LineId}#{segment.InstanceIndex}",
+            PreviewSegmentType.Kerf => "Kerf",
+            PreviewSegmentType.BladeOverhang => "Overhang",
+            PreviewSegmentType.ReusableRemnant => "Reusable",
+            PreviewSegmentType.Scrap => "Scrap",
+            _ => string.Empty
+        };
+    }
+
+    private static string BuildSegmentTinyCode(PreviewBarSegment segment)
+    {
+        return segment.SegmentType switch
+        {
+            PreviewSegmentType.StartTrim => "Ts",
+            PreviewSegmentType.EndTrim => "Te",
+            PreviewSegmentType.Piece => segment.LineId ?? "P",
+            PreviewSegmentType.Kerf => "K",
+            PreviewSegmentType.BladeOverhang => "OH",
+            PreviewSegmentType.ReusableRemnant => "R",
+            PreviewSegmentType.Scrap => "Sc",
+            _ => string.Empty
+        };
+    }
+
+    private static string FormatHighlightMarker(double centerX, double tipY)
+    {
+        return $"{Fmt(centerX)},{Fmt(tipY)} {Fmt(centerX - 5)},{Fmt(tipY - 7)} {Fmt(centerX + 5)},{Fmt(tipY - 7)}";
+    }
+
+    private static string FormatLen(Length length, LengthUnit unit)
+    {
+        return LengthOperations.Format(LengthOperations.WithDisplayUnit(length, unit));
+    }
+
+    private static string Fmt(double value)
+    {
+        return value.ToString("0.###", CultureInfo.InvariantCulture);
+    }
+
+    private static RenderFragment RenderSvgText(
+        double x,
+        double y,
+        string textAnchor,
+        string fill,
+        string fontSize,
+        string? fontWeight,
+        string content)
+    {
+        return builder =>
+        {
+            builder.OpenElement(0, "text");
+            builder.AddAttribute(1, "x", Fmt(x));
+            builder.AddAttribute(2, "y", Fmt(y));
+            builder.AddAttribute(3, "text-anchor", textAnchor);
+            builder.AddAttribute(4, "fill", fill);
+            builder.AddAttribute(5, "font-size", fontSize);
+            if (!string.IsNullOrEmpty(fontWeight))
+            {
+                builder.AddAttribute(6, "font-weight", fontWeight);
+            }
+
+            builder.AddContent(7, content);
+            builder.CloseElement();
+        };
+    }
+
+    private DetailTarget? FindEnlargedDetailTarget(IReadOnlyList<PreviewBarSegment> segments, double totalSpan)
+    {
+        var unit = Result.Unit;
+        PreviewBarSegment? overhang = null;
+        PreviewBarSegment? narrowKerf = null;
+        PreviewBarSegment? zeroKerf = null;
+
+        foreach (var segment in segments)
+        {
+            if (segment.SegmentType == PreviewSegmentType.BladeOverhang && overhang is null)
+            {
+                overhang = segment;
+            }
+            else if (segment.SegmentType == PreviewSegmentType.Kerf)
+            {
+                if (segment.LengthInternalUnits == 0 && zeroKerf is null)
+                {
+                    zeroKerf = segment;
+                }
+                else if (segment.LengthInternalUnits > 0
+                    && ProjectWidth(segment.LengthInternalUnits, totalSpan) < NarrowSegmentThresholdUnits
+                    && narrowKerf is null)
+                {
+                    narrowKerf = segment;
+                }
+            }
+        }
+
+        var bladeText = $"{FormatLen(Result.Bar.ConfiguredBladeWidth, unit)} {unit.Symbol}";
+
+        if (overhang is not null)
+        {
+            var matchingKerf = FindKerfForPlacement(segments, overhang.LineId, overhang.InstanceIndex);
+            var kerfText = matchingKerf is null
+                ? "0 " + unit.Symbol
+                : $"{FormatLen(LengthOperations.FromInternalUnits(matchingKerf.LengthInternalUnits, unit, allowZero: true), unit)} {unit.Symbol}";
+            var overhangText = $"{FormatLen(LengthOperations.FromInternalUnits(overhang.LengthInternalUnits, unit, allowZero: true), unit)} {unit.Symbol}";
+            var heading = $"Near-end cut for {overhang.LineId}#{overhang.InstanceIndex}: {kerfText} removed, {overhangText} overhang";
+            return new DetailTarget(
+                LeftLabel: $"{overhang.LineId}#{overhang.InstanceIndex}",
+                Heading: heading,
+                AccessibleLabel: $"Enlarged detail not to scale. {heading}. Configured blade width {bladeText}.",
+                IsZeroKerf: false,
+                HasOverhang: true,
+                AccountedKerfText: kerfText,
+                OverhangText: overhangText,
+                ConfiguredBladeText: bladeText);
+        }
+
+        if (narrowKerf is not null)
+        {
+            var kerfText = $"{FormatLen(LengthOperations.FromInternalUnits(narrowKerf.LengthInternalUnits, unit, allowZero: true), unit)} {unit.Symbol}";
+            var heading = $"Narrow separating cut after {narrowKerf.LineId}#{narrowKerf.InstanceIndex}: {kerfText} accounted kerf";
+            return new DetailTarget(
+                LeftLabel: $"{narrowKerf.LineId}#{narrowKerf.InstanceIndex}",
+                Heading: heading,
+                AccessibleLabel: $"Enlarged detail not to scale. {heading}. Configured blade width {bladeText}.",
+                IsZeroKerf: false,
+                HasOverhang: false,
+                AccountedKerfText: kerfText,
+                OverhangText: string.Empty,
+                ConfiguredBladeText: bladeText);
+        }
+
+        if (zeroKerf is not null)
+        {
+            var heading = $"Zero-kerf separating cut after {zeroKerf.LineId}#{zeroKerf.InstanceIndex}";
+            return new DetailTarget(
+                LeftLabel: $"{zeroKerf.LineId}#{zeroKerf.InstanceIndex}",
+                Heading: heading,
+                AccessibleLabel: $"Enlarged detail not to scale. {heading}. Cut is still required even though modeled material loss is 0.",
+                IsZeroKerf: true,
+                HasOverhang: false,
+                AccountedKerfText: $"0 {unit.Symbol}",
+                OverhangText: string.Empty,
+                ConfiguredBladeText: bladeText);
+        }
+
+        return null;
+    }
+
+    private static PreviewBarSegment? FindKerfForPlacement(
+        IReadOnlyList<PreviewBarSegment> segments,
+        string? lineId,
+        long? instanceIndex)
+    {
+        foreach (var segment in segments)
+        {
+            if (segment.SegmentType == PreviewSegmentType.Kerf
+                && string.Equals(segment.LineId, lineId, StringComparison.Ordinal)
+                && segment.InstanceIndex == instanceIndex)
+            {
+                return segment;
+            }
+        }
+
+        return null;
+    }
+
+    private sealed record DetailTarget(
+        string LeftLabel,
+        string Heading,
+        string AccessibleLabel,
+        bool IsZeroKerf,
+        bool HasOverhang,
+        string AccountedKerfText,
+        string OverhangText,
+        string ConfiguredBladeText);
+}

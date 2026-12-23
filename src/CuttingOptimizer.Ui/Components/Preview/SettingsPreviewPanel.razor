@@ -1,0 +1,365 @@
+@using CuttingOptimizer.Application.Preview
+@using CuttingOptimizer.Domain
+@implements IDisposable
+
+@{
+    var state = _state;
+    var highlightedKey = state.EffectiveHighlightedSetting is { } hk
+        ? PreviewSettingKeys.ToWireName(hk)
+        : string.Empty;
+    var evaluationStatus = state.CurrentResult is { } current
+        ? current.EvaluationStatus.ToString()
+        : string.Empty;
+    var displayedResult = state.DisplayedResult;
+    var displayUnit = state.CurrentResult?.Unit ?? state.LastValidResult?.Unit ?? LengthUnit.Millimeter;
+    var unitLabelNote = $"Sample physical dimensions displayed in {displayUnit.Symbol} (unchanged physically across unit switches).";
+}
+
+<section class="saveit-preview-panel"
+         aria-label="Live annotated 1D cutting preview"
+         data-preview-status="@state.Status"
+         data-preview-revision="@state.InputRevision"
+         data-preview-request-seq="@state.RequestSequence"
+         data-preview-stale="@(state.IsStale ? "true" : "false")"
+         data-preview-sample="@state.SelectedSample.Id"
+         data-highlighted-setting="@highlightedKey"
+         data-evaluation-status="@evaluationStatus">
+    <div class="saveit-stack">
+        <div class="saveit-preview-header">
+            <h2 class="saveit-preview-heading">Live settings preview</h2>
+            <p class="saveit-preview-disclosure">
+                Illustrative rule evaluation only — not an optimization result, does not submit jobs, and creates no usage eligibility record.
+            </p>
+        </div>
+
+        <CarbonSelect Id="preview-sample-select"
+                      Name="previewSample"
+                      Label="Illustrative sample demand"
+                      Value="@state.SelectedSample.Id"
+                      ValueChanged="HandleSampleChangedAsync"
+                      HelperText="@PreviewSamplePresets.DisclosureText">
+            @foreach (var preset in PreviewSamplePresets.All)
+            {
+                <option value="@preset.Id">@preset.Label</option>
+            }
+        </CarbonSelect>
+
+        <div class="saveit-sample-summary" data-sample-demand-box="true">
+            <div class="saveit-sample-label-row">
+                <span class="saveit-sample-badge">Sample demand</span>
+                <span class="saveit-sample-unit-note">@unitLabelNote</span>
+            </div>
+            <p class="saveit-sample-description">@state.SelectedSample.Description</p>
+            <ul class="saveit-sample-pieces">
+                @foreach (var row in state.SelectedSample.Demand)
+                {
+                    <li>
+                        <strong>@row.LineId</strong>:
+                        @FormatLen(row.Length, displayUnit) @displayUnit.Symbol &times; @row.Quantity
+                    </li>
+                }
+            </ul>
+        </div>
+
+        @switch (state.Status)
+        {
+            case SettingsPreviewStatus.Incomplete:
+                <div class="saveit-preview-status-note" role="status" data-preview-incomplete-banner="true">
+                    <CarbonIcon Name="CarbonIcon.CarbonIconName.WarningFilled" Size="20" />
+                    <div>
+                        <strong>Preview unavailable — incomplete settings</strong>
+                        <p>
+                            @(state.IsStale
+                                ? "Required settings are incomplete. The diagram below is STALE and shows your previous valid settings."
+                                : "Complete all required settings to evaluate the selected sample. No plausible diagram is generated from silent defaults.")
+                        </p>
+                    </div>
+                </div>
+                break;
+
+            case SettingsPreviewStatus.InvalidDraft:
+                <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                          Title="Preview unavailable — invalid settings"
+                                          Subtitle="@(state.IsStale ? "Fix the validation errors in the form. The diagram below is STALE and does not represent your current invalid settings." : "Fix the validation errors in the form. No plausible diagram is generated from silent defaults.")" />
+                break;
+
+            case SettingsPreviewStatus.EvaluationError:
+                <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                          Title="Preview evaluation failed"
+                                          Subtitle="@(state.FailureMessage ?? "The preview evaluator could not evaluate the current settings.")" />
+                break;
+
+            case SettingsPreviewStatus.Evaluating:
+                <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Info"
+                                          Role="status"
+                                          Title="Updating preview"
+                                          Subtitle="Evaluating the current revision against the selected illustrative sample." />
+                break;
+
+            case SettingsPreviewStatus.Ready when state.CurrentResult?.EvaluationStatus == PreviewEvaluationStatus.Infeasible:
+                <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Warning"
+                                          Role="status"
+                                          Title="Sample demand did not fit on one bar"
+                                          Subtitle="Illustrative sequential evaluation stopped at an infeasible piece. This does not prove actual job demand is infeasible." />
+                break;
+
+            case SettingsPreviewStatus.Ready:
+                <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Success"
+                                          Role="status"
+                                          Title="Illustrative single-bar evaluation ready"
+                                          Subtitle="Matched to the current settings revision (not an optimization result)." />
+                break;
+        }
+
+        <div class="saveit-context-card"
+             role="status"
+             aria-live="polite"
+             aria-atomic="true"
+             data-context-setting="@highlightedKey"
+             data-effect-kind="@(state.ActiveFeedback?.EffectKind.ToString() ?? string.Empty)">
+            @if (state.ActiveFeedback is { } feedback)
+            {
+                <div class="saveit-context-header">
+                    <span class="saveit-context-title">Active setting: @FormatSettingTitle(feedback.SettingKey)</span>
+                    <span class="saveit-effect-badge">@FormatEffectBadge(feedback.EffectKind)</span>
+                </div>
+                <p class="saveit-context-body">@feedback.Summary</p>
+                @if (!feedback.IsApplicable)
+                {
+                    <p class="saveit-context-note">Not applicable under the currently selected kerf accounting mode.</p>
+                }
+            }
+            else
+            {
+                <div class="saveit-context-header">
+                    <span class="saveit-context-title">Contextual setting explanation</span>
+                </div>
+                <p class="saveit-context-body">
+                    Focus or change any setting in the form (by keyboard or pointer) to highlight its effect here and on the stock-bar diagram.
+                </p>
+            }
+        </div>
+
+        @if (displayedResult is not null)
+        {
+            <PreviewBarDiagram Result="displayedResult"
+                               HighlightedSetting="state.EffectiveHighlightedSetting"
+                               IsStale="state.IsStale"
+                               DiagramIdPrefix="settings-preview-bar" />
+
+            @if (!state.IsStale && state.CurrentResult is { } validResult)
+            {
+                <div class="saveit-balance-card">
+                    <h3 class="saveit-card-heading">Material balance and configured vs accounted kerf</h3>
+                    <dl class="saveit-balance-grid">
+                        <div>
+                            <dt>Original stock</dt>
+                            <dd>@FormatLen(validResult.Bar.StockLength, validResult.Unit) @validResult.Unit.Symbol</dd>
+                        </div>
+                        <div>
+                            <dt>Start / end trims</dt>
+                            <dd>@FormatLen(validResult.Bar.StartTrim, validResult.Unit) / @FormatLen(validResult.Bar.EndTrim, validResult.Unit) @validResult.Unit.Symbol</dd>
+                        </div>
+                        <div>
+                            <dt>Usable length</dt>
+                            <dd>@FormatLen(validResult.Bar.UsableLength, validResult.Unit) @validResult.Unit.Symbol</dd>
+                        </div>
+                        <div>
+                            <dt>Placed pieces</dt>
+                            <dd>@FormatLen(validResult.Bar.PiecesLength, validResult.Unit) @validResult.Unit.Symbol</dd>
+                        </div>
+                        <div>
+                            <dt>Configured blade width</dt>
+                            <dd>@FormatLen(validResult.Bar.ConfiguredBladeWidth, validResult.Unit) @validResult.Unit.Symbol</dd>
+                        </div>
+                        <div>
+                            <dt>Accounted kerf loss</dt>
+                            <dd>@FormatLen(validResult.Bar.AccountedKerf, validResult.Unit) @validResult.Unit.Symbol</dd>
+                        </div>
+                        <div>
+                            <dt>Final remainder</dt>
+                            <dd>@FormatRemainderSummary(validResult.Bar, validResult.Unit)</dd>
+                        </div>
+                        <div>
+                            <dt>Total discarded</dt>
+                            <dd>@FormatLen(validResult.Bar.DiscardedLength, validResult.Unit) @validResult.Unit.Symbol</dd>
+                        </div>
+                    </dl>
+                    <p class="saveit-balance-equation">
+                        Balance check:
+                        @FormatLen(validResult.Bar.StockLength, validResult.Unit) =
+                        @FormatLen(validResult.Bar.StartTrim, validResult.Unit) +
+                        @FormatLen(validResult.Bar.EndTrim, validResult.Unit) +
+                        @FormatLen(validResult.Bar.PiecesLength, validResult.Unit) +
+                        @FormatLen(validResult.Bar.AccountedKerf, validResult.Unit) +
+                        @FormatLen(validResult.Bar.RemainingLength, validResult.Unit)
+                        @validResult.Unit.Symbol
+                        (@(validResult.Bar.IsMaterialBalanced ? "balanced" : "imbalanced")).
+                    </p>
+                </div>
+
+                <div class="saveit-placements-card">
+                    <h3 class="saveit-card-heading">Sequential sample placements</h3>
+                    <ul class="saveit-placements-list">
+                        @foreach (var placement in validResult.Placements)
+                        {
+                            <li data-placement-status="@placement.Status">
+                                <strong>@placement.LineId#@placement.InstanceIndex</strong>
+                                (@FormatLen(placement.Length, validResult.Unit) @validResult.Unit.Symbol):
+                                @FormatPlacementOutcome(placement, validResult.Unit)
+                            </li>
+                        }
+                    </ul>
+                </div>
+            }
+        }
+        else
+        {
+            <div class="saveit-diagram-empty" data-diagram-unavailable="true">
+                <p>No bar diagram is shown until valid settings are entered.</p>
+            </div>
+        }
+
+        <div class="saveit-text-summary" role="status" aria-live="polite" aria-atomic="true">
+            <strong>Screen-reader summary:</strong> @state.TextSummary
+        </div>
+
+        <PreviewWorkedExamples BoundaryExample="state.BoundaryPolicyExample"
+                               ObjectiveComparison="state.ObjectiveComparison"
+                               HighlightedSetting="state.EffectiveHighlightedSetting" />
+    </div>
+</section>
+
+@code {
+    private SettingsPreviewCoordinator? _subscribedCoordinator;
+    private SettingsPreviewState _state = null!;
+    private bool _disposed;
+
+    [Parameter, EditorRequired]
+    public required SettingsPreviewCoordinator Coordinator { get; set; }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Unsubscribe();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(_subscribedCoordinator, Coordinator))
+        {
+            Unsubscribe();
+            _subscribedCoordinator = Coordinator;
+            _subscribedCoordinator.StateChanged += HandleStateChanged;
+        }
+
+        _state = Coordinator.Current;
+    }
+
+    private void Unsubscribe()
+    {
+        if (_subscribedCoordinator is not null)
+        {
+            _subscribedCoordinator.StateChanged -= HandleStateChanged;
+            _subscribedCoordinator = null;
+        }
+    }
+
+    private void HandleStateChanged(SettingsPreviewState nextState)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            if (!_disposed)
+            {
+                _state = Coordinator.Current;
+                StateHasChanged();
+            }
+        });
+    }
+
+    private async Task HandleSampleChangedAsync(string? sampleId)
+    {
+        await Coordinator.SelectSampleAsync(sampleId);
+    }
+
+    private static string FormatLen(Length length, LengthUnit unit)
+    {
+        return LengthOperations.Format(LengthOperations.WithDisplayUnit(length, unit));
+    }
+
+    private static string FormatSettingTitle(PreviewSettingKey key)
+    {
+        return key switch
+        {
+            PreviewSettingKey.Unit => "Length unit",
+            PreviewSettingKey.StockLength => "Stock length",
+            PreviewSettingKey.BladeWidth => "Blade width",
+            PreviewSettingKey.KerfAccountingMode => "Kerf accounting mode",
+            PreviewSettingKey.ActualCutBoundaryPolicy => "Actual-cut boundary policy",
+            PreviewSettingKey.StartTrim => "Start trim allowance",
+            PreviewSettingKey.EndTrim => "End trim allowance",
+            PreviewSettingKey.MinReusableRemnant => "Minimum reusable remnant",
+            PreviewSettingKey.Objective => "Objective priority",
+            PreviewSettingKey.RequestedLimits => "Requested search limits",
+            _ => key.ToString()
+        };
+    }
+
+    private static string FormatEffectBadge(PreviewSettingEffectKind effectKind)
+    {
+        return effectKind switch
+        {
+            PreviewSettingEffectKind.Geometric => "Geometric effect",
+            PreviewSettingEffectKind.Classification => "Classification rule",
+            PreviewSettingEffectKind.NonGeometric => "Non-geometric",
+            _ => effectKind.ToString()
+        };
+    }
+
+    private static string FormatRemainderSummary(PreviewBarSummary bar, LengthUnit unit)
+    {
+        return bar.RemainderClassification switch
+        {
+            PreviewRemainderClassification.ReusableRemnant =>
+                $"{FormatLen(bar.ReusableRemnantLength, unit)} {unit.Symbol} (reusable remnant)",
+            PreviewRemainderClassification.Scrap =>
+                $"{FormatLen(bar.ScrapLength, unit)} {unit.Symbol} (scrap)",
+            _ when bar.RemainingLength.InternalValue > 0 =>
+                $"{FormatLen(bar.RemainingLength, unit)} {unit.Symbol} (unused stock)",
+            _ => $"0 {unit.Symbol} (none)"
+        };
+    }
+
+    private static string FormatPlacementOutcome(PreviewPlacementOutcome placement, LengthUnit unit)
+    {
+        if (placement.Status == PreviewPlacementStatus.Placed)
+        {
+            if (placement.IsExactFit)
+            {
+                return $"Placed — exact fit (0 {unit.Symbol} extra kerf)";
+            }
+
+            var kerf = placement.AccountedKerf is { } k
+                ? $"{FormatLen(k, unit)} {unit.Symbol} kerf"
+                : $"0 {unit.Symbol} kerf";
+            if (placement.BladeOverhang is { } overhang && overhang.InternalValue > 0)
+            {
+                return $"Placed — {kerf}, {FormatLen(overhang, unit)} {unit.Symbol} blade overhang";
+            }
+
+            return $"Placed — {kerf}";
+        }
+
+        if (placement.Status == PreviewPlacementStatus.Infeasible)
+        {
+            return $"Infeasible ({placement.FailureReason})";
+        }
+
+        return "Not evaluated (stopped at earlier infeasible piece)";
+    }
+}
