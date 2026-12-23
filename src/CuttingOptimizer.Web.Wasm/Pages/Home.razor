@@ -17,7 +17,7 @@
         <legend class="cds--visually-hidden">Local cutting inputs</legend>
         <div class="cds--row">
             <div class="cds--col-lg-8 cds--col-md-8 cds--col-sm-4">
-                <SettingsForm Draft="_draft" BrowserMode="true" OnDraftChanged="ClearResult">
+                <SettingsForm Draft="_draft" BrowserMode="true" OnDraftChanged="SettingsChanged">
                     <ActionsContent>
                         <SettingsFileActions Draft="_draft" Serializer="Serializer"
                                              ImportingChanged="SetImporting" />
@@ -54,7 +54,7 @@
         }
         @if (result.SelectedPlan is { } plan)
         {
-            <CutSheet Plan="plan" />
+            <CutSheet @key="plan" Plan="plan" />
         }
         else
         {
@@ -115,6 +115,12 @@
     private void ClearResult()
     {
         _result = null;
+    }
+
+    private void SettingsChanged()
+    {
+        ClearResult();
+        _editor.ClearFitErrors();
     }
 
     private void Cancel()

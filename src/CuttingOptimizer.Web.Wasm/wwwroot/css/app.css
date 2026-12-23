@@ -70,7 +70,22 @@
     top: 0.35rem;
 }
 
+.sheet-print {
+    display: none;
+}
+
 @media print {
+    .sheet-print {
+        display: block;
+    }
+
+    .sheet-print pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: 9pt/1.4 monospace;
+    }
+
+    .sheet-pages, .sheet-print ~ article,
     .cds--header, .cds--skip-to-content, .workspace, #print-sheet,
     #blazor-error-ui {
         display: none;

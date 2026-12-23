@@ -34,7 +34,7 @@
 }
 <CarbonButton Kind="CarbonButton.CarbonButtonKind.Tertiary" Disabled="@(_rows.Count >= Limits.MaximumDemandRows)"
               OnClick="AddAsync">Add row</CarbonButton>
-@if (_errors.Count != 0)
+@if (_errors.Count != 0 || _fitErrors.Count != 0)
 {
     <p role="alert">Correct the highlighted demand fields before optimizing.</p>
 }
@@ -49,14 +49,21 @@
     private static readonly LengthUnit[] Units = [LengthUnit.Millimeter, LengthUnit.Centimeter, LengthUnit.Meter];
     private readonly List<Row> _rows = [new()];
     private readonly Dictionary<string, string> _errors = [];
+    private readonly Dictionary<string, string> _fitErrors = [];
     private string? _material;
     private string? _profile;
     private LengthUnit? _unit;
     private int _unitRevision;
 
+    public void ClearFitErrors()
+    {
+        _fitErrors.Clear();
+    }
+
     public CuttingProblem? Validate(CuttingSettings settings)
     {
         _errors.Clear();
+        ClearFitErrors();
         if (_unit is null)
         {
             _errors["unit"] = "Select a demand unit.";
@@ -81,11 +88,11 @@
                     var fit = CuttingBar.EvaluateFreshBar(settings, length);
                     if (!fit.IsSuccess)
                     {
-                        _errors[$"{field}.length"] = fit.Errors[0].Reason;
+                        _fitErrors[$"{field}.length"] = fit.Errors[0].Reason;
                     }
                     else if (fit.Value is { IsFeasible: false } placement)
                     {
-                        _errors[$"{field}.length"] = $"Cannot fit fresh stock: {placement.FailureReason}.";
+                        _fitErrors[$"{field}.length"] = $"Cannot fit fresh stock: {placement.FailureReason}.";
                     }
                 }
                 catch (Exception ex) when (ex is FormatException or ArgumentOutOfRangeException or OverflowException)
@@ -104,12 +111,12 @@
         }
 
         StateHasChanged();
-        return _errors.Count == 0 ? result.Value : null;
+        return _errors.Count == 0 && _fitErrors.Count == 0 ? result.Value : null;
     }
 
     private string? Error(string field)
     {
-        return _errors.GetValueOrDefault(field);
+        return _errors.GetValueOrDefault(field) ?? _fitErrors.GetValueOrDefault(field);
     }
 
     private async Task ChangeUnitAsync(string? symbol)
@@ -162,6 +169,7 @@
     private async Task EditedAsync()
     {
         _errors.Clear();
+        ClearFitErrors();
         await Changed.InvokeAsync();
     }
 

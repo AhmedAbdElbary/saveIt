@@ -129,6 +129,10 @@ Lock inputs during search and keep Cancel available. Edits invalidate results;
 reload discards state. Show raw termination, algorithm/version, evaluation
 counts and no optimality claim. Print only validated plans, retaining interrupted
 status. No server job, history, authoritative usage or PDF endpoint is involved.
+Manual settings edits and successful imports clear previous stock-fit errors
+without clearing demand or unrelated input errors. Show up to 50 bars per
+screen page. For larger plans, prepare compact print text in batches and
+enable printing only once all bars are ready, regardless of the visible page.
 
 ## Acceptance criteria
 

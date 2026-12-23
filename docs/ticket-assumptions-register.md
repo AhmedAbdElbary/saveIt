@@ -420,6 +420,10 @@ Approved 2026-12-23 in the Phase B planning session, before implementation:
   only validated plans and preserve interrupted status. Label browser ceilings.
   The user also approved host-specific preview wording and an import-busy
   notification so runs cannot start while a settings file is being read.
+- During [PR #83](https://github.com/AhmedAbdElbary/saveIt/pull/83) follow-up,
+  the user approved 50 bars per screen page and compact text printing of all
+  bars above that size. This bounds displayed bar diagrams without dropping
+  validated placements, including those retained after interruption.
 - The user approved scoped guide synchronization, the app-managed branch name
   exception and the planned size. No permission to deploy or change issue state.
 

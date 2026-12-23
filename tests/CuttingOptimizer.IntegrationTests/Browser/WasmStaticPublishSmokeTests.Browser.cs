@@ -72,6 +72,7 @@ public partial class WasmStaticPublishSmokeTests
             await VerifyOptimizationAndPrintAsync(page);
             await VerifyCancellationAsync(page);
             await VerifySearchLimitsAsync(page);
+            await VerifyLargeRetainedPlanAsync(page);
         }
 
         if (expectedStatus == 404)
@@ -175,7 +176,16 @@ public partial class WasmStaticPublishSmokeTests
         Assert.Equal("100", json.RootElement.GetProperty("stockLength").GetString());
         Assert.DoesNotContain("Rail-A", json.RootElement.GetRawText());
 
+        var length = page.Locator("#piece-length-0");
+        var quantity = page.Locator("#piece-quantity-0");
+        await length.FillAsync("120");
+        await quantity.FillAsync("0");
+        await page.Locator("#run-optimizer").ClickAsync();
+        await Expect(length).ToHaveAttributeAsync("aria-invalid", "true");
         await stock.FillAsync("200");
+        await Expect(length).Not.ToHaveAttributeAsync("aria-invalid", "true");
+        await Expect(quantity).ToHaveAttributeAsync("aria-invalid", "true");
+        await Expect(length).ToHaveValueAsync("120");
         var upload = page.Locator("#settings-import-file");
         await upload.SetInputFilesAsync(new FilePayload
         {
@@ -187,6 +197,10 @@ public partial class WasmStaticPublishSmokeTests
         await Expect(stock).ToHaveValueAsync("200");
         await AssertAccessibleAsync(page);
 
+        await stock.FillAsync("50");
+        await length.FillAsync("80");
+        await page.Locator("#run-optimizer").ClickAsync();
+        await Expect(length).ToHaveAttributeAsync("aria-invalid", "true");
         await upload.SetInputFilesAsync(new FilePayload
         {
             Name = download.SuggestedFilename,
@@ -195,6 +209,10 @@ public partial class WasmStaticPublishSmokeTests
         });
         await Expect(page.Locator(".saveit-settings-file-feedback[data-file-status='imported']")).ToBeVisibleAsync();
         await Expect(stock).ToHaveValueAsync("100");
+        await Expect(length).Not.ToHaveAttributeAsync("aria-invalid", "true");
+        await Expect(length).ToHaveValueAsync("80");
+        await Expect(quantity).ToHaveAttributeAsync("aria-invalid", "true");
+        await quantity.FillAsync("2");
         await Expect(page.Locator("#piece-id-0")).ToHaveValueAsync("Rail-A");
     }
 
@@ -284,6 +302,36 @@ public partial class WasmStaticPublishSmokeTests
         await page.Locator("#run-optimizer").ClickAsync();
         await Expect(page.Locator("#optimization-result")).ToContainTextAsync("TimedOut");
         await Expect(page.Locator("#print-sheet")).ToBeHiddenAsync();
+    }
+
+    private static async Task VerifyLargeRetainedPlanAsync(IPage page)
+    {
+        // The first 10,000 placements and one validation exhaust the budget before best-fit.
+        await page.Locator("#settings-requested-execution-time").FillAsync("00:00:10");
+        await page.Locator("#settings-requested-evaluations").FillAsync("10001");
+        await page.Locator("#piece-length-0").FillAsync("10");
+        await page.Locator("#run-optimizer").ClickAsync();
+        await Expect(page.Locator("#optimization-result")).ToContainTextAsync("WorkBudgetExhausted",
+            new() { Timeout = 30_000 });
+        var sheet = page.Locator("#cut-sheet");
+        await Expect(sheet.Locator("article")).ToHaveCountAsync(50);
+        await Expect(sheet.Locator("article").First).ToContainTextAsync("Bar 1");
+        await sheet.GetByText("Next bars").ClickAsync();
+        await Expect(sheet.Locator("article").First).ToContainTextAsync("Bar 51");
+        await Expect(sheet.Locator("article").Last).ToContainTextAsync("Bar 100");
+        await page.EmulateMediaAsync(new() { Media = Media.Print });
+        await Expect(sheet.Locator("article").First).ToBeHiddenAsync();
+        var print = sheet.Locator(".sheet-print pre");
+        await Expect(print).ToBeVisibleAsync();
+        var lines = (await print.InnerTextAsync()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(10_000, lines.Length);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            Assert.Equal($"Bar {i + 1}: Rail-A 100/0; kerf 0, scrap 0, reusable 0", lines[i].TrimEnd());
+        }
+        await page.EmulateMediaAsync(new() { Media = Media.Screen });
+        await sheet.GetByText("Previous bars").ClickAsync();
+        await Expect(sheet.Locator("article").First).ToContainTextAsync("Bar 1");
     }
 
     private static async Task AssertAccessibleAsync(IPage page)

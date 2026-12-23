@@ -1,11 +1,13 @@
 @using Microsoft.JSInterop
+@using System.Text
+@implements IDisposable
 @inject IJSRuntime JS
 
 @{
     var settings = Plan.Settings;
     var totals = Plan.Totals;
 }
-<CarbonButton id="print-sheet" OnClick="PrintAsync">Print cut sheet / Save as PDF</CarbonButton>
+<CarbonButton id="print-sheet" Disabled="@IsPreparing" OnClick="PrintAsync">Print cut sheet / Save as PDF</CarbonButton>
 <section id="cut-sheet" aria-label="Validated cut sheet">
     <h2>@Plan.Material · @Plan.Profile</h2>
     <p>Validated local plan · @Plan.SolverTerminationReason · @settings.Objective</p>
@@ -16,7 +18,26 @@
         pieces @Total(totals.TotalPiecesInternalUnits) · trims @Total(totals.TotalTrimsInternalUnits) ·
         accounted kerf @Total(totals.TotalAccountedKerfInternalUnits) · scrap @Total(totals.TotalScrapInternalUnits) ·
         discarded @Total(totals.TotalDiscardedInternalUnits) · reusable @Total(totals.TotalReusableRemnantInternalUnits)</p>
-    @foreach (var bar in Plan.Bars)
+    @if (Plan.Bars.Count > PageSize)
+    {
+        <nav class="field-row sheet-pages" aria-label="Cut sheet pages">
+            <CarbonButton Disabled="@(_start == 0 || IsPreparing)" OnClick="PreviousPage">Previous bars</CarbonButton>
+            <span role="status">Bars @(_start + 1)–@Math.Min(_start + PageSize, Plan.Bars.Count) of @Plan.Bars.Count</span>
+            <CarbonButton Disabled="@(_start + PageSize >= Plan.Bars.Count || IsPreparing)" OnClick="NextPage">Next bars</CarbonButton>
+        </nav>
+        @if (IsPreparing)
+        {
+            <p role="status" class="sheet-preparing">Preparing the complete cut sheet…</p>
+        }
+        else
+        {
+            <div class="sheet-print">
+                <p>Cut order: identifier, piece length / accounted kerf. All dimensions in @Plan.Settings.Unit!.Symbol.</p>
+                <pre>@_printText</pre>
+            </div>
+        }
+    }
+    @foreach (var bar in Plan.Bars.Skip(_start).Take(IsPreparing ? 0 : PageSize))
     {
         var accounting = bar.Accounting;
         var offset = accounting.StartTrim.InternalValue;
@@ -48,6 +69,60 @@
     [Parameter, EditorRequired]
     public required CuttingPlan Plan { get; set; }
 
+    private const int PageSize = 50;
+    private int _start;
+    private string? _printText;
+    private bool _disposed;
+    private bool IsPreparing => Plan.Bars.Count > PageSize && _printText is null;
+
+    public void Dispose()
+    {
+        _disposed = true;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!IsPreparing)
+        {
+            return;
+        }
+
+        // One print-only text node keeps native Ctrl+P complete on every screen page.
+        var text = new StringBuilder();
+        var dimensions = new Dictionary<Length, string>();
+        string Dimension(Length length)
+        {
+            if (!dimensions.TryGetValue(length, out var formatted))
+            {
+                formatted = LengthOperations.Format(LengthOperations.WithDisplayUnit(length, Plan.Settings.Unit!));
+                dimensions.Add(length, formatted);
+            }
+            return formatted;
+        }
+
+        foreach (var bar in Plan.Bars)
+        {
+            if (bar.BarIndex % 250 == 0)
+            {
+                await Task.Delay(1);
+                if (_disposed)
+                {
+                    return;
+                }
+            }
+            text.Append("Bar ").Append(bar.BarIndex + 1).Append(": ");
+            foreach (var piece in bar.Placements)
+            {
+                text.Append(piece.LineId).Append(' ').Append(Dimension(piece.Length))
+                    .Append('/').Append(Dimension(piece.AccountedKerf)).Append("; ");
+            }
+            text.Append("kerf ").Append(Dimension(bar.Accounting.AccountedKerf))
+                .Append(", scrap ").Append(Dimension(bar.Accounting.ScrapLength))
+                .Append(", reusable ").AppendLine(Dimension(bar.Accounting.ReusableRemnantLength));
+        }
+        _printText = text.ToString();
+    }
+
     private static string Total(long stored)
     {
         // Aggregate lengths can exceed the individual Length range.
@@ -69,5 +144,15 @@
     private async Task PrintAsync()
     {
         await JS.InvokeVoidAsync("window.print");
+    }
+
+    private void PreviousPage()
+    {
+        _start -= PageSize;
+    }
+
+    private void NextPage()
+    {
+        _start += PageSize;
     }
 }
