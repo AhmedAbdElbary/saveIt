@@ -12,9 +12,7 @@
         : string.Empty;
     var displayedResult = state.DisplayedResult;
     var displayUnit = state.CurrentResult?.Unit ?? state.LastValidResult?.Unit ?? LengthUnit.Millimeter;
-    var unitLabelNote = state.CurrentResult is null
-        ? "Sample physical dimensions shown in mm (no valid draft unit active)."
-        : $"Sample physical dimensions displayed in {state.CurrentResult.Unit.Symbol} (unchanged physically across unit switches).";
+    var unitLabelNote = $"Sample physical dimensions displayed in {displayUnit.Symbol} (unchanged physically across unit switches).";
 }
 
 <section class="saveit-preview-panel"
@@ -114,6 +112,9 @@
         }
 
         <div class="saveit-context-card"
+             role="status"
+             aria-live="polite"
+             aria-atomic="true"
              data-context-setting="@highlightedKey"
              data-effect-kind="@(state.ActiveFeedback?.EffectKind.ToString() ?? string.Empty)">
             @if (state.ActiveFeedback is { } feedback)
@@ -271,11 +272,11 @@
             return;
         }
 
-        _state = nextState;
         _ = InvokeAsync(() =>
         {
             if (!_disposed)
             {
+                _state = Coordinator.Current;
                 StateHasChanged();
             }
         });

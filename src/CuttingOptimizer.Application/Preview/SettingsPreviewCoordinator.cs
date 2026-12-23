@@ -346,12 +346,18 @@ public sealed class SettingsPreviewCoordinator : IDisposable
                     ActiveSetting = snapshot.ActiveSetting,
                     EffectiveHighlightedSetting = highlighted,
                     SelectedSample = _selectedSample,
+                    CurrentResult = null,
+                    LastValidResult = _lastValidResult,
+                    IsStale = _lastValidResult is not null,
                     IsEvaluating = true,
                     ValidationErrors = Array.Empty<SettingsDraftFieldError>(),
                     EvaluationErrors = Array.Empty<ValidationError>(),
                     FailureMessage = null,
-                    ActiveFeedback = ResolveActiveFeedback(highlighted, _current.CurrentResult, _draft.ServerLimits),
+                    ActiveFeedback = ResolveActiveFeedback(highlighted, null, _draft.ServerLimits),
                     TextSummary = BuildEvaluatingSummary(_selectedSample, snapshot.InputRevision)
+                        + (_lastValidResult is not null
+                            ? " Previous valid preview is shown as STALE and does not represent the pending evaluation."
+                            : string.Empty)
                 };
                 _current = immediateState;
             }
@@ -409,10 +415,6 @@ public sealed class SettingsPreviewCoordinator : IDisposable
             if (ReferenceEquals(_inFlightCts, cts))
             {
                 _inFlightCts = null;
-                ctsToDispose = cts;
-            }
-            else
-            {
                 ctsToDispose = cts;
             }
 
