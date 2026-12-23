@@ -139,6 +139,44 @@ public sealed class PreviewEvaluator
         return CreationResult<PreviewEvaluationResult>.Success(result);
     }
 
+    /// <summary>Returns the labeled illustrative 60/35 objective comparison computed strictly from Domain rules.</summary>
+    public static PreviewObjectiveWorkedComparison GetReferenceObjectiveComparison()
+    {
+        return BuildObjectiveWorkedComparison();
+    }
+
+    /// <summary>Returns the labeled illustrative 100/3/99 boundary-policy example computed strictly from Domain rules.</summary>
+    public static PreviewBoundaryPolicyExample GetReferenceBoundaryPolicyExample()
+    {
+        return BuildBoundaryPolicyExample();
+    }
+
+    /// <summary>
+    /// Returns reference contextual guidance for a single setting when the draft is incomplete or invalid.
+    /// Does not substitute silent engineering defaults for missing settings.
+    /// </summary>
+    public static PreviewSettingFeedback GetReferenceSettingFeedback(
+        PreviewSettingKey settingKey,
+        ServerLimits? serverLimits = null)
+    {
+        if (!Enum.IsDefined(settingKey))
+        {
+            throw new ArgumentOutOfRangeException(nameof(settingKey), settingKey, "An established setting key is required.");
+        }
+
+        var limits = serverLimits ?? ServerLimits.Default;
+        var all = BuildReferenceFeedback(limits);
+        foreach (var item in all)
+        {
+            if (item.SettingKey == settingKey)
+            {
+                return item;
+            }
+        }
+
+        throw new ArgumentOutOfRangeException(nameof(settingKey), settingKey, "Unsupported preview setting key.");
+    }
+
     private static string ValidateSampleLabel(string? rawLabel, List<ValidationError> errors)
     {
         if (rawLabel is null)
@@ -469,6 +507,75 @@ public sealed class PreviewEvaluator
         return bar.ReusableRemnantLength.InternalValue > 0
             ? PreviewRemainderClassification.ReusableRemnant
             : PreviewRemainderClassification.Scrap;
+    }
+
+    private static IReadOnlyList<PreviewSettingFeedback> BuildReferenceFeedback(ServerLimits serverLimits)
+    {
+        var feedback = new[]
+        {
+            new PreviewSettingFeedback(
+                PreviewSettingKey.Unit,
+                PreviewSettingEffectKind.NonGeometric,
+                true,
+                "Formats displayed lengths in mm, cm, or m without changing exact internal physical values (1,600 internal units = 1 mm).",
+                Array.AsReadOnly(new[] { PreviewSegmentType.Piece, PreviewSegmentType.StartTrim, PreviewSegmentType.EndTrim, PreviewSegmentType.Kerf, PreviewSegmentType.ReusableRemnant, PreviewSegmentType.Scrap })),
+            new PreviewSettingFeedback(
+                PreviewSettingKey.StockLength,
+                PreviewSettingEffectKind.Geometric,
+                true,
+                "Sets the original bar length before trims are deducted and controls whether sample pieces fit.",
+                Array.AsReadOnly(new[] { PreviewSegmentType.StartTrim, PreviewSegmentType.Piece, PreviewSegmentType.ReusableRemnant, PreviewSegmentType.Scrap, PreviewSegmentType.EndTrim })),
+            new PreviewSettingFeedback(
+                PreviewSettingKey.BladeWidth,
+                PreviewSettingEffectKind.Geometric,
+                true,
+                "Sets the configured blade width for separating cuts. Zero kerf remains valid and still represents a separating cut between non-exact pieces.",
+                Array.AsReadOnly(new[] { PreviewSegmentType.Kerf, PreviewSegmentType.BladeOverhang })),
+            new PreviewSettingFeedback(
+                PreviewSettingKey.KerfAccountingMode,
+                PreviewSettingEffectKind.Geometric,
+                true,
+                "ActualCut exempts an exact fit from additional kerf; ConservativePerPiece always requires piece length plus full blade width, even when the piece equals the remaining length.",
+                Array.AsReadOnly(new[] { PreviewSegmentType.Kerf, PreviewSegmentType.BladeOverhang })),
+            new PreviewSettingFeedback(
+                PreviewSettingKey.ActualCutBoundaryPolicy,
+                PreviewSettingEffectKind.Geometric,
+                true,
+                "Applies only to ActualCut accounting. RequireFullKerf requires full blade width for non-exact cuts; AllowPartialKerfAtStockEnd permits blade overhang and charges only removed stock material.",
+                Array.AsReadOnly(new[] { PreviewSegmentType.Kerf, PreviewSegmentType.BladeOverhang })),
+            new PreviewSettingFeedback(
+                PreviewSettingKey.StartTrim,
+                PreviewSettingEffectKind.Geometric,
+                true,
+                "Deducts the start allowance before allocating pieces; this allowance already includes its trimming kerf.",
+                Array.AsReadOnly(new[] { PreviewSegmentType.StartTrim })),
+            new PreviewSettingFeedback(
+                PreviewSettingKey.EndTrim,
+                PreviewSettingEffectKind.Geometric,
+                true,
+                "Deducts the end allowance before allocating pieces; this allowance already includes its trimming kerf.",
+                Array.AsReadOnly(new[] { PreviewSegmentType.EndTrim })),
+            new PreviewSettingFeedback(
+                PreviewSettingKey.MinReusableRemnant,
+                PreviewSettingEffectKind.Classification,
+                true,
+                "Classifies a positive final remainder at or above this threshold as reusable remnant; shorter positive remainders are scrap, and zero is neither.",
+                Array.AsReadOnly(new[] { PreviewSegmentType.ReusableRemnant, PreviewSegmentType.Scrap })),
+            new PreviewSettingFeedback(
+                PreviewSettingKey.Objective,
+                PreviewSettingEffectKind.NonGeometric,
+                true,
+                "Heuristic goal (not a geometric bar change): BarsThenWaste ranks fewer bars ahead of less discarded material; WasteThenBars reverses that order and may use more bars.",
+                Array.Empty<PreviewSegmentType>()),
+            new PreviewSettingFeedback(
+                PreviewSettingKey.RequestedLimits,
+                PreviewSettingEffectKind.NonGeometric,
+                true,
+                $"Optional search budgets cannot exceed server ceilings ({serverLimits.MaximumCandidateEvaluations.ToString(CultureInfo.InvariantCulture)} evaluations, {serverLimits.MaximumExecutionTime.ToString("c", CultureInfo.InvariantCulture)}). Limits control cooperative search stops, not geometry or optimality proof.",
+                Array.Empty<PreviewSegmentType>())
+        };
+
+        return Array.AsReadOnly(feedback);
     }
 
     private static IReadOnlyList<PreviewSettingFeedback> BuildSettingFeedback(
