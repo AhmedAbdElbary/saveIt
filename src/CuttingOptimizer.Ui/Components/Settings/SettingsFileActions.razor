@@ -2,14 +2,17 @@
 @using CuttingOptimizer.Application.Configuration
 @using CuttingOptimizer.Application.Settings
 @using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.Extensions.Logging
 @using Microsoft.JSInterop
 @implements IAsyncDisposable
 @inject IJSRuntime JSRuntime
+@inject ILogger<SettingsFileActions> Logger
 
 <div class="saveit-settings-file-control"
      data-file-busy="@(_isBusy ? "true" : "false")">
     <InputFile id="settings-import-file"
                @key="_inputResetKey"
+               @ref="_importInput"
                class="cds--visually-hidden"
                accept=".json,application/json"
                disabled="@_isBusy"
@@ -74,11 +77,13 @@
     private SettingsDraftController? _subscribedDraft;
     private SettingsDraftSnapshot _snapshot = null!;
     private IJSObjectReference? _downloadModule;
+    private InputFile? _importInput;
     private FileFeedback? _feedback;
     private int _inputResetKey;
     private bool _isBusy;
     private bool _isImporting;
     private bool _isExporting;
+    private bool _restoreImportFocus;
     private bool _disposed;
 
     [Parameter, EditorRequired]
@@ -148,6 +153,17 @@
         }
 
         _snapshot = Draft.Current;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_restoreImportFocus || _disposed)
+        {
+            return;
+        }
+
+        _restoreImportFocus = false;
+        await RestoreImportFocusAsync();
     }
 
     private void UnsubscribeDraft()
@@ -286,6 +302,7 @@
             _isBusy = false;
             _isImporting = false;
             _inputResetKey++;
+            _restoreImportFocus = true;
             if (!_disposed)
             {
                 StateHasChanged();
@@ -438,6 +455,33 @@
         }
 
         return string.Concat(trimmed.AsSpan(0, prefixLength), "...");
+    }
+
+    private async Task RestoreImportFocusAsync()
+    {
+        if (_importInput?.Element is not { } inputElement)
+        {
+            return;
+        }
+
+        try
+        {
+            var module = await EnsureDownloadModuleAsync();
+            await module.InvokeVoidAsync("restoreFocusIfLost", _lifetimeCts.Token, inputElement);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+        }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (JSException ex)
+        {
+            Logger.LogWarning(ex, "Could not restore keyboard focus to the settings file input.");
+        }
     }
 
     private sealed record FileFeedback(

@@ -19,3 +19,10 @@ export function downloadBytes(fileName, contentType, bytes) {
         }, 1000);
     }
 }
+
+export function restoreFocusIfLost(element) {
+    const active = document.activeElement;
+    if (element && (!active || active === document.body)) {
+        element.focus({ preventScroll: true });
+    }
+}

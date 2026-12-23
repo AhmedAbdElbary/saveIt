@@ -376,6 +376,46 @@ public sealed class SettingsFileActionsBrowserTests : IClassFixture<KestrelWebHo
         tracker.AssertClean();
     }
 
+    [Theory]
+    [InlineData(V1MinimalJson, "imported")]
+    [InlineData("{", "error")]
+    public async Task Import_restores_lost_focus_without_overriding_a_deliberate_focus_move(
+        string jsonPayload,
+        string expectedStatus)
+    {
+        await using var context = await _fixture.Browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+        var tracker = AttachTracking(page, _fixture.WebBaseUrl);
+
+        await OpenSettingsPageAsync(page);
+        await PopulateActiveValidCmDraftAsync(page);
+        var payload = Encoding.UTF8.GetBytes(jsonPayload);
+
+        await page.Locator("#settings-import-file").FocusAsync();
+        await UploadBytesAsync(page, "focus.json", payload);
+        await WaitForFileStatusAsync(page, expectedStatus);
+        await ExpectFocusedAsync(page, "settings-import-file");
+        await page.Keyboard.PressAsync("Tab");
+        await ExpectFocusedAsync(page, "settings-export-button");
+
+        await page.GetByLabel("Dismiss settings file message").ClickAsync();
+        await page.Locator(".saveit-settings-file-feedback").WaitForAsync(
+            new LocatorWaitForOptions { State = WaitForSelectorState.Detached });
+        await page.Locator("#settings-stock-length").FocusAsync();
+        await UploadBytesAsync(page, "focus.json", payload);
+        await WaitForFileStatusAsync(page, expectedStatus);
+
+        // A later server round trip proves the pending focus call has already run.
+        var root = page.Locator(".saveit-settings-root");
+        var revision = await root.GetAttributeAsync("data-input-revision");
+        await page.Keyboard.PressAsync("End");
+        await page.Keyboard.TypeAsync("0");
+        await Assertions.Expect(root).Not.ToHaveAttributeAsync("data-input-revision", revision!);
+        await ExpectFocusedAsync(page, "settings-stock-length");
+
+        tracker.AssertClean();
+    }
+
     private async Task OpenSettingsPageAsync(IPage page)
     {
         var response = await page.GotoAsync($"{_fixture.WebBaseUrl}/settings", new PageGotoOptions
@@ -482,6 +522,11 @@ public sealed class SettingsFileActionsBrowserTests : IClassFixture<KestrelWebHo
             "([sel, exp]) => (document.querySelector(sel)?.value ?? '') === exp",
             new[] { selector, expected },
             new PageWaitForFunctionOptions { Timeout = 5000 });
+    }
+
+    private static async Task ExpectFocusedAsync(IPage page, string elementId)
+    {
+        await Assertions.Expect(page.Locator($"#{elementId}")).ToBeFocusedAsync();
     }
 
     private static async Task AssertNoAxeViolationsAsync(IPage page, string contextLabel)
