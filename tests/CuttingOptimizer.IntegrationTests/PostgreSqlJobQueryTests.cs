@@ -452,8 +452,16 @@ public sealed class PostgreSqlJobQueryTests
         Assert.Equal(SolverTerminationReason.TimedOut, timeoutPlanOutcome.Result.RawSolverTerminationReason);
         Assert.False(timeoutPlanOutcome.Result.Plan.OptimalityProven);
 
-        // Every read executed as a single SQL statement.
+        // Every read executed as a single SQL statement, with both JSONB result columns
+        // conditionally projected via SQL CASE WHEN so non-terminal / no-plan rows never transfer JSONB.
         Assert.Equal(13, interceptor.CapturedCommands.Count);
+        foreach (var sql in interceptor.CapturedCommands)
+        {
+            Assert.Matches(@"(?is)CASE\s+WHEN\s+.*?\bTHEN\s+[^\s,()]*effective_limits_json\b", sql);
+            Assert.Matches(@"(?is)CASE\s+WHEN\s+.*?\bTHEN\s+[^\s,()]*plan_snapshot_json\b", sql);
+            Assert.DoesNotMatch(@"(?im)^\s*(?:[a-z0-9_""]+\.)?effective_limits_json\s*(?:,|FROM)", sql);
+            Assert.DoesNotMatch(@"(?im)^\s*(?:[a-z0-9_""]+\.)?plan_snapshot_json\s*(?:,|FROM)", sql);
+        }
     }
 
     [Fact]

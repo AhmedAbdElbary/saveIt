@@ -156,6 +156,16 @@ public sealed class PostgreSqlJobQueryPort : IJobQueryPort
                 job.HasRetainedPlan,
                 job.CompletedAtUtc,
                 HasResultRow = job.Result != null,
+                ResultEffectiveLimitsJson = job.HasRetainedPlan
+                    && (job.Status == JobStatus.Succeeded || job.Status == JobStatus.Cancelled || job.Status == JobStatus.TimedOut)
+                    && job.Result != null
+                    ? job.Result.EffectiveLimitsJson
+                    : null,
+                ResultPlanSnapshotJson = job.HasRetainedPlan
+                    && (job.Status == JobStatus.Succeeded || job.Status == JobStatus.Cancelled || job.Status == JobStatus.TimedOut)
+                    && job.Result != null
+                    ? job.Result.PlanSnapshotJson
+                    : null,
                 Result = job.HasRetainedPlan
                     && (job.Status == JobStatus.Succeeded || job.Status == JobStatus.Cancelled || job.Status == JobStatus.TimedOut)
                     && job.Result != null
@@ -167,8 +177,6 @@ public sealed class PostgreSqlJobQueryPort : IJobQueryPort
                         AlgorithmName = job.Result.AlgorithmName,
                         AlgorithmVersion = job.Result.AlgorithmVersion,
                         OptimalityProven = job.Result.OptimalityProven,
-                        EffectiveLimitsJson = job.Result.EffectiveLimitsJson,
-                        PlanSnapshotJson = job.Result.PlanSnapshotJson,
                         CommittedAtUtc = job.Result.CommittedAtUtc
                     }
                     : null
@@ -249,8 +257,14 @@ public sealed class PostgreSqlJobQueryPort : IJobQueryPort
                 $"Persisted result for job '{row.JobId}' cannot claim optimalityProven = true.");
         }
 
-        var effectiveLimits = SnapshotJsonSerializer.DeserializeEffectiveLimits(resultRow.EffectiveLimitsJson);
-        var plan = SnapshotJsonSerializer.DeserializePlan(resultRow.PlanSnapshotJson);
+        if (row.ResultEffectiveLimitsJson is null || row.ResultPlanSnapshotJson is null)
+        {
+            throw new InvalidOperationException(
+                $"Persisted job '{row.JobId}' indicates a retained plan but is missing serialized result snapshots.");
+        }
+
+        var effectiveLimits = SnapshotJsonSerializer.DeserializeEffectiveLimits(row.ResultEffectiveLimitsJson);
+        var plan = SnapshotJsonSerializer.DeserializePlan(row.ResultPlanSnapshotJson);
 
         if (!string.Equals(plan.AlgorithmName, resultRow.AlgorithmName, StringComparison.Ordinal)
             || !string.Equals(plan.AlgorithmVersion, resultRow.AlgorithmVersion, StringComparison.Ordinal))
@@ -533,10 +547,6 @@ public sealed class PostgreSqlJobQueryPort : IJobQueryPort
         public string AlgorithmVersion { get; init; } = string.Empty;
 
         public bool OptimalityProven { get; init; }
-
-        public string EffectiveLimitsJson { get; init; } = string.Empty;
-
-        public string PlanSnapshotJson { get; init; } = string.Empty;
 
         public DateTime CommittedAtUtc { get; init; }
     }
