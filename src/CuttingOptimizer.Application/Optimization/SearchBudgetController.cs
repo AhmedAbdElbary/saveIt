@@ -13,6 +13,8 @@ internal sealed class SearchBudgetController : ISeedSearchCheckpoint
     private readonly TimeProvider _timeProvider;
     private readonly long _startTimestamp;
     private readonly CancellationToken _cancellationToken;
+    private readonly bool _cooperativeYield;
+    private int _batchSize;
     private long _evaluationsUsed;
     private SolverTerminationReason? _stopReason;
     private SearchCheckpointEvent? _lastCheckpoint;
@@ -20,7 +22,8 @@ internal sealed class SearchBudgetController : ISeedSearchCheckpoint
     public SearchBudgetController(
         EffectiveExecutionLimits effectiveLimits,
         TimeProvider timeProvider,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool cooperativeYield = false)
     {
         ArgumentNullException.ThrowIfNull(effectiveLimits);
         ArgumentNullException.ThrowIfNull(timeProvider);
@@ -29,6 +32,7 @@ internal sealed class SearchBudgetController : ISeedSearchCheckpoint
         _timeProvider = timeProvider;
         _startTimestamp = timeProvider.GetTimestamp();
         _cancellationToken = cancellationToken;
+        _cooperativeYield = cooperativeYield;
     }
 
     public long EvaluationsUsed
@@ -88,6 +92,34 @@ internal sealed class SearchBudgetController : ISeedSearchCheckpoint
         }
 
         return CheckInternal(stage, consumesEvaluation: true, seedKind: null);
+    }
+
+    public ValueTask YieldIfDueAsync()
+    {
+        if (!_cooperativeYield || ++_batchSize < 1024)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        _batchSize = 0;
+        return YieldAsync();
+    }
+
+    public static T RequireCompleted<T>(ValueTask<T> operation)
+    {
+        if (!operation.IsCompleted)
+        {
+            throw new InvalidOperationException("Synchronous search must not suspend.");
+        }
+
+        return operation.GetAwaiter().GetResult();
+    }
+
+    private static async ValueTask YieldAsync()
+    {
+        await Task.Yield();
+        // Let browser input run, then let the next checkpoint report cancellation as a solver outcome.
+        await Task.Delay(1);
     }
 
     private SolverTerminationReason? CheckInternal(

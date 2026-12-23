@@ -123,7 +123,9 @@
                     <span class="saveit-context-title">Active setting: @FormatSettingTitle(feedback.SettingKey)</span>
                     <span class="saveit-effect-badge">@FormatEffectBadge(feedback.EffectKind)</span>
                 </div>
-                <p class="saveit-context-body">@feedback.Summary</p>
+                <p class="saveit-context-body">@(BrowserMode
+                    ? feedback.Summary.Replace("server ceilings", "browser ceilings", StringComparison.Ordinal)
+                    : feedback.Summary)</p>
                 @if (!feedback.IsApplicable)
                 {
                     <p class="saveit-context-note">Not applicable under the currently selected kerf accounting mode.</p>
@@ -237,6 +239,9 @@
 
     [Parameter, EditorRequired]
     public required SettingsPreviewCoordinator Coordinator { get; set; }
+
+    [Parameter]
+    public bool BrowserMode { get; set; }
 
     public void Dispose()
     {

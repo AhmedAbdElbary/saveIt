@@ -22,8 +22,15 @@ public sealed class DeterministicSeedOptimizer : ICuttingSeedOptimizer
     {
         ArgumentNullException.ThrowIfNull(problem);
         var activeCheckpoint = checkpoint ?? NoOpSeedSearchCheckpoint.Instance;
+        return SearchBudgetController.RequireCompleted(GenerateSeedsAsync(problem, activeCheckpoint));
+    }
 
-        var expansion = ExpandAndSortPieces(problem, activeCheckpoint);
+    internal static async ValueTask<CuttingSeedOptimizationResult> GenerateSeedsAsync(
+        CuttingProblem problem,
+        ISeedSearchCheckpoint activeCheckpoint,
+        Func<ValueTask>? yieldIfDue = null)
+    {
+        var expansion = await ExpandAndSortPiecesAsync(problem, activeCheckpoint, yieldIfDue);
         if (expansion.StopReason is { } expansionStop)
         {
             return new CuttingSeedOptimizationResult(null, expansionStop, [], []);
@@ -31,7 +38,7 @@ public sealed class DeterministicSeedOptimizer : ICuttingSeedOptimizer
 
         var validatedSeeds = new List<ValidatedSeed>();
 
-        var onePieceResult = BuildOnePiecePerBar(problem, expansion.Pieces, activeCheckpoint);
+        var onePieceResult = await BuildOnePiecePerBarAsync(problem, expansion.Pieces, activeCheckpoint, yieldIfDue);
         if (onePieceResult.StopReason is { } onePieceStop)
         {
             return new CuttingSeedOptimizationResult(null, onePieceStop, [], []);
@@ -63,7 +70,7 @@ public sealed class DeterministicSeedOptimizer : ICuttingSeedOptimizer
 
         validatedSeeds.Add(onePieceValidation.Seed);
 
-        var bestFitResult = BuildBestFitDecreasing(problem, expansion.Pieces, activeCheckpoint);
+        var bestFitResult = await BuildBestFitDecreasingAsync(problem, expansion.Pieces, activeCheckpoint, yieldIfDue);
         if (bestFitResult.StopReason is { } bestFitStop)
         {
             return FinalizeSelectedPlan(problem, onePieceValidation.Seed, bestFitStop, validatedSeeds);
@@ -110,15 +117,21 @@ public sealed class DeterministicSeedOptimizer : ICuttingSeedOptimizer
         return FinalizeSelectedPlan(problem, winningSeed, SolverTerminationReason.Completed, validatedSeeds);
     }
 
-    private static ExpansionResult ExpandAndSortPieces(
+    private static async ValueTask<ExpansionResult> ExpandAndSortPiecesAsync(
         CuttingProblem problem,
-        ISeedSearchCheckpoint checkpoint)
+        ISeedSearchCheckpoint checkpoint,
+        Func<ValueTask>? yieldIfDue)
     {
         var pieces = new List<ExpandedPiece>();
         foreach (var row in problem.Pieces)
         {
             for (long instanceIndex = 0; instanceIndex < row.Quantity; instanceIndex = checked(instanceIndex + 1))
             {
+                if (yieldIfDue is not null)
+                {
+                    await yieldIfDue();
+                }
+
                 var stop = CheckCheckpoint(checkpoint, SeedCheckpointStage.DemandExpansion, null);
                 if (stop is not null)
                 {
@@ -150,14 +163,20 @@ public sealed class DeterministicSeedOptimizer : ICuttingSeedOptimizer
         return left.InstanceIndex.CompareTo(right.InstanceIndex);
     }
 
-    private static SeedBuildResult BuildOnePiecePerBar(
+    private static async ValueTask<SeedBuildResult> BuildOnePiecePerBarAsync(
         CuttingProblem problem,
         IReadOnlyList<ExpandedPiece> sortedPieces,
-        ISeedSearchCheckpoint checkpoint)
+        ISeedSearchCheckpoint checkpoint,
+        Func<ValueTask>? yieldIfDue)
     {
         var bars = new List<CandidateBar>(sortedPieces.Count);
         foreach (var piece in sortedPieces)
         {
+            if (yieldIfDue is not null)
+            {
+                await yieldIfDue();
+            }
+
             var stop = CheckCheckpoint(checkpoint, SeedCheckpointStage.PlacementEvaluation, SeedCandidateKind.OnePiecePerBar);
             if (stop is not null)
             {
@@ -187,10 +206,11 @@ public sealed class DeterministicSeedOptimizer : ICuttingSeedOptimizer
         return new SeedBuildResult(bars, null, []);
     }
 
-    private static SeedBuildResult BuildBestFitDecreasing(
+    private static async ValueTask<SeedBuildResult> BuildBestFitDecreasingAsync(
         CuttingProblem problem,
         IReadOnlyList<ExpandedPiece> sortedPieces,
-        ISeedSearchCheckpoint checkpoint)
+        ISeedSearchCheckpoint checkpoint,
+        Func<ValueTask>? yieldIfDue)
     {
         var openBars = new List<OpenBar>();
         foreach (var piece in sortedPieces)
@@ -201,6 +221,11 @@ public sealed class DeterministicSeedOptimizer : ICuttingSeedOptimizer
 
             foreach (var openBar in openBars)
             {
+                if (yieldIfDue is not null)
+                {
+                    await yieldIfDue();
+                }
+
                 var stop = CheckCheckpoint(checkpoint, SeedCheckpointStage.PlacementEvaluation, SeedCandidateKind.BestFitDecreasing);
                 if (stop is not null)
                 {

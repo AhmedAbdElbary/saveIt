@@ -40,11 +40,11 @@
                     </div>
                     <div class="saveit-settings-summary-item">
                         <dt>Effective candidate evaluations</dt>
-                        <dd>@valid.EffectiveLimits.CandidateEvaluations.ToString("N0", CultureInfo.InvariantCulture) (@(valid.RequestedLimits is null ? "server ceiling" : "requested limit"))</dd>
+                        <dd>@valid.EffectiveLimits.CandidateEvaluations.ToString("N0", CultureInfo.InvariantCulture) (@(valid.RequestedLimits is null ? CeilingLabel : "requested limit"))</dd>
                     </div>
                     <div class="saveit-settings-summary-item">
                         <dt>Effective execution time</dt>
-                        <dd>@valid.EffectiveLimits.ExecutionTime.ToString("c", CultureInfo.InvariantCulture) (@(valid.RequestedLimits is null ? "server ceiling" : "requested limit"))</dd>
+                        <dd>@valid.EffectiveLimits.ExecutionTime.ToString("c", CultureInfo.InvariantCulture) (@(valid.RequestedLimits is null ? CeilingLabel : "requested limit"))</dd>
                     </div>
                 </dl>
             </div>
@@ -289,6 +289,11 @@
 
     [Parameter, EditorRequired]
     public required SettingsDraftController Draft { get; set; }
+
+    [Parameter]
+    public bool BrowserMode { get; set; }
+
+    private string CeilingLabel => BrowserMode ? "browser ceiling" : "server ceiling";
 
     [Parameter]
     public bool ShowResetButton { get; set; } = true;
@@ -558,20 +563,22 @@
             : $"{missingCount} required fields are missing. Only approved defaults (zero trims, Require full kerf, Fewest bars then waste) are prefilled.";
     }
 
-    private static string BuildValidSummaryText(ValidatedSettingsDraft valid)
+    private string BuildValidSummaryText(ValidatedSettingsDraft valid)
     {
         if (valid.UsableLength.InternalValue == 0)
         {
             return "Settings are structurally valid, but usable length is 0 after trims so no positive piece can fit.";
         }
 
-        return "All required settings and limits are valid in memory. No job has been submitted and no optimizer was invoked.";
+        return BrowserMode
+            ? "Settings are valid. Preview samples are separate from your demand."
+            : "All required settings and limits are valid in memory. No job has been submitted and no optimizer was invoked.";
     }
 
-    private static string BuildEvaluationsHelperText(SettingsDraftSnapshot snapshot)
+    private string BuildEvaluationsHelperText(SettingsDraftSnapshot snapshot)
     {
         var ceiling = snapshot.ServerLimits.MaximumCandidateEvaluations.ToString("N0", CultureInfo.InvariantCulture);
-        return $"Leave both limit fields blank to use server ceilings. Digits only (no commas), between 1 and {ceiling}.";
+        return $"Leave both limit fields blank to use {CeilingLabel}s. Digits only (no commas), between 1 and {ceiling}.";
     }
 
     private static string BuildExecutionTimeHelperText(SettingsDraftSnapshot snapshot)

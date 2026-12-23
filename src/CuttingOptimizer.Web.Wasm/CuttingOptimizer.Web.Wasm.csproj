@@ -11,6 +11,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\CuttingOptimizer.Infrastructure\Configuration\PortableSettingsJsonSerializer.cs"
+             Link="Configuration\PortableSettingsJsonSerializer.cs" />
     <ProjectReference Include="..\CuttingOptimizer.Application\CuttingOptimizer.Application.csproj" />
     <ProjectReference Include="..\CuttingOptimizer.Domain\CuttingOptimizer.Domain.csproj" />
     <ProjectReference Include="..\CuttingOptimizer.Ui\CuttingOptimizer.Ui.csproj" />

@@ -93,6 +93,9 @@
     public required IPortableSettingsSerializer Serializer { get; set; }
 
     [Parameter]
+    public EventCallback<bool> ImportingChanged { get; set; }
+
+    [Parameter]
     public string ExportFileName { get; set; } = DefaultExportFileName;
 
     private bool IsExportDisabled
@@ -202,6 +205,7 @@
 
         try
         {
+            await ImportingChanged.InvokeAsync(true);
             var file = args.File;
             if (file is null)
             {
@@ -305,6 +309,7 @@
             _restoreFocusElementId = ImportInputId;
             if (!_disposed)
             {
+                await ImportingChanged.InvokeAsync(false);
                 StateHasChanged();
             }
         }

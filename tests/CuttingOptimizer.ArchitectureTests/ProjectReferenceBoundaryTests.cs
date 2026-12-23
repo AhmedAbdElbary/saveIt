@@ -265,6 +265,30 @@ public class ProjectReferenceBoundaryTests
         Assert.Contains("Microsoft.AspNetCore.Routing", routingViolation[0], StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Browser_projects_share_only_the_approved_portable_adapter_source()
+    {
+        var root = FindRepositoryRoot();
+        var wasm = XDocument.Load(FindProjectFile(root, "CuttingOptimizer.Web.Wasm"));
+        var ui = XDocument.Load(FindProjectFile(root, "CuttingOptimizer.Ui"));
+        Assert.Empty(UnexpectedBrowserSources(ui));
+        Assert.Empty(UnexpectedBrowserSources(wasm, "../CuttingOptimizer.Infrastructure/Configuration/PortableSettingsJsonSerializer.cs"));
+
+        wasm.Root!.Add(new XElement("ItemGroup", new XElement("Compile",
+            new XAttribute("Include", @"..\CuttingOptimizer.Infrastructure\Reporting\*.cs"))));
+        Assert.Equal(["../CuttingOptimizer.Infrastructure/Reporting/*.cs"],
+            UnexpectedBrowserSources(wasm, "../CuttingOptimizer.Infrastructure/Configuration/PortableSettingsJsonSerializer.cs"));
+    }
+
+    private static string[] UnexpectedBrowserSources(XDocument project, string? allowed = null)
+    {
+        return project.Descendants("Compile")
+            .Attributes("Include")
+            .Select(attribute => attribute.Value.Replace('\\', '/'))
+            .Where(path => path != allowed)
+            .ToArray();
+    }
+
     private static IReadOnlyList<string> ReadLockFilePackageIds(string lockFilePath)
     {
         var ids = new List<string>();

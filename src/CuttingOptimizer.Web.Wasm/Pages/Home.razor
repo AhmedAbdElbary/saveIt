@@ -1,76 +1,155 @@
 @page "/"
-@inject ServerLimits ClientLimits
+@page "/optimize"
+@using CuttingOptimizer.Application.Configuration
+@using CuttingOptimizer.Application.Preview
+@implements IDisposable
+@inject ServerLimits Limits
+@inject PreviewEvaluator Evaluator
+@inject IPortableSettingsSerializer Serializer
+@inject BoundedLocalSearchOptimizer Optimizer
 
 <PageTitle>SaveIt — Local Browser Mode</PageTitle>
-
-<h1>SaveIt 1D Cutting Optimizer</h1>
-
-<p>
-    Standalone static Blazor WebAssembly host running directly in your browser.
-    No backend server or database connection is required.
-</p>
-
-<section class="smoke-card" aria-labelledby="domain-check-heading">
-    <h2 id="domain-check-heading">In-Browser Domain &amp; Application Check</h2>
+<h1 class="saveit-page-heading">SaveIt 1D Cutting Optimizer</h1>
+<div class="workspace">
+    <p class="saveit-page-lead">Configure stock and cuts, then enter your own demand below the illustrative preview.</p>
+    <a href="#demand-heading" @onclick:preventDefault @onclick="FocusDemandAsync">Skip to demand</a>
+    <fieldset disabled="@(_run is not null)">
+        <legend class="cds--visually-hidden">Local cutting inputs</legend>
+        <div class="cds--row">
+            <div class="cds--col-lg-8 cds--col-md-8 cds--col-sm-4">
+                <SettingsForm Draft="_draft" BrowserMode="true" OnDraftChanged="SettingsChanged">
+                    <ActionsContent>
+                        <SettingsFileActions Draft="_draft" Serializer="Serializer"
+                                             ImportingChanged="SetImporting" />
+                    </ActionsContent>
+                </SettingsForm>
+            </div>
+            <div class="cds--col-lg-8 cds--col-md-8 cds--col-sm-4">
+                <SettingsPreviewPanel Coordinator="_preview" BrowserMode="true" />
+            </div>
+        </div>
+        <h2 id="demand-heading" tabindex="-1" @ref="_demandHeading">Demand</h2>
+        <DemandEditor @ref="_editor" Limits="Limits.Demand" Changed="ClearResult" />
+    </fieldset>
     <div class="field-row">
-        <label for="length-input">Test exact metric length (mm)</label>
-        <input id="length-input" type="text" @bind="lengthInput" @bind:event="oninput" />
-        <button type="button" @onclick="ValidateInput">Validate via Domain</button>
+        <CarbonButton id="run-optimizer" Disabled="@(_run is not null || _importing || !_draft.IsValid)"
+                      OnClick="RunAsync">Optimize locally</CarbonButton>
+        @if (_run is not null)
+        {
+            <CarbonButton id="cancel-optimizer" Kind="CarbonButton.CarbonButtonKind.Secondary"
+                          Disabled="_run.IsCancellationRequested" OnClick="Cancel">Cancel</CarbonButton>
+        }
     </div>
-    <p class="status-output" role="status">@validationSummary</p>
-</section>
-
-<BrowserExecutionPolicyCard Limits="ClientLimits" />
-
-<section class="pending-note" aria-labelledby="phase-b-heading">
-    <h2 id="phase-b-heading">Phase B Integration Pending</h2>
-    <p>
-        Full Carbon Design System styling, live indicative settings preview,
-        portable settings JSON import/export, bounded 1D solver execution, and
-        print-styled cut sheets will be wired after prerequisites
-        (#5, #22, #23, #25, #27, #36) integrate on <code>develop</code>.
-    </p>
-</section>
+    <p role="status">@Status</p>
+</div>
+@if (_result is { } result)
+{
+    <section id="optimization-result" aria-label="Local optimization result">
+        <h2>Local result: @result.SolverTerminationReason</h2>
+        <p>@result.AlgorithmName @result.AlgorithmVersion · @result.EvaluationsUsed / @result.WorkBudget evaluations ·
+            OptimalityProven = @result.OptimalityProven.ToString().ToLowerInvariant()</p>
+        @foreach (var error in result.Errors)
+        {
+            <p role="alert">@error.Field: @error.Reason</p>
+        }
+        @if (result.SelectedPlan is { } plan)
+        {
+            <CutSheet @key="plan" Plan="plan" />
+        }
+        else
+        {
+            <p>No validated plan is available.</p>
+        }
+    </section>
+}
 
 @code {
-    private string lengthInput = "2400";
-    private string validationSummary = string.Empty;
+    private SettingsDraftController _draft = default!;
+    private SettingsPreviewCoordinator _preview = default!;
+    private DemandEditor _editor = default!;
+    private ElementReference _demandHeading;
+    private CancellationTokenSource? _run;
+    private CuttingOptimizationResult? _result;
+    private bool _importing;
+
+    private string Status
+    {
+        get
+        {
+            if (_run is not null)
+            {
+                return _run.IsCancellationRequested ? "Cancelling…" : "Optimizing in this browser…";
+            }
+
+            if (_result is not null)
+            {
+                return $"Search stopped: {_result.SolverTerminationReason}.";
+            }
+
+            return _draft.IsValid ? string.Empty : "Complete the settings to enable optimization.";
+        }
+    }
+
+    public void Dispose()
+    {
+        Cancel();
+        _preview.Dispose();
+    }
 
     protected override void OnInitialized()
     {
-        ValidateInput();
+        _draft = new SettingsDraftController(Limits);
+        _preview = new SettingsPreviewCoordinator(_draft, Evaluator);
     }
 
-    private void ValidateInput()
+    private async Task FocusDemandAsync()
     {
+        await _demandHeading.FocusAsync();
+    }
+
+    private void SetImporting(bool importing)
+    {
+        _importing = importing;
+    }
+
+    private void ClearResult()
+    {
+        _result = null;
+    }
+
+    private void SettingsChanged()
+    {
+        ClearResult();
+        _editor.ClearFitErrors();
+    }
+
+    private void Cancel()
+    {
+        _run?.Cancel();
+    }
+
+    private async Task RunAsync()
+    {
+        if (_run is not null || _importing || _draft.ValidatedDraft is not { } draft)
+        {
+            return;
+        }
+
+        ClearResult();
+        if (_editor.Validate(draft.Settings) is not { } problem)
+        {
+            return;
+        }
+
+        using var run = new CancellationTokenSource();
+        _run = run;
         try
         {
-            var stockLength = LengthOperations.Parse(lengthInput, LengthUnit.Millimeter, allowZero: false);
-            var bladeWidth = LengthOperations.Parse("3", LengthUnit.Millimeter, allowZero: true);
-            var minReusable = LengthOperations.Parse("200", LengthUnit.Millimeter, allowZero: true);
-            var settings = new CuttingSettings(
-                LengthUnit.Millimeter,
-                stockLength,
-                bladeWidth,
-                KerfAccountingMode.ActualCut,
-                minReusable);
-            var piece = new RequiredPiece("L1", LengthOperations.Parse("600", LengthUnit.Millimeter, allowZero: false), 2);
-            var result = CuttingProblemFactory.Create("Steel", "RHS 40x40", settings, [piece], ClientLimits.Demand);
-
-            if (result.IsSuccess && result.Value is { } problem)
-            {
-                validationSummary =
-                    $"Valid structural problem: stock = {LengthOperations.Format(problem.Settings.StockLength)} mm " +
-                    $"({problem.Settings.StockLength.InternalValue} internal units), 1 demand row.";
-            }
-            else
-            {
-                validationSummary = string.Join("; ", result.Errors.Select(static error => $"{error.Field}: {error.Reason}"));
-            }
+            _result = await Optimizer.OptimizeAsync(problem, draft.EffectiveLimits, run.Token);
         }
-        catch (Exception ex) when (ex is FormatException or ArgumentOutOfRangeException or OverflowException)
+        finally
         {
-            validationSummary = $"Invalid length '{lengthInput}': {ex.Message}";
+            _run = null;
         }
     }
 }

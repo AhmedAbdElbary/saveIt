@@ -934,7 +934,9 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
 - Review: zero duplicated cutting/accounting rules, zero regressions in
   server-hosted projects/tests, strict adherence to approved `TA-003` update, no
   fabricated server/usage claims in browser mode, and working `/saveIt/` routing.
-- Scoped decisions: `TA-040` (`Pending approval` before coding).
+- Scoped decisions: [TA-040 approved](ticket-assumptions-register.md#ta-040-contract-and-approval-evidence).
+  Phase A delivered the static host (#65). Phase B integrates the six accepted
+  inputs at `802f7fd` and uses the approved local workspace and async solver path.
 
 ## Direct dependency graph
 

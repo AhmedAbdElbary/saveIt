@@ -49,11 +49,35 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
         EffectiveExecutionLimits effectiveLimits,
         CancellationToken cancellationToken = default)
     {
+        return SearchBudgetController.RequireCompleted(
+            OptimizeCoreAsync(problem, effectiveLimits, cancellationToken, cooperativeYield: false));
+    }
+
+    /// <summary>
+    /// Runs the same bounded search with cooperative yields in the built-in seed and move loops.
+    /// Injected synchronous seed implementations still run synchronously.
+    /// </summary>
+    public ValueTask<CuttingOptimizationResult> OptimizeAsync(
+        CuttingProblem problem,
+        EffectiveExecutionLimits effectiveLimits,
+        CancellationToken cancellationToken = default)
+    {
+        return OptimizeCoreAsync(problem, effectiveLimits, cancellationToken, cooperativeYield: true);
+    }
+
+    private async ValueTask<CuttingOptimizationResult> OptimizeCoreAsync(
+        CuttingProblem problem,
+        EffectiveExecutionLimits effectiveLimits,
+        CancellationToken cancellationToken,
+        bool cooperativeYield)
+    {
         ArgumentNullException.ThrowIfNull(problem);
         ArgumentNullException.ThrowIfNull(effectiveLimits);
 
-        var controller = new SearchBudgetController(effectiveLimits, _timeProvider, cancellationToken);
-        var seedResult = _seedOptimizer.GenerateSeeds(problem, controller);
+        var controller = new SearchBudgetController(effectiveLimits, _timeProvider, cancellationToken, cooperativeYield);
+        var seedResult = cooperativeYield && _seedOptimizer is DeterministicSeedOptimizer
+            ? await DeterministicSeedOptimizer.GenerateSeedsAsync(problem, controller, controller.YieldIfDueAsync)
+            : _seedOptimizer.GenerateSeeds(problem, controller);
 
         if (seedResult.SolverTerminationReason != SolverTerminationReason.Completed)
         {
@@ -102,7 +126,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
                     seedResult.Seeds);
             }
 
-            var relocateExistingOutcome = TryRelocateToExistingBar(problem, incumbent, controller);
+            var relocateExistingOutcome = await TryRelocateToExistingBarAsync(problem, incumbent, controller);
             if (relocateExistingOutcome.ImprovedIncumbent is not null)
             {
                 incumbent = relocateExistingOutcome.ImprovedIncumbent;
@@ -132,7 +156,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
 
             if (problem.Settings.Objective == OptimizationObjective.WasteThenBars)
             {
-                var relocateNewOutcome = TryRelocateToNewBar(problem, incumbent, controller);
+                var relocateNewOutcome = await TryRelocateToNewBarAsync(problem, incumbent, controller);
                 if (relocateNewOutcome.ImprovedIncumbent is not null)
                 {
                     incumbent = relocateNewOutcome.ImprovedIncumbent;
@@ -160,7 +184,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
                         relocateNewOutcome.Errors);
                 }
 
-                var splitOutcome = TrySplitBar(problem, incumbent, controller);
+                var splitOutcome = await TrySplitBarAsync(problem, incumbent, controller);
                 if (splitOutcome.ImprovedIncumbent is not null)
                 {
                     incumbent = splitOutcome.ImprovedIncumbent;
@@ -199,7 +223,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
         }
     }
 
-    private static MoveSearchOutcome TryRelocateToExistingBar(
+    private static async ValueTask<MoveSearchOutcome> TryRelocateToExistingBarAsync(
         CuttingProblem problem,
         WorkingIncumbent incumbent,
         SearchBudgetController controller)
@@ -234,7 +258,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
                 if (srcBar.Placements.Count > 1)
                 {
                     var srcPlacements = CopyPlacementsWithout(srcBar.Placements, pieceIndex);
-                    var srcReplay = ReplayBar(
+                    var srcReplay = await ReplayBarAsync(
                         problem.Settings,
                         srcPlacements,
                         SearchCheckpointStage.RelocateEvaluation,
@@ -275,7 +299,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
 
                     var dstBar = bars[dstIndex];
                     var dstPlacements = CopyPlacementsWithAppended(dstBar.Placements, movedPiece);
-                    var dstReplay = ReplayBar(
+                    var dstReplay = await ReplayBarAsync(
                         problem.Settings,
                         dstPlacements,
                         SearchCheckpointStage.RelocateEvaluation,
@@ -337,7 +361,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
         return MoveSearchOutcome.None();
     }
 
-    private static MoveSearchOutcome TryRelocateToNewBar(
+    private static async ValueTask<MoveSearchOutcome> TryRelocateToNewBarAsync(
         CuttingProblem problem,
         WorkingIncumbent incumbent,
         SearchBudgetController controller)
@@ -368,7 +392,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
 
                 var movedPiece = srcBar.Placements[pieceIndex];
                 var srcPlacements = CopyPlacementsWithout(srcBar.Placements, pieceIndex);
-                var srcReplay = ReplayBar(
+                var srcReplay = await ReplayBarAsync(
                     problem.Settings,
                     srcPlacements,
                     SearchCheckpointStage.RelocateEvaluation,
@@ -389,7 +413,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
                 }
 
                 var newBarPlacements = new[] { movedPiece };
-                var newBarReplay = ReplayBar(
+                var newBarReplay = await ReplayBarAsync(
                     problem.Settings,
                     newBarPlacements,
                     SearchCheckpointStage.RelocateEvaluation,
@@ -447,7 +471,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
         return MoveSearchOutcome.None();
     }
 
-    private static MoveSearchOutcome TrySplitBar(
+    private static async ValueTask<MoveSearchOutcome> TrySplitBarAsync(
         CuttingProblem problem,
         WorkingIncumbent incumbent,
         SearchBudgetController controller)
@@ -477,7 +501,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
                 }
 
                 var prefixPlacements = CopyPlacementSlice(srcBar.Placements, 0, splitIndex);
-                var prefixReplay = ReplayBar(
+                var prefixReplay = await ReplayBarAsync(
                     problem.Settings,
                     prefixPlacements,
                     SearchCheckpointStage.SplitEvaluation,
@@ -501,7 +525,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
                     srcBar.Placements,
                     splitIndex,
                     srcBar.Placements.Count - splitIndex);
-                var suffixReplay = ReplayBar(
+                var suffixReplay = await ReplayBarAsync(
                     problem.Settings,
                     suffixPlacements,
                     SearchCheckpointStage.SplitEvaluation,
@@ -559,7 +583,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
         return MoveSearchOutcome.None();
     }
 
-    private static BarReplayResult ReplayBar(
+    private static async ValueTask<BarReplayResult> ReplayBarAsync(
         CuttingSettings settings,
         IReadOnlyList<CandidatePlacement> placements,
         SearchCheckpointStage evaluationStage,
@@ -574,6 +598,7 @@ public sealed class BoundedLocalSearchOptimizer : ICuttingOptimizer
         var currentBar = barResult.Value!;
         foreach (var placement in placements)
         {
+            await controller.YieldIfDueAsync();
             var stop = controller.CheckEvaluation(evaluationStage);
             if (stop.HasValue)
             {
