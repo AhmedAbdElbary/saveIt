@@ -1,5 +1,6 @@
 @page "/settings"
 @rendermode InteractiveServer
+@using CuttingOptimizer.Application.Configuration
 @using CuttingOptimizer.Application.Execution
 @using CuttingOptimizer.Application.Preview
 @using CuttingOptimizer.Application.Settings
@@ -7,6 +8,7 @@
 @using CuttingOptimizer.Ui.Components.Settings
 @implements IDisposable
 @inject ServerLimits ServerLimits
+@inject IPortableSettingsSerializer PortableSettingsSerializer
 @inject PreviewEvaluator PreviewEvaluator
 
 <PageTitle>Cutting settings — SaveIt</PageTitle>
@@ -25,7 +27,12 @@
 {
     <div class="cds--row">
         <div class="cds--col-lg-8 cds--col-md-8 cds--col-sm-4">
-            <SettingsForm Draft="_draft" />
+            <SettingsForm Draft="_draft">
+                <ActionsContent>
+                    <SettingsFileActions Draft="_draft"
+                                         Serializer="PortableSettingsSerializer" />
+                </ActionsContent>
+            </SettingsForm>
         </div>
         <div class="cds--col-lg-8 cds--col-md-8 cds--col-sm-4">
             <SettingsPreviewPanel Coordinator="_previewCoordinator" />

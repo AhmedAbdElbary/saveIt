@@ -1,0 +1,489 @@
+@using System.Globalization
+@using CuttingOptimizer.Application.Configuration
+@using CuttingOptimizer.Application.Settings
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.Extensions.Logging
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IJSRuntime JSRuntime
+@inject ILogger<SettingsFileActions> Logger
+
+<div class="saveit-settings-file-control"
+     data-file-busy="@(_isBusy ? "true" : "false")">
+    <InputFile id="@ImportInputId"
+               @key="_inputResetKey"
+               class="cds--visually-hidden"
+               accept=".json,application/json"
+               disabled="@_isBusy"
+               aria-describedby="settings-file-helper"
+               OnChange="HandleImportFileAsync" />
+    <label for="@ImportInputId"
+           class="@BuildImportLabelCssClass()"
+           aria-disabled="@(_isBusy ? "true" : null)">
+        @(_isImporting ? "Importing..." : "Import settings")
+    </label>
+</div>
+
+<CarbonButton id="@ExportButtonId"
+              Kind="CarbonButton.CarbonButtonKind.Tertiary"
+              Type="button"
+              Disabled="@IsExportDisabled"
+              aria-describedby="settings-file-helper"
+              OnClick="HandleExportAsync">
+    @(_isExporting ? "Exporting..." : "Export settings")
+</CarbonButton>
+
+<p id="settings-file-helper" class="saveit-settings-file-helper">
+    Portable JSON v1 (.json), max 1 MiB (1,048,576 bytes), UTF-8 without BOM.
+    Complete all required settings with valid values to enable export.
+    Exports omit job demand, results, preview samples, and server defaults.
+</p>
+
+@if (_feedback is { } feedback)
+{
+    <div class="saveit-settings-file-feedback"
+         data-file-status="@feedback.StatusKey">
+        <CarbonInlineNotification Kind="@feedback.Kind"
+                                  Title="@feedback.Title"
+                                  Dismissible="true"
+                                  DismissAriaLabel="Dismiss settings file message"
+                                  OnDismiss="HandleDismissFeedback">
+            <span>@feedback.Message</span>
+            @if (feedback.Errors.Count > 0)
+            {
+                <ul class="saveit-settings-file-errors">
+                    @foreach (var error in feedback.Errors)
+                    {
+                        <li>
+                            <strong>@FormatErrorField(error.Field)</strong>
+                            (<code>@error.Code</code>): @error.Message
+                        </li>
+                    }
+                </ul>
+            }
+        </CarbonInlineNotification>
+    </div>
+}
+
+@code {
+    public const string DefaultExportFileName = "cutting-optimizer-settings.json";
+
+    private const string ImportInputId = "settings-import-file";
+    private const string ExportButtonId = "settings-export-button";
+    private const int MaxDisplayFileNameLength = 120;
+    private const string ExportModulePath = "./_content/CuttingOptimizer.Ui/Components/Settings/SettingsFileActions.razor.js";
+    private const string UnchangedDraftSentence = "The active settings draft was not changed.";
+
+    private readonly CancellationTokenSource _lifetimeCts = new();
+    private SettingsDraftController? _subscribedDraft;
+    private SettingsDraftSnapshot _snapshot = null!;
+    private IJSObjectReference? _downloadModule;
+    private FileFeedback? _feedback;
+    private string? _restoreFocusElementId;
+    private int _inputResetKey;
+    private bool _isBusy;
+    private bool _isImporting;
+    private bool _isExporting;
+    private bool _disposed;
+
+    [Parameter, EditorRequired]
+    public required SettingsDraftController Draft { get; set; }
+
+    [Parameter, EditorRequired]
+    public required IPortableSettingsSerializer Serializer { get; set; }
+
+    [Parameter]
+    public string ExportFileName { get; set; } = DefaultExportFileName;
+
+    private bool IsExportDisabled
+    {
+        get
+        {
+            return _isBusy || _snapshot is null || !_snapshot.IsValid;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        UnsubscribeDraft();
+
+        try
+        {
+            await _lifetimeCts.CancelAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        if (_downloadModule is not null)
+        {
+            try
+            {
+                await _downloadModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            _downloadModule = null;
+        }
+
+        _lifetimeCts.Dispose();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(_subscribedDraft, Draft))
+        {
+            UnsubscribeDraft();
+            _subscribedDraft = Draft;
+            _subscribedDraft.Changed += HandleExternalDraftChanged;
+        }
+
+        _snapshot = Draft.Current;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_restoreFocusElementId is not { } elementId || _disposed)
+        {
+            return;
+        }
+
+        _restoreFocusElementId = null;
+        await RestoreFocusAsync(elementId);
+    }
+
+    private void UnsubscribeDraft()
+    {
+        if (_subscribedDraft is not null)
+        {
+            _subscribedDraft.Changed -= HandleExternalDraftChanged;
+            _subscribedDraft = null;
+        }
+    }
+
+    private void HandleExternalDraftChanged(SettingsDraftSnapshot snapshot)
+    {
+        _snapshot = snapshot;
+        if (!_disposed)
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void HandleDismissFeedback()
+    {
+        _feedback = null;
+    }
+
+    private async Task HandleImportFileAsync(InputFileChangeEventArgs args)
+    {
+        if (_isBusy || _disposed)
+        {
+            return;
+        }
+
+        _isBusy = true;
+        _isImporting = true;
+        _feedback = null;
+
+        try
+        {
+            var file = args.File;
+            if (file is null)
+            {
+                SetErrorFeedback(
+                    "Settings file import rejected",
+                    $"No settings file was selected. {UnchangedDraftSentence}",
+                    [new SettingsFileError(string.Empty, PortableSettingsErrorCodes.Required, "Select a portable settings JSON file.")]);
+                return;
+            }
+
+            var displayName = FormatDisplayFileName(file.Name);
+            if (file.Size > PortableSettingsConstants.MaxFileSizeBytes)
+            {
+                SetErrorFeedback(
+                    "Settings file import rejected",
+                    $"'{displayName}' is {FormatBytes(file.Size)} bytes, which exceeds the 1 MiB ({FormatBytes(PortableSettingsConstants.MaxFileSizeBytes)} bytes) limit. {UnchangedDraftSentence}",
+                    [
+                        new SettingsFileError(
+                            string.Empty,
+                            PortableSettingsErrorCodes.PayloadTooLarge,
+                            $"Settings file must not exceed {PortableSettingsConstants.MaxFileSizeBytes} bytes.")
+                    ]);
+                return;
+            }
+
+            var draft = Draft;
+            var inputRevision = draft.InputRevision;
+            await using var stream = file.OpenReadStream(
+                maxAllowedSize: PortableSettingsConstants.MaxFileSizeBytes + 1,
+                cancellationToken: _lifetimeCts.Token);
+            var result = await Serializer.ImportAsync(stream, draft.ServerLimits, _lifetimeCts.Token);
+
+            if (!result.IsSuccess || result.Value is null)
+            {
+                SetErrorFeedback(
+                    "Settings file import rejected",
+                    $"'{displayName}' failed portable settings validation. {UnchangedDraftSentence}",
+                    result.Errors);
+                return;
+            }
+
+            if (!ReferenceEquals(Draft, draft) || draft.InputRevision != inputRevision)
+            {
+                SetErrorFeedback(
+                    "Settings file import not applied",
+                    $"The draft changed while the file was being imported. Import again to replace the current draft. {UnchangedDraftSentence}",
+                    []);
+                return;
+            }
+
+            var imported = result.Value;
+            draft.ApplyValidated(imported.Settings, imported.RequestedLimits);
+            _snapshot = draft.Current;
+
+            _feedback = new FileFeedback(
+                CarbonInlineNotification.CarbonNotificationKind.Success,
+                "imported",
+                "Settings file imported",
+                $"Imported '{displayName}' ({FormatBytes(file.Size)} bytes) into the active in-memory draft.",
+                []);
+        }
+        catch (OperationCanceledException) when (_disposed || _lifetimeCts.IsCancellationRequested)
+        {
+        }
+        catch (OperationCanceledException)
+        {
+            SetErrorFeedback(
+                "Settings file import cancelled",
+                $"The file import was cancelled before completion. {UnchangedDraftSentence}",
+                [new SettingsFileError(string.Empty, "import_cancelled", "File import was cancelled.")]);
+        }
+        catch (JSDisconnectedException) when (_disposed)
+        {
+        }
+        catch (IOException ex)
+        {
+            var isSizeLimit = ex.Message.Contains("exceeds the maximum", StringComparison.OrdinalIgnoreCase);
+            var code = isSizeLimit
+                ? PortableSettingsErrorCodes.PayloadTooLarge
+                : "file_read_error";
+            var message = isSizeLimit
+                ? $"Settings file must not exceed {PortableSettingsConstants.MaxFileSizeBytes} bytes."
+                : $"Could not read the selected file: {ex.Message}";
+            SetErrorFeedback(
+                "Settings file import rejected",
+                $"Could not import the selected settings file. {UnchangedDraftSentence}",
+                [new SettingsFileError(string.Empty, code, message)]);
+        }
+        catch (JSException ex)
+        {
+            SetErrorFeedback(
+                "Settings file import failed",
+                $"Browser file streaming failed. {UnchangedDraftSentence}",
+                [new SettingsFileError(string.Empty, "file_read_error", ex.Message)]);
+        }
+        finally
+        {
+            _isBusy = false;
+            _isImporting = false;
+            _inputResetKey++;
+            _restoreFocusElementId = ImportInputId;
+            if (!_disposed)
+            {
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task HandleExportAsync()
+    {
+        if (_isBusy || _disposed)
+        {
+            return;
+        }
+
+        _snapshot = Draft.Current;
+        if (!_snapshot.IsValid || _snapshot.ValidatedDraft is not { } valid)
+        {
+            SetErrorFeedback(
+                "Settings file export unavailable",
+                "Fix all validation errors and complete required fields before exporting settings.",
+                []);
+            return;
+        }
+
+        _isBusy = true;
+        _isExporting = true;
+        _feedback = null;
+
+        try
+        {
+            var snapshot = new PortableSettingsSnapshot(valid.Settings, valid.RequestedLimits);
+            var exportResult = Serializer.Export(snapshot, Draft.ServerLimits);
+            if (!exportResult.IsSuccess || exportResult.Value is null)
+            {
+                SetErrorFeedback(
+                    "Settings file export rejected",
+                    "The current settings draft could not be exported in canonical portable JSON format.",
+                    exportResult.Errors);
+                return;
+            }
+
+            var module = await EnsureDownloadModuleAsync();
+            var fileName = string.IsNullOrWhiteSpace(ExportFileName) ? DefaultExportFileName : ExportFileName;
+            await module.InvokeVoidAsync(
+                "downloadBytes",
+                _lifetimeCts.Token,
+                fileName,
+                "application/json",
+                exportResult.Value);
+
+            _feedback = new FileFeedback(
+                CarbonInlineNotification.CarbonNotificationKind.Success,
+                "exported",
+                "Settings export prepared",
+                $"Prepared canonical settings JSON download ({fileName}, {FormatBytes(exportResult.Value.Length)} bytes).",
+                []);
+        }
+        catch (OperationCanceledException) when (_disposed || _lifetimeCts.IsCancellationRequested)
+        {
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (JSException ex)
+        {
+            SetErrorFeedback(
+                "Settings file export failed",
+                "Could not start the browser download. No file download was confirmed.",
+                [new SettingsFileError(string.Empty, "export_failed", ex.Message)]);
+        }
+        catch (InvalidOperationException ex)
+        {
+            SetErrorFeedback(
+                "Settings file export failed",
+                "Could not start the browser download. No file download was confirmed.",
+                [new SettingsFileError(string.Empty, "export_failed", ex.Message)]);
+        }
+        finally
+        {
+            _isBusy = false;
+            _isExporting = false;
+            _restoreFocusElementId = ExportButtonId;
+            if (!_disposed)
+            {
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task<IJSObjectReference> EnsureDownloadModuleAsync()
+    {
+        if (_downloadModule is not null)
+        {
+            return _downloadModule;
+        }
+
+        _downloadModule = await JSRuntime.InvokeAsync<IJSObjectReference>(
+            "import",
+            _lifetimeCts.Token,
+            ExportModulePath);
+        return _downloadModule;
+    }
+
+    private void SetErrorFeedback(
+        string title,
+        string message,
+        IReadOnlyList<SettingsFileError> errors)
+    {
+        _feedback = new FileFeedback(
+            CarbonInlineNotification.CarbonNotificationKind.Error,
+            "error",
+            title,
+            message,
+            errors);
+    }
+
+    private string BuildImportLabelCssClass()
+    {
+        return _isBusy
+            ? "cds--btn cds--btn--tertiary cds--btn--md cds--layout--size-md saveit-settings-file-label saveit-settings-file-label--disabled"
+            : "cds--btn cds--btn--tertiary cds--btn--md cds--layout--size-md saveit-settings-file-label";
+    }
+
+    private static string FormatErrorField(string field)
+    {
+        return string.IsNullOrEmpty(field) ? "(file)" : field;
+    }
+
+    private static string FormatBytes(long byteCount)
+    {
+        return byteCount.ToString("N0", CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatDisplayFileName(string? rawName)
+    {
+        if (string.IsNullOrWhiteSpace(rawName))
+        {
+            return "settings.json";
+        }
+
+        var trimmed = rawName.Trim();
+        if (trimmed.Length <= MaxDisplayFileNameLength)
+        {
+            return trimmed;
+        }
+
+        var prefixLength = MaxDisplayFileNameLength - 3;
+        if (prefixLength > 0 && char.IsHighSurrogate(trimmed[prefixLength - 1]))
+        {
+            prefixLength--;
+        }
+
+        return string.Concat(trimmed.AsSpan(0, prefixLength), "...");
+    }
+
+    private async Task RestoreFocusAsync(string elementId)
+    {
+        try
+        {
+            var module = await EnsureDownloadModuleAsync();
+            await module.InvokeVoidAsync("restoreFocusIfLost", _lifetimeCts.Token, elementId);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+        }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (JSException ex)
+        {
+            Logger.LogWarning(ex, "Could not restore keyboard focus to {ElementId}.", elementId);
+        }
+    }
+
+    private sealed record FileFeedback(
+        CarbonInlineNotification.CarbonNotificationKind Kind,
+        string StatusKey,
+        string Title,
+        string Message,
+        IReadOnlyList<SettingsFileError> Errors);
+}
