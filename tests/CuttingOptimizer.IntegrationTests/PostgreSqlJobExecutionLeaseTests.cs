@@ -396,6 +396,78 @@ public sealed class PostgreSqlJobExecutionLeaseTests
     }
 
     [Fact]
+    public async Task CommitComputationStartAsync_rolls_back_retry_when_lease_expires_during_usage_row_lock_wait()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var t0 = new DateTime(2026, 12, 23, 10, 49, 0, DateTimeKind.Utc);
+        var firstAttemptId = Guid.NewGuid();
+        var retrySeed = PersistedJobSeedBuilder.CreateRetryPendingJob(t0, priorAttemptStarted: true, attemptId: firstAttemptId);
+        var originalStartUtc = retrySeed.Job.InitialStartCommittedAtUtc!.Value;
+        await using (var ctx = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await retrySeed.SaveAsync(ctx);
+        }
+
+        var claimClock = new ControlledTimeProvider(new DateTimeOffset(t0.AddSeconds(10), TimeSpan.Zero));
+        var claimPort = new PostgreSqlJobExecutionLeasePort(db.DataSource, claimClock);
+        var secondAttemptId = Guid.NewGuid();
+        var claim = await claimPort.TryClaimNextAsync(new ClaimAttemptCommand(secondAttemptId, claimClock.GetUtcNow().UtcDateTime));
+        Assert.True(claim.IsClaimed);
+
+        var expiry = claim.Lease!.LeaseExpiresAtUtc;
+        var startClock = new ControlledTimeProvider(new DateTimeOffset(expiry.AddSeconds(-1), TimeSpan.Zero));
+        var startPort = new PostgreSqlJobExecutionLeasePort(db.DataSource, startClock);
+
+        await using (var usageLockScope = await db.BeginTransactionScopeAsync())
+        {
+            await ExecAsync(
+                usageLockScope.Connection,
+                usageLockScope.Transaction,
+                "SELECT job_id FROM public.job_usage_records WHERE job_id = @jobId FOR UPDATE;",
+                ("jobId", retrySeed.Job.JobId));
+
+            var startTask = startPort.CommitComputationStartAsync(
+                new CommitStartCommand(
+                    retrySeed.Job.JobId,
+                    secondAttemptId,
+                    claim.Lease.FenceToken,
+                    "BoundedLocalSearch1D",
+                    "2.0.0",
+                    startClock.GetUtcNow().UtcDateTime));
+
+            await WaitForLockWaitAsync(db, "UPDATE public.job_usage_records", "transactionid");
+            Assert.False(startTask.IsCompleted);
+
+            startClock.Advance(TimeSpan.FromSeconds(2));
+            await usageLockScope.RollbackAsync();
+
+            var result = await startTask.WaitAsync(WaitTimeout);
+            Assert.Equal(CommitStartOutcome.FenceOrLeaseInvalid, result.Outcome);
+            Assert.Equal(originalStartUtc, result.InitialStartCommittedAtUtc);
+            Assert.Null(result.BlockingInterruption);
+        }
+
+        await using var verifyCtx = PersistedJobSeedBuilder.CreateDbContext(db);
+        var job = await verifyCtx.Jobs.AsNoTracking().SingleAsync(j => j.JobId == retrySeed.Job.JobId);
+        Assert.Equal(JobStatus.Queued, job.Status);
+        Assert.Equal(originalStartUtc, job.InitialStartCommittedAtUtc);
+        Assert.Equal(PersistedJobSeedBuilder.DefaultAlgorithmVersion, job.AlgorithmVersion);
+
+        var attempt2 = await verifyCtx.JobAttempts.AsNoTracking().SingleAsync(a => a.JobId == retrySeed.Job.JobId && a.AttemptId == secondAttemptId);
+        Assert.Equal(AttemptStatus.Claimed, attempt2.Status);
+        Assert.Equal(SolverExecutionEvidence.NotStarted, attempt2.ExecutionEvidence);
+        Assert.Null(attempt2.StartedAtUtc);
+
+        var usage = await verifyCtx.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == retrySeed.Job.JobId);
+        Assert.Equal(firstAttemptId, usage.EligibilityAttemptId);
+        Assert.Equal(originalStartUtc, usage.EligibleRecordedAtUtc);
+        Assert.Equal(JobStatus.Queued, usage.Status);
+        Assert.Equal(PersistedJobSeedBuilder.DefaultAlgorithmVersion, usage.AlgorithmVersion);
+    }
+
+    [Fact]
     public async Task Duplicate_attempt_id_on_same_job_fails_with_23505_and_rolls_back_while_cross_job_reuse_succeeds_ta039()
     {
         await using var db = await _fixture.CreateDatabaseAsync();

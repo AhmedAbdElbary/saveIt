@@ -372,6 +372,13 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
             RequireSingleRowUpdated(updatedRows, "renew lease");
         }
 
+        var preCommitUtcNow = ComputeEffectiveUtcNow(command.UtcNow, entryTimestamp);
+        if (!HasLiveLeaseOwnership(row.ActiveAttemptId, row.FenceToken, row.LeaseExpiresAtUtc, command.AttemptId, command.FenceToken, preCommitUtcNow))
+        {
+            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            return new LeaseRenewalResult(LeaseRenewalOutcome.FenceMismatchOrNotFound, null, row.PendingInterruption);
+        }
+
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
         return new LeaseRenewalResult(LeaseRenewalOutcome.Renewed, newLeaseExpiresAtUtc, row.PendingInterruption);
@@ -528,6 +535,14 @@ public sealed class PostgreSqlJobExecutionLeasePort : IJobExecutionLeasePort
 
             var updatedUsageRows = await updateUsageCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             RequireSingleRowUpdated(updatedUsageRows, "update usage record on retry start");
+        }
+
+        // Re-evaluate elapsed time after usage persistence so a wait on a locked usage row cannot commit after lease expiry.
+        var preCommitUtcNow = ComputeEffectiveUtcNow(command.UtcNow, entryTimestamp);
+        if (!HasLiveLeaseOwnership(jobRow.ActiveAttemptId, jobRow.FenceToken, jobRow.LeaseExpiresAtUtc, command.AttemptId, command.FenceToken, preCommitUtcNow))
+        {
+            await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            return new CommitStartResult(CommitStartOutcome.FenceOrLeaseInvalid, jobRow.InitialStartCommittedAtUtc, null);
         }
 
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
