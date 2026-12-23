@@ -20,9 +20,9 @@ export function downloadBytes(fileName, contentType, bytes) {
     }
 }
 
-export function restoreFocusIfLost(element) {
+export function restoreFocusIfLost(elementId) {
     const active = document.activeElement;
-    if (element && (!active || active === document.body)) {
-        element.focus({ preventScroll: true });
+    if (!active || active === document.body) {
+        document.getElementById(elementId)?.focus({ preventScroll: true });
     }
 }

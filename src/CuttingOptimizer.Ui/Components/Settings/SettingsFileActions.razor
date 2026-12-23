@@ -10,22 +10,21 @@
 
 <div class="saveit-settings-file-control"
      data-file-busy="@(_isBusy ? "true" : "false")">
-    <InputFile id="settings-import-file"
+    <InputFile id="@ImportInputId"
                @key="_inputResetKey"
-               @ref="_importInput"
                class="cds--visually-hidden"
                accept=".json,application/json"
                disabled="@_isBusy"
                aria-describedby="settings-file-helper"
                OnChange="HandleImportFileAsync" />
-    <label for="settings-import-file"
+    <label for="@ImportInputId"
            class="@BuildImportLabelCssClass()"
            aria-disabled="@(_isBusy ? "true" : null)">
         @(_isImporting ? "Importing..." : "Import settings")
     </label>
 </div>
 
-<CarbonButton id="settings-export-button"
+<CarbonButton id="@ExportButtonId"
               Kind="CarbonButton.CarbonButtonKind.Tertiary"
               Type="button"
               Disabled="@IsExportDisabled"
@@ -69,6 +68,8 @@
 @code {
     public const string DefaultExportFileName = "cutting-optimizer-settings.json";
 
+    private const string ImportInputId = "settings-import-file";
+    private const string ExportButtonId = "settings-export-button";
     private const int MaxDisplayFileNameLength = 120;
     private const string ExportModulePath = "./_content/CuttingOptimizer.Ui/Components/Settings/SettingsFileActions.razor.js";
     private const string UnchangedDraftSentence = "The active settings draft was not changed.";
@@ -77,13 +78,12 @@
     private SettingsDraftController? _subscribedDraft;
     private SettingsDraftSnapshot _snapshot = null!;
     private IJSObjectReference? _downloadModule;
-    private InputFile? _importInput;
     private FileFeedback? _feedback;
+    private string? _restoreFocusElementId;
     private int _inputResetKey;
     private bool _isBusy;
     private bool _isImporting;
     private bool _isExporting;
-    private bool _restoreImportFocus;
     private bool _disposed;
 
     [Parameter, EditorRequired]
@@ -157,13 +157,13 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!_restoreImportFocus || _disposed)
+        if (_restoreFocusElementId is not { } elementId || _disposed)
         {
             return;
         }
 
-        _restoreImportFocus = false;
-        await RestoreImportFocusAsync();
+        _restoreFocusElementId = null;
+        await RestoreFocusAsync(elementId);
     }
 
     private void UnsubscribeDraft()
@@ -302,7 +302,7 @@
             _isBusy = false;
             _isImporting = false;
             _inputResetKey++;
-            _restoreImportFocus = true;
+            _restoreFocusElementId = ImportInputId;
             if (!_disposed)
             {
                 StateHasChanged();
@@ -384,6 +384,7 @@
         {
             _isBusy = false;
             _isExporting = false;
+            _restoreFocusElementId = ExportButtonId;
             if (!_disposed)
             {
                 StateHasChanged();
@@ -457,17 +458,12 @@
         return string.Concat(trimmed.AsSpan(0, prefixLength), "...");
     }
 
-    private async Task RestoreImportFocusAsync()
+    private async Task RestoreFocusAsync(string elementId)
     {
-        if (_importInput?.Element is not { } inputElement)
-        {
-            return;
-        }
-
         try
         {
             var module = await EnsureDownloadModuleAsync();
-            await module.InvokeVoidAsync("restoreFocusIfLost", _lifetimeCts.Token, inputElement);
+            await module.InvokeVoidAsync("restoreFocusIfLost", _lifetimeCts.Token, elementId);
         }
         catch (OperationCanceledException) when (_disposed)
         {
@@ -480,7 +476,7 @@
         }
         catch (JSException ex)
         {
-            Logger.LogWarning(ex, "Could not restore keyboard focus to the settings file input.");
+            Logger.LogWarning(ex, "Could not restore keyboard focus to {ElementId}.", elementId);
         }
     }
 

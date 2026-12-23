@@ -405,13 +405,49 @@ public sealed class SettingsFileActionsBrowserTests : IClassFixture<KestrelWebHo
         await UploadBytesAsync(page, "focus.json", payload);
         await WaitForFileStatusAsync(page, expectedStatus);
 
-        // A later server round trip proves the pending focus call has already run.
-        var root = page.Locator(".saveit-settings-root");
-        var revision = await root.GetAttributeAsync("data-input-revision");
-        await page.Keyboard.PressAsync("End");
-        await page.Keyboard.TypeAsync("0");
-        await Assertions.Expect(root).Not.ToHaveAttributeAsync("data-input-revision", revision!);
-        await ExpectFocusedAsync(page, "settings-stock-length");
+        await AssertStockLengthKeepsFocusAsync(page);
+
+        tracker.AssertClean();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Export_restores_lost_focus_without_overriding_a_deliberate_focus_move(bool moveFocus)
+    {
+        await using var context = await _fixture.Browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+        var tracker = AttachTracking(page, _fixture.WebBaseUrl);
+        var releaseModule = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await page.RouteAsync("**/SettingsFileActions*.razor.js", async route =>
+        {
+            await releaseModule.Task;
+            await route.ContinueAsync();
+        });
+
+        await OpenSettingsPageAsync(page);
+        await PopulateActiveValidCmDraftAsync(page);
+
+        await page.Locator("#settings-export-button").FocusAsync();
+        await page.Keyboard.PressAsync("Enter");
+        await Assertions.Expect(page.Locator("#settings-export-button")).ToBeDisabledAsync();
+        await page.WaitForFunctionAsync("() => document.activeElement === document.body");
+        if (moveFocus)
+        {
+            await page.Locator("#settings-stock-length").FocusAsync();
+        }
+
+        releaseModule.SetResult();
+        await WaitForFileStatusAsync(page, "exported");
+
+        if (moveFocus)
+        {
+            await AssertStockLengthKeepsFocusAsync(page);
+        }
+        else
+        {
+            await ExpectFocusedAsync(page, "settings-export-button");
+        }
 
         tracker.AssertClean();
     }
@@ -527,6 +563,17 @@ public sealed class SettingsFileActionsBrowserTests : IClassFixture<KestrelWebHo
     private static async Task ExpectFocusedAsync(IPage page, string elementId)
     {
         await Assertions.Expect(page.Locator($"#{elementId}")).ToBeFocusedAsync();
+    }
+
+    private static async Task AssertStockLengthKeepsFocusAsync(IPage page)
+    {
+        // A later server round trip proves the pending focus call has already run.
+        var root = page.Locator(".saveit-settings-root");
+        var revision = await root.GetAttributeAsync("data-input-revision");
+        await page.Keyboard.PressAsync("End");
+        await page.Keyboard.TypeAsync("0");
+        await Assertions.Expect(root).Not.ToHaveAttributeAsync("data-input-revision", revision!);
+        await ExpectFocusedAsync(page, "settings-stock-length");
     }
 
     private static async Task AssertNoAxeViolationsAsync(IPage page, string contextLabel)
