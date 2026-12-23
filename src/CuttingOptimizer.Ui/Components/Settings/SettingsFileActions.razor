@@ -211,10 +211,12 @@
                 return;
             }
 
+            var draft = Draft;
+            var inputRevision = draft.InputRevision;
             await using var stream = file.OpenReadStream(
                 maxAllowedSize: PortableSettingsConstants.MaxFileSizeBytes + 1,
                 cancellationToken: _lifetimeCts.Token);
-            var result = await Serializer.ImportAsync(stream, Draft.ServerLimits, _lifetimeCts.Token);
+            var result = await Serializer.ImportAsync(stream, draft.ServerLimits, _lifetimeCts.Token);
 
             if (!result.IsSuccess || result.Value is null)
             {
@@ -225,9 +227,18 @@
                 return;
             }
 
+            if (!ReferenceEquals(Draft, draft) || draft.InputRevision != inputRevision)
+            {
+                SetErrorFeedback(
+                    "Settings file import not applied",
+                    $"The draft changed while the file was being imported. Import again to replace the current draft. {UnchangedDraftSentence}",
+                    []);
+                return;
+            }
+
             var imported = result.Value;
-            Draft.ApplyValidated(imported.Settings, imported.RequestedLimits);
-            _snapshot = Draft.Current;
+            draft.ApplyValidated(imported.Settings, imported.RequestedLimits);
+            _snapshot = draft.Current;
 
             _feedback = new FileFeedback(
                 CarbonInlineNotification.CarbonNotificationKind.Success,
