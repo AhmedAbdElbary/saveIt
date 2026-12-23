@@ -278,6 +278,118 @@ public class SettingsDraftControllerTests
     }
 
     [Fact]
+    public void Switching_unit_through_blank_or_invalid_preserves_source_unit_for_lossless_conversion()
+    {
+        var controller = CreateValidController(
+            unit: "mm",
+            stockLength: "100",
+            bladeWidth: "3",
+            minReusableRemnant: "10",
+            startTrim: "5",
+            endTrim: "2.5");
+
+        var originalStock = controller.ValidatedDraft!.Settings.StockLength.InternalValue;
+        var originalBlade = controller.ValidatedDraft!.Settings.BladeWidth.InternalValue;
+        var originalRemnant = controller.ValidatedDraft!.Settings.MinimumReusableLength.InternalValue;
+        var originalStart = controller.ValidatedDraft!.Settings.StartTrim.InternalValue;
+        var originalEnd = controller.ValidatedDraft!.Settings.EndTrim.InternalValue;
+
+        var cleared = controller.SetUnit(string.Empty);
+        Assert.False(cleared.IsValid);
+        Assert.Equal("100", cleared.Values.StockLength);
+
+        var switchedToCm = controller.SetUnit("cm");
+        Assert.True(switchedToCm.IsValid);
+        Assert.Equal("10", switchedToCm.Values.StockLength);
+        Assert.Equal("0.3", switchedToCm.Values.BladeWidth);
+        Assert.Equal("1", switchedToCm.Values.MinReusableRemnant);
+        Assert.Equal("0.5", switchedToCm.Values.StartTrim);
+        Assert.Equal("0.25", switchedToCm.Values.EndTrim);
+        Assert.Equal(originalStock, switchedToCm.ValidatedDraft!.Settings.StockLength.InternalValue);
+        Assert.Equal(originalBlade, switchedToCm.ValidatedDraft!.Settings.BladeWidth.InternalValue);
+        Assert.Equal(originalRemnant, switchedToCm.ValidatedDraft!.Settings.MinimumReusableLength.InternalValue);
+        Assert.Equal(originalStart, switchedToCm.ValidatedDraft!.Settings.StartTrim.InternalValue);
+        Assert.Equal(originalEnd, switchedToCm.ValidatedDraft!.Settings.EndTrim.InternalValue);
+
+        // Also holds across an invalid unit value.
+        controller.SetUnit("in");
+        var switchedToM = controller.SetUnit("m");
+        Assert.True(switchedToM.IsValid);
+        Assert.Equal("0.1", switchedToM.Values.StockLength);
+        Assert.Equal("0.003", switchedToM.Values.BladeWidth);
+        Assert.Equal(originalStock, switchedToM.ValidatedDraft!.Settings.StockLength.InternalValue);
+
+        // Returning to the same unit through blank preserves raw trailing-zero text verbatim.
+        controller.SetStockLength("0.10");
+        controller.SetUnit(string.Empty);
+        var returnedToM = controller.SetUnit("m");
+        Assert.True(returnedToM.IsValid);
+        Assert.Equal("0.10", returnedToM.Values.StockLength);
+        Assert.Equal(originalStock, returnedToM.ValidatedDraft!.Settings.StockLength.InternalValue);
+    }
+
+    [Fact]
+    public void Editing_length_while_unit_is_blank_does_not_apply_stale_source_unit()
+    {
+        var controller = CreateValidController(
+            unit: "mm",
+            stockLength: "100",
+            bladeWidth: "3",
+            minReusableRemnant: "10",
+            startTrim: "5",
+            endTrim: "2.5");
+
+        controller.SetUnit(string.Empty);
+        controller.SetStockLength("50");
+
+        var switchedToCm = controller.SetUnit("cm");
+        Assert.True(switchedToCm.IsValid);
+        // Edited while unit was blank -> interpreted in the newly selected unit (cm).
+        Assert.Equal("50", switchedToCm.Values.StockLength);
+        Assert.Equal(50 * 16_000L, switchedToCm.ValidatedDraft!.Settings.StockLength.InternalValue);
+        // Untouched fields still remembered mm -> converted losslessly to cm.
+        Assert.Equal("0.3", switchedToCm.Values.BladeWidth);
+        Assert.Equal("1", switchedToCm.Values.MinReusableRemnant);
+        Assert.Equal("0.5", switchedToCm.Values.StartTrim);
+        Assert.Equal("0.25", switchedToCm.Values.EndTrim);
+    }
+
+    [Fact]
+    public void Reset_and_apply_draft_clear_previous_source_unit_tracking()
+    {
+        var controller = CreateValidController(unit: "mm", stockLength: "100");
+        controller.Reset();
+
+        // After Reset, entering values under cm must not inherit pre-reset mm.
+        controller.SetStockLength("100");
+        controller.SetBladeWidth("3");
+        controller.SetKerfAccountingMode(nameof(KerfAccountingMode.ActualCut));
+        controller.SetMinReusableRemnant("10");
+        var afterResetCm = controller.SetUnit("cm");
+        Assert.True(afterResetCm.IsValid);
+        Assert.Equal("100", afterResetCm.Values.StockLength);
+        Assert.Equal(100 * 16_000L, afterResetCm.ValidatedDraft!.Settings.StockLength.InternalValue);
+
+        // ApplyDraft with blank unit must not inherit prior cm source unit either.
+        controller.ApplyDraft(new SettingsDraftInput
+        {
+            Unit = string.Empty,
+            StockLength = "25",
+            BladeWidth = "1",
+            KerfAccountingMode = nameof(KerfAccountingMode.ActualCut),
+            ActualCutBoundaryPolicy = nameof(ActualCutBoundaryPolicy.RequireFullKerf),
+            StartTrim = "0",
+            EndTrim = "0",
+            MinReusableRemnant = "2",
+            Objective = nameof(OptimizationObjective.BarsThenWaste)
+        });
+        var afterApplyM = controller.SetUnit("m");
+        Assert.True(afterApplyM.IsValid);
+        Assert.Equal("25", afterApplyM.Values.StockLength);
+        Assert.Equal(25 * 1_600_000L, afterApplyM.ValidatedDraft!.Settings.StockLength.InternalValue);
+    }
+
+    [Fact]
     public void Requested_limits_validate_strictly_against_server_ceilings_without_clamping()
     {
         var serverLimits = new ServerLimits(

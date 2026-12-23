@@ -21,6 +21,11 @@ public sealed partial class SettingsDraftController
     private PreviewSettingKey? _activeSetting;
     private long _inputRevision;
     private SettingsDraftSnapshot _current;
+    private LengthUnit? _stockLengthUnit;
+    private LengthUnit? _bladeWidthUnit;
+    private LengthUnit? _minReusableRemnantUnit;
+    private LengthUnit? _startTrimUnit;
+    private LengthUnit? _endTrimUnit;
 
     /// <summary>Initializes a new draft controller bounded by the supplied immutable server ceilings.</summary>
     public SettingsDraftController(ServerLimits? serverLimits = null)
@@ -98,19 +103,25 @@ public sealed partial class SettingsDraftController
             return _current;
         }
 
-        var previousUnit = TryParseUnit(_values.Unit);
         var nextUnit = TryParseUnit(nextRaw);
+        if (nextUnit is null)
+        {
+            // Preserve per-field source units when unit is cleared or invalid so a subsequent
+            // valid unit selection still converts untouched length values losslessly.
+            return CommitValues(_values with { Unit = nextRaw });
+        }
 
         var nextValues = _values with
         {
             Unit = nextRaw,
-            StockLength = ConvertLengthIfPossible(_values.StockLength, previousUnit, nextUnit, allowZero: false),
-            BladeWidth = ConvertLengthIfPossible(_values.BladeWidth, previousUnit, nextUnit, allowZero: true),
-            MinReusableRemnant = ConvertLengthIfPossible(_values.MinReusableRemnant, previousUnit, nextUnit, allowZero: true),
-            StartTrim = ConvertLengthIfPossible(_values.StartTrim, previousUnit, nextUnit, allowZero: true),
-            EndTrim = ConvertLengthIfPossible(_values.EndTrim, previousUnit, nextUnit, allowZero: true)
+            StockLength = ConvertLengthIfPossible(_values.StockLength, _stockLengthUnit, nextUnit, allowZero: false),
+            BladeWidth = ConvertLengthIfPossible(_values.BladeWidth, _bladeWidthUnit, nextUnit, allowZero: true),
+            MinReusableRemnant = ConvertLengthIfPossible(_values.MinReusableRemnant, _minReusableRemnantUnit, nextUnit, allowZero: true),
+            StartTrim = ConvertLengthIfPossible(_values.StartTrim, _startTrimUnit, nextUnit, allowZero: true),
+            EndTrim = ConvertLengthIfPossible(_values.EndTrim, _endTrimUnit, nextUnit, allowZero: true)
         };
 
+        SetAllLengthSourceUnits(nextUnit);
         return CommitValues(nextValues);
     }
 
@@ -123,6 +134,7 @@ public sealed partial class SettingsDraftController
             return _current;
         }
 
+        _stockLengthUnit = TryParseUnit(_values.Unit);
         return CommitValues(_values with { StockLength = next });
     }
 
@@ -135,6 +147,7 @@ public sealed partial class SettingsDraftController
             return _current;
         }
 
+        _bladeWidthUnit = TryParseUnit(_values.Unit);
         return CommitValues(_values with { BladeWidth = next });
     }
 
@@ -171,6 +184,7 @@ public sealed partial class SettingsDraftController
             return _current;
         }
 
+        _startTrimUnit = TryParseUnit(_values.Unit);
         return CommitValues(_values with { StartTrim = next });
     }
 
@@ -183,6 +197,7 @@ public sealed partial class SettingsDraftController
             return _current;
         }
 
+        _endTrimUnit = TryParseUnit(_values.Unit);
         return CommitValues(_values with { EndTrim = next });
     }
 
@@ -195,6 +210,7 @@ public sealed partial class SettingsDraftController
             return _current;
         }
 
+        _minReusableRemnantUnit = TryParseUnit(_values.Unit);
         return CommitValues(_values with { MinReusableRemnant = next });
     }
 
@@ -267,6 +283,7 @@ public sealed partial class SettingsDraftController
             RequestedExecutionTime = Normalize(input.RequestedExecutionTime)
         };
 
+        SetAllLengthSourceUnits(TryParseUnit(normalized.Unit));
         return CommitValues(normalized);
     }
 
@@ -284,6 +301,7 @@ public sealed partial class SettingsDraftController
     {
         var activeChanged = _activeSetting is not null;
         _activeSetting = null;
+        SetAllLengthSourceUnits(null);
         var snapshot = CommitValues(SettingsDraftInput.CreateInitial());
         if (activeChanged)
         {
@@ -321,13 +339,22 @@ public sealed partial class SettingsDraftController
         return null;
     }
 
+    private void SetAllLengthSourceUnits(LengthUnit? unit)
+    {
+        _stockLengthUnit = unit;
+        _bladeWidthUnit = unit;
+        _minReusableRemnantUnit = unit;
+        _startTrimUnit = unit;
+        _endTrimUnit = unit;
+    }
+
     private static string ConvertLengthIfPossible(
         string raw,
         LengthUnit? previousUnit,
         LengthUnit? nextUnit,
         bool allowZero)
     {
-        if (raw.Length == 0 || previousUnit is null || nextUnit is null)
+        if (raw.Length == 0 || previousUnit is null || nextUnit is null || previousUnit == nextUnit)
         {
             return raw;
         }

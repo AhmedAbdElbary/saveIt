@@ -96,6 +96,9 @@ public sealed class SettingsFormBrowserTests : IClassFixture<KestrelWebHostFixtu
         await ExpectValueAsync(page, "#settings-stock-length", "1200.5");
         await ExpectValueAsync(page, "#settings-blade-width", "0.000625");
 
+        // Blank unit placeholder option is disabled once a unit has been selected.
+        await ExpectOptionDisabledAsync(page, "#settings-unit option[value='']", disabled: true);
+
         // Pressing Enter does not reload or clear the transient draft.
         await page.Locator("#settings-stock-length").PressAsync("Enter");
         await ExpectValueAsync(page, "#settings-stock-length", "1200.5");
@@ -171,13 +174,16 @@ public sealed class SettingsFormBrowserTests : IClassFixture<KestrelWebHostFixtu
 
         await OpenSettingsPageAsync(page);
 
+        await ExpectOptionDisabledAsync(page, "#settings-unit option[value='']", disabled: false);
         await page.Locator("#settings-unit").SelectOptionAsync("mm");
+        await ExpectOptionDisabledAsync(page, "#settings-unit option[value='']", disabled: true);
         await page.Locator("#settings-stock-length").FillAsync("2400");
         await page.Locator("#settings-start-trim").FillAsync("15");
         await ExpectValueAsync(page, "#settings-stock-length", "2400");
 
         await page.Locator("#settings-reset-button").ClickAsync();
         await ExpectValueAsync(page, "#settings-unit", string.Empty);
+        await ExpectOptionDisabledAsync(page, "#settings-unit option[value='']", disabled: false);
         await ExpectValueAsync(page, "#settings-stock-length", string.Empty);
         await ExpectValueAsync(page, "#settings-start-trim", "0");
         await ExpectAttrAsync(page, ".saveit-settings-root", "data-draft-valid", "false");
@@ -298,6 +304,14 @@ public sealed class SettingsFormBrowserTests : IClassFixture<KestrelWebHostFixtu
         await page.WaitForFunctionAsync(
             "([sel, exp]) => (document.querySelector(sel)?.value ?? '') === exp",
             new[] { selector, expected },
+            new PageWaitForFunctionOptions { Timeout = 5000 });
+    }
+
+    private static async Task ExpectOptionDisabledAsync(IPage page, string selector, bool disabled)
+    {
+        await page.WaitForFunctionAsync(
+            "([sel, exp]) => Boolean(document.querySelector(sel)?.disabled) === exp",
+            new object[] { selector, disabled },
             new PageWaitForFunctionOptions { Timeout = 5000 });
     }
 
