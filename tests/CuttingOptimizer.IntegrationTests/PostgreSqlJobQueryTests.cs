@@ -109,14 +109,14 @@ public sealed class PostgreSqlJobQueryTests
             Assert.Contains("limit", lower, StringComparison.Ordinal);
         }
 
-        // Confirm the cursor query emitted by EF Core runs cleanly through PostgreSQL EXPLAIN
-        // using the descending (created_at_utc, job_id) keyset order without a full sort when index scan is chosen.
+        // Confirm the cursor query emitted by EF Core uses a PostgreSQL row-value comparison
+        // (created_at_utc, job_id) < (...) matching ix_jobs_list_keyset, not an OR predicate.
         var cursorSql = interceptor.CapturedCommands[1];
         Assert.Contains("created_at_utc", cursorSql, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("job_id", cursorSql, StringComparison.OrdinalIgnoreCase);
         Assert.Matches(@"(?i)order\s+by\s+.*created_at_utc\s+desc\s*,\s*.*job_id\s+desc", cursorSql);
-        Assert.Matches(@"(?i)created_at_utc\s*<", cursorSql);
-        Assert.Matches(@"(?i)job_id\s*<", cursorSql);
+        Assert.Matches(@"(?i)\(\s*[^()]*created_at_utc\s*,\s*[^()]*job_id\s*\)\s*<", cursorSql);
+        Assert.DoesNotMatch(@"(?i)\bor\b", cursorSql);
 
         await using var conn = await db.OpenConnectionAsync();
         await using (var setCmd = conn.CreateCommand())
@@ -127,7 +127,7 @@ public sealed class PostgreSqlJobQueryTests
         }
 
         await using var explainCmd = conn.CreateCommand();
-        explainCmd.CommandText = "EXPLAIN SELECT job_id FROM public.jobs WHERE created_at_utc < $1 OR (created_at_utc = $1 AND job_id < $2) ORDER BY created_at_utc DESC, job_id DESC LIMIT 3;";
+        explainCmd.CommandText = "EXPLAIN SELECT job_id FROM public.jobs WHERE (created_at_utc, job_id) < ($1, $2) ORDER BY created_at_utc DESC, job_id DESC LIMIT 3;";
         explainCmd.Parameters.AddWithValue(tTie);
         explainCmd.Parameters.AddWithValue(idTie4);
         var planLines = new List<string>();
@@ -141,6 +141,8 @@ public sealed class PostgreSqlJobQueryTests
 
         var explainText = string.Join('\n', planLines);
         Assert.Contains("ix_jobs_list_keyset", explainText, StringComparison.Ordinal);
+        Assert.Matches(@"(?i)Index Cond:.*created_at_utc.*job_id", explainText);
+        Assert.DoesNotContain("Filter:", explainText, StringComparison.Ordinal);
     }
 
     [Fact]

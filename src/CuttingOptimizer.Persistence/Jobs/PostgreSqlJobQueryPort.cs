@@ -77,8 +77,9 @@ public sealed class PostgreSqlJobQueryPort : IJobQueryPort
             var cursorCreatedAt = query.After.CreatedAtUtc;
             var cursorJobId = query.After.JobId;
             jobs = jobs.Where(job =>
-                job.CreatedAtUtc < cursorCreatedAt
-                || (job.CreatedAtUtc == cursorCreatedAt && job.JobId.CompareTo(cursorJobId) < 0));
+                EF.Functions.LessThan(
+                    ValueTuple.Create(job.CreatedAtUtc, job.JobId),
+                    ValueTuple.Create(cursorCreatedAt, cursorJobId)));
         }
 
         var rows = await jobs
