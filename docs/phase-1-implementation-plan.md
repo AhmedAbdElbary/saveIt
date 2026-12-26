@@ -833,7 +833,7 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
 
 ### P1-33 - Verify the Phase 1 acceptance matrix and handoff
 
-- Depends on: P1-29, P1-30, P1-31, P1-32.
+- Depends on: P1-29, P1-30, P1-31, P1-32, P1-39.
 - Deliverable/scope: evidence-backed requirement-to-ticket/test matrix, accurate
   internal operation/handoff docs and user-confirmed guide synchronization.
 - Chunks: trace every Phase 1 requirement; run documented integrated checks;
@@ -997,7 +997,7 @@ acyclic/readiness validation. The tracker itself is not a work package.
   "P1-30": ["P1-12", "P1-13", "P1-14", "P1-16", "P1-18"],
   "P1-31": ["P1-07", "P1-16", "P1-17", "P1-18", "P1-20", "P1-21", "P1-27", "P1-28"],
   "P1-32": ["P1-10", "P1-16", "P1-17", "P1-22", "P1-27"],
-  "P1-33": ["P1-29", "P1-30", "P1-31", "P1-32"],
+  "P1-33": ["P1-29", "P1-30", "P1-31", "P1-32", "P1-39"],
   "P1-34": ["P1-20", "P1-23"],
   "P1-35": ["P1-08"],
   "P1-36": ["P1-08", "P1-09", "P1-10"],
@@ -1123,8 +1123,8 @@ flowchart LR
     I34 --> I37
     I30 --> I37
 
-    B2 -.-> I86["#86 / P1-39: Close Batch 2 limitations & doc drift (Ready)"]:::ready
-    I86 -.-> I37
+    B2 --> I86["#86 / P1-39: Close Batch 2 limitations & doc drift (Ready)"]:::ready
+    I86 --> I37
     B2 -.-> I63["#63 / P1-38: GitHub Pages WASM (Merged PR #65 & #83)"]:::done
 ```
 
@@ -1171,7 +1171,7 @@ All 37 core Phase 1 work packages and the additive `P1-38` and `P1-39` packages 
 | P1-30 | [#35](https://github.com/AhmedAbdElbary/saveIt/issues/35) | tests | #18, #17, #20, #15, #24 |
 | P1-31 | [#34](https://github.com/AhmedAbdElbary/saveIt/issues/34) | tests | #5, #15, #19, #24, #22, #27, #32, #33 |
 | P1-32 | [#30](https://github.com/AhmedAbdElbary/saveIt/issues/30) | ops | #14, #15, #19, #23, #32 |
-| P1-33 | [#37](https://github.com/AhmedAbdElbary/saveIt/issues/37) | tests | #28, #35, #34, #30 |
+| P1-33 | [#37](https://github.com/AhmedAbdElbary/saveIt/issues/37) | tests | #28, #35, #34, #30, #86 |
 | P1-34 | [#36](https://github.com/AhmedAbdElbary/saveIt/issues/36) | ui | #22, #26 |
 | P1-35 | [#38](https://github.com/AhmedAbdElbary/saveIt/issues/38) | api | #11 |
 | P1-36 | [#39](https://github.com/AhmedAbdElbary/saveIt/issues/39) | db | #11, #12, #14 |
