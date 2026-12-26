@@ -37,6 +37,7 @@ app.UseAntiforgery();
 
 app.MapPreviewEndpoints();
 app.MapJobEndpoints();
+app.MapJobCancellationEndpoints();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();

@@ -714,14 +714,10 @@ public sealed class JobEndpointsIntegrationTests
             AssertProblemEnvelope(await ReadProblemAsync(invalidPage), 400, ApiContractConstants.ErrorCodes.InvalidPageSize);
         }
 
-        // Cancellation route is owned by #24, not #19 (no /cancel route endpoint is mapped).
-        var endpoints = factory.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>().Endpoints;
-        Assert.DoesNotContain(
-            endpoints.OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>(),
-            static endpoint => endpoint.RoutePattern.RawText?.Contains("cancel", StringComparison.OrdinalIgnoreCase) == true);
+        // Cancellation route is exposed by #24 and returns 503 persistence_unavailable when DB is unconfigured.
         using (var cancelResp = await client.PostAsync($"/api/v1/jobs/{someId:D}/cancel", null))
         {
-            Assert.True(cancelResp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed);
+            AssertProblemEnvelope(await ReadProblemAsync(cancelResp), 503, ApiContractConstants.ErrorCodes.PersistenceUnavailable);
         }
     }
 
