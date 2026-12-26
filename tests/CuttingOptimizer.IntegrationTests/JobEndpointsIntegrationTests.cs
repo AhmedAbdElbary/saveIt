@@ -673,6 +673,42 @@ public sealed class JobEndpointsIntegrationTests
             AssertProblemEnvelope(await ReadProblemAsync(invalidPost), 400, ApiContractConstants.ErrorCodes.MissingIdempotencyKey);
         }
 
+        var freshBarInfeasibleJson = BuildValidSubmitJson(
+            stockLength: "100",
+            bladeWidth: "3",
+            kerfMode: "ActualCut",
+            boundaryPolicy: "RequireFullKerf",
+            demandJson: """[{ "lineId": "A", "length": "99", "quantity": 1 }]""");
+        using (var freshBarResp = await client.SendAsync(CreatePostJson("/api/v1/jobs", freshBarInfeasibleJson, "unconfigured-ta015")))
+        {
+            var problem = await ReadProblemAsync(freshBarResp);
+            AssertProblemEnvelope(problem, 400, ApiContractConstants.ErrorCodes.ValidationFailed);
+            Assert.Contains(problem.Errors, static e => e.Field == "demand[0].length" && e.Code == ApiContractConstants.FieldErrorCodes.InfeasibleFreshBar);
+        }
+
+        var overCeilingJson = """
+            {
+              "schemaVersion": 1,
+              "unit": "mm",
+              "material": "Steel",
+              "profile": "Tube",
+              "settings": {
+                "stockLength": "100",
+                "bladeWidth": "3",
+                "kerfAccountingMode": "ActualCut",
+                "minReusableRemnant": "10",
+                "requestedLimits": { "candidateEvaluations": 99999999, "executionTime": "00:00:10" }
+              },
+              "demand": [{ "lineId": "A", "length": "48", "quantity": 1 }]
+            }
+            """;
+        using (var overCeilingResp = await client.SendAsync(CreatePostJson("/api/v1/jobs", overCeilingJson, "unconfigured-ceiling")))
+        {
+            var problem = await ReadProblemAsync(overCeilingResp);
+            AssertProblemEnvelope(problem, 400, ApiContractConstants.ErrorCodes.ValidationFailed);
+            Assert.Contains(problem.Errors, static e => e.Field == "settings.requestedLimits.candidateEvaluations" && e.Code == ApiContractConstants.FieldErrorCodes.LimitExceeded);
+        }
+
         using (var invalidPage = await client.GetAsync("/api/v1/jobs?pageSize=999"))
         {
             AssertProblemEnvelope(await ReadProblemAsync(invalidPage), 400, ApiContractConstants.ErrorCodes.InvalidPageSize);

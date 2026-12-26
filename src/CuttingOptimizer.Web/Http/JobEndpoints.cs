@@ -47,22 +47,20 @@ public static class JobEndpoints
 
         var queryPort = context.RequestServices.GetService<IJobQueryPort>();
         var submissionPort = context.RequestServices.GetService<IJobSubmissionPort>();
-        if (queryPort is null || submissionPort is null)
+        if (queryPort is not null && submissionPort is not null)
         {
-            return ApiProblemDetailsMapper.ToHttpResult(ApiProblemDetailsMapper.CreatePersistenceUnavailable(), context);
-        }
+            var existing = await queryPort.GetByIdempotencyKeyAsync(identity.IdempotencyKey!, context.RequestAborted);
+            if (existing is not null)
+            {
+                var isMatch = string.Equals(existing.RequestFingerprint, identity.Fingerprint!.Value, StringComparison.Ordinal)
+                    && string.Equals(existing.Snapshot.TrustedOwner, boundaryValidation.TrustedOwner.OwnerId, StringComparison.Ordinal);
 
-        var existing = await queryPort.GetByIdempotencyKeyAsync(identity.IdempotencyKey!, context.RequestAborted);
-        if (existing is not null)
-        {
-            var isMatch = string.Equals(existing.RequestFingerprint, identity.Fingerprint!.Value, StringComparison.Ordinal)
-                && string.Equals(existing.Snapshot.TrustedOwner, boundaryValidation.TrustedOwner.OwnerId, StringComparison.Ordinal);
+                var replayResult = isMatch
+                    ? new JobAcceptanceResult(JobAcceptanceOutcome.IdempotentReplay, existing.Snapshot)
+                    : new JobAcceptanceResult(JobAcceptanceOutcome.IdempotencyConflict, null);
 
-            var replayResult = isMatch
-                ? new JobAcceptanceResult(JobAcceptanceOutcome.IdempotentReplay, existing.Snapshot)
-                : new JobAcceptanceResult(JobAcceptanceOutcome.IdempotencyConflict, null);
-
-            return ToSubmissionHttpResult(JobResponseMapper.MapSubmission(replayResult), context);
+                return ToSubmissionHttpResult(JobResponseMapper.MapSubmission(replayResult), context);
+            }
         }
 
         var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
@@ -77,7 +75,8 @@ public static class JobEndpoints
             return ApiProblemDetailsMapper.ToHttpResult(mapped.Error!, context);
         }
 
-        // D2: enforce TA-015 fresh-bar feasibility before invoking IJobSubmissionPort.AcceptAsync.
+        // D2: enforce TA-015 fresh-bar feasibility before invoking IJobSubmissionPort.AcceptAsync
+        // and before returning 503 for unconfigured persistence so invalid requests always yield 400.
         var feasibility = JobSubmissionPreflightValidator.ValidateFreshBarFeasibility(mapped.Command!.Problem);
         if (!feasibility.IsSuccess)
         {
@@ -90,6 +89,11 @@ public static class JobEndpoints
                 fieldErrors);
 
             return ApiProblemDetailsMapper.ToHttpResult(problem, context);
+        }
+
+        if (queryPort is null || submissionPort is null)
+        {
+            return ApiProblemDetailsMapper.ToHttpResult(ApiProblemDetailsMapper.CreatePersistenceUnavailable(), context);
         }
 
         var acceptance = await submissionPort.AcceptAsync(mapped.Command!, context.RequestAborted);
