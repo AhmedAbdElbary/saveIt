@@ -675,7 +675,9 @@ public sealed class CancellationEndpointTests
         await using var db = await _fixture.CreateDatabaseAsync();
         await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
 
-        // Order A: HTTP cancel commits first while start waits on PG row lock -> start blocked, ineligible.
+        // Order A: HTTP cancel holds row lock and pauses inside BEFORE UPDATE on an advisory lock while
+        // CommitComputationStartAsync is genuinely in flight waiting on the row lock -> cancel commits first,
+        // start is blocked, and no usage record / eligibility is committed.
         var clockA = new ControlledTimeProvider(BaseTimeUtc);
         var attemptA = Guid.NewGuid();
         var seedA = PersistedJobSeedBuilder.CreateClaimedUnstartedJob(BaseTimeUtc, attemptId: attemptA);
@@ -686,41 +688,113 @@ public sealed class CancellationEndpointTests
 
         await using (var factoryA = CreateWebFactory(db.ConnectionString, clockA))
         {
+            const long advisoryLockKey = 240_180_001L;
             using var clientA = factoryA.CreateClient();
-            await using var lockerConn = new NpgsqlConnection(db.ConnectionString);
-            await lockerConn.OpenAsync();
-            await using var lockerTx = await lockerConn.BeginTransactionAsync();
+            await using var barrierConn = new NpgsqlConnection(db.ConnectionString);
+            await barrierConn.OpenAsync();
+            var advisoryLockHeld = false;
 
-            await using (var lockCmd = new NpgsqlCommand(
-                "SELECT 1 FROM public.jobs WHERE job_id = @jobId FOR UPDATE;",
-                lockerConn,
-                lockerTx))
+            try
             {
-                lockCmd.Parameters.AddWithValue("jobId", seedA.Job.JobId);
-                await lockCmd.ExecuteScalarAsync();
+                await using (var acquireCmd = new NpgsqlCommand("SELECT pg_advisory_lock(@key);", barrierConn))
+                {
+                    acquireCmd.Parameters.AddWithValue("key", advisoryLockKey);
+                    await acquireCmd.ExecuteScalarAsync();
+                    advisoryLockHeld = true;
+                }
+
+                await using (var installTriggerCmd = new NpgsqlCommand(
+                    $$"""
+                    CREATE OR REPLACE FUNCTION public.pause_cancel_for_test_fn()
+                    RETURNS trigger
+                    LANGUAGE plpgsql
+                    AS $$
+                    BEGIN
+                        IF NEW.job_id = '{{seedA.Job.JobId:D}}'::uuid AND NEW.pending_interruption_kind = 'Cancellation' THEN
+                            PERFORM pg_advisory_lock({{advisoryLockKey}});
+                            PERFORM pg_advisory_unlock({{advisoryLockKey}});
+                        END IF;
+                        RETURN NEW;
+                    END;
+                    $$;
+
+                    DROP TRIGGER IF EXISTS pause_cancel_for_test ON public.jobs;
+                    CREATE TRIGGER pause_cancel_for_test
+                    BEFORE UPDATE ON public.jobs
+                    FOR EACH ROW
+                    EXECUTE FUNCTION public.pause_cancel_for_test_fn();
+                    """,
+                    barrierConn))
+                {
+                    await installTriggerCmd.ExecuteNonQueryAsync();
+                }
+
+                var cancelTask = clientA.PostAsync($"/api/v1/jobs/{seedA.Job.JobId:D}/cancel", null);
+                await WaitForLockWaitEventAsync(
+                    db.ConnectionString,
+                    seedA.Job.JobId,
+                    ["advisory"],
+                    "pending_interruption_kind");
+
+                using var startScope = factoryA.Services.CreateScope();
+                var leasePort = startScope.ServiceProvider.GetRequiredService<IJobExecutionLeasePort>();
+                var startTask = leasePort.CommitComputationStartAsync(new CommitStartCommand(
+                    seedA.Job.JobId,
+                    attemptA,
+                    seedA.Job.FenceToken,
+                    BoundedLocalSearchOptimizer.DefaultAlgorithmName,
+                    BoundedLocalSearchOptimizer.DefaultAlgorithmVersion,
+                    clockA.GetUtcNow().UtcDateTime));
+
+                await WaitForLockWaitEventAsync(
+                    db.ConnectionString,
+                    seedA.Job.JobId,
+                    ["transactionid", "tuple"],
+                    "expanded_piece_count");
+
+                await using (var releaseCmd = new NpgsqlCommand("SELECT pg_advisory_unlock(@key);", barrierConn))
+                {
+                    releaseCmd.Parameters.AddWithValue("key", advisoryLockKey);
+                    await releaseCmd.ExecuteScalarAsync();
+                    advisoryLockHeld = false;
+                }
+
+                using var cancelResp = await cancelTask.WaitAsync(LockWaitTimeout);
+                Assert.Equal(HttpStatusCode.OK, cancelResp.StatusCode);
+                var cancelBody = await ReadJsonAsync<JobCancellationResponse>(cancelResp);
+                Assert.Equal("InterruptionRecordedPending", cancelBody.Outcome);
+                Assert.Equal("Queued", cancelBody.Status);
+
+                var startResult = await startTask.WaitAsync(LockWaitTimeout);
+                Assert.Equal(CommitStartOutcome.BlockedByInterruption, startResult.Outcome);
+                Assert.Null(startResult.InitialStartCommittedAtUtc);
+            }
+            finally
+            {
+                if (advisoryLockHeld)
+                {
+                    await using var unlockCmd = new NpgsqlCommand("SELECT pg_advisory_unlock(@key);", barrierConn);
+                    unlockCmd.Parameters.AddWithValue("key", advisoryLockKey);
+                    await unlockCmd.ExecuteScalarAsync();
+                }
+
+                await using var cleanupCmd = new NpgsqlCommand(
+                    """
+                    DROP TRIGGER IF EXISTS pause_cancel_for_test ON public.jobs;
+                    DROP FUNCTION IF EXISTS public.pause_cancel_for_test_fn();
+                    """,
+                    barrierConn);
+                await cleanupCmd.ExecuteNonQueryAsync();
             }
 
-            var cancelTask = clientA.PostAsync($"/api/v1/jobs/{seedA.Job.JobId:D}/cancel", null);
-            await WaitForBlockedLockQueryAsync(db.ConnectionString, seedA.Job.JobId, "FOR UPDATE");
+            using var usageRespA = await clientA.GetAsync($"/api/v1/jobs/{seedA.Job.JobId:D}/usage");
+            Assert.Equal(HttpStatusCode.OK, usageRespA.StatusCode);
+            var usageA = await ReadJsonAsync<JobUsageAuditResponse>(usageRespA);
+            Assert.False(usageA.IsEligible);
+            Assert.Null(usageA.EligibleRecordedAtUtc);
 
-            // Release row lock so cancel commits first.
-            await lockerTx.CommitAsync();
-            using var cancelResp = await cancelTask.WaitAsync(LockWaitTimeout);
-            var cancelBody = await ReadJsonAsync<JobCancellationResponse>(cancelResp);
-            Assert.Equal("InterruptionRecordedPending", cancelBody.Outcome);
-            Assert.Equal("Queued", cancelBody.Status);
-
-            using var scope = factoryA.Services.CreateScope();
-            var leasePort = scope.ServiceProvider.GetRequiredService<IJobExecutionLeasePort>();
-            var startResult = await leasePort.CommitComputationStartAsync(new CommitStartCommand(
-                seedA.Job.JobId,
-                attemptA,
-                seedA.Job.FenceToken,
-                BoundedLocalSearchOptimizer.DefaultAlgorithmName,
-                BoundedLocalSearchOptimizer.DefaultAlgorithmVersion,
-                clockA.GetUtcNow().UtcDateTime));
-            Assert.Equal(CommitStartOutcome.BlockedByInterruption, startResult.Outcome);
-            Assert.Null(startResult.InitialStartCommittedAtUtc);
+            await using var verifyDbA = PersistedJobSeedBuilder.CreateDbContext(db);
+            Assert.False(await verifyDbA.JobUsageRecords.AsNoTracking().AnyAsync(r => r.JobId == seedA.Job.JobId));
         }
 
         // Order B: start commits while HTTP cancel waits on PG row lock -> cancel sees Running, preserves eligibility.
@@ -939,6 +1013,44 @@ public sealed class CancellationEndpointTests
         }
 
         throw new TimeoutException($"Timed out waiting for blocked PostgreSQL lock query for job '{jobId}' containing '{expectedQueryFragment}'.");
+    }
+
+    private static async Task WaitForLockWaitEventAsync(
+        string connectionString,
+        Guid jobId,
+        string[] allowedWaitEvents,
+        string expectedQueryFragment)
+    {
+        await using var conn = new NpgsqlConnection(connectionString);
+        await conn.OpenAsync();
+        var deadline = DateTime.UtcNow + LockWaitTimeout;
+
+        while (DateTime.UtcNow < deadline)
+        {
+            await using var cmd = new NpgsqlCommand(
+                """
+                SELECT COUNT(*)
+                FROM pg_stat_activity
+                WHERE datname = current_database()
+                  AND pid <> pg_backend_pid()
+                  AND wait_event_type = 'Lock'
+                  AND wait_event = ANY(@waitEvents)
+                  AND query ILIKE '%' || @fragment || '%';
+                """,
+                conn);
+            cmd.Parameters.AddWithValue("waitEvents", allowedWaitEvents);
+            cmd.Parameters.AddWithValue("fragment", expectedQueryFragment);
+            var count = (long)(await cmd.ExecuteScalarAsync())!;
+            if (count > 0)
+            {
+                return;
+            }
+
+            await Task.Delay(25);
+        }
+
+        throw new TimeoutException(
+            $"Timed out waiting for PostgreSQL lock wait event ({string.Join("|", allowedWaitEvents)}) for job '{jobId}' containing '{expectedQueryFragment}'.");
     }
 
     private static async Task<T> ReadJsonAsync<T>(HttpResponseMessage response)
