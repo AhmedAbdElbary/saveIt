@@ -943,9 +943,61 @@ public sealed class JobAttemptExecutorTests
         var result = await executor.ExecuteNextAsync();
 
         Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, result.Outcome);
-        Assert.Equal(["record-timeout", "validate", "finalize:ValidationBudgetExhausted"], events);
+        Assert.Equal(["validate", "record-timeout", "finalize:ValidationBudgetExhausted"], events);
         Assert.Null(finalizationPort.LastFinalizeCommand!.ValidatedPlan);
         Assert.Null(finalizationPort.LastFinalizeCommand.RawSolverTerminationReason);
+    }
+
+    [Fact]
+    public async Task Timed_out_solver_with_invalid_retained_plan_finalizes_failed_without_recording_timeout()
+    {
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var problem = CreateProblem();
+        var lease = CreateLease(problem);
+        var retainedPlan = BuildSimplePlan(problem, SolverTerminationReason.TimedOut);
+        var recordTimeoutCalled = false;
+
+        var leasePort = new FakeLeasePort { ClaimResult = new ClaimAttemptResult(lease) };
+        var finalizationPort = new FakeFinalizationPort
+        {
+            OnRecordTimeout = _ =>
+            {
+                recordTimeoutCalled = true;
+                return Task.FromResult(new InterruptionRecordResult(
+                    InterruptionRecordOutcome.InterruptionRecordedPending,
+                    BuildSnapshot(lease, JobStatus.Running)));
+            },
+            OnFinalize = cmd =>
+            {
+                return Task.FromResult(new FinalizationResult(FinalizationOutcome.Finalized, BuildSnapshot(lease, JobStatus.Failed)));
+            }
+        };
+        var optimizer = new FakeOptimizer
+        {
+            OnOptimize = (_, limits, _) =>
+            {
+                return CreateResult(retainedPlan, SolverTerminationReason.TimedOut, limits.CandidateEvaluations);
+            }
+        };
+
+        var executor = new JobAttemptExecutor(
+            leasePort,
+            finalizationPort,
+            optimizer,
+            clock,
+            (_, _) =>
+            {
+                return CreationResult<CuttingPlan>.Failure([new ValidationError("plan", "Simulated invalid timed-out plan.")]);
+            });
+
+        var result = await executor.ExecuteNextAsync();
+
+        Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, result.Outcome);
+        Assert.False(recordTimeoutCalled);
+        Assert.Equal(1, finalizationPort.FinalizeCallCount);
+        Assert.Null(finalizationPort.LastFinalizeCommand!.ValidatedPlan);
+        Assert.Null(finalizationPort.LastFinalizeCommand.RawSolverTerminationReason);
+        Assert.Equal(JobFailureReason.InvalidCandidatePlan, finalizationPort.LastFinalizeCommand.FailureReason);
     }
 
     [Fact]

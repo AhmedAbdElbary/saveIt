@@ -526,10 +526,20 @@ public sealed class JobAttemptExecutor
         var remainingBudget = JobExecutionPolicy.ValidationFinalizationBudget
             - ClampNonNegative(_timeProvider.GetElapsedTime(finalizationStartTimestamp));
 
-        // Record durable Timeout before plan validation so validation-budget expiry never loses TimedOut status.
-        if (optimizerResult.SolverTerminationReason == SolverTerminationReason.TimedOut
-            && !observedInterruption.HasValue)
+        // Validate BEFORE recording durable Timeout so invalid plans or metadata mismatches commit Failed(InvalidCandidatePlan)
+        // instead of letting a pre-recorded Timeout mask the invalid outcome.
+        var validationOutcome = remainingBudget <= TimeSpan.Zero
+            ? PreCommitValidationOutcome.BudgetExpired()
+            : ValidateOptimizerResultWithinBudget(lease.Problem, optimizerResult, finalizationStartTimestamp);
+
+        var shouldRecordTimeout = optimizerResult.SolverTerminationReason == SolverTerminationReason.TimedOut
+            && !observedInterruption.HasValue
+            && (validationOutcome.IsValid || validationOutcome.IsBudgetExpired);
+
+        if (shouldRecordTimeout)
         {
+            remainingBudget = JobExecutionPolicy.ValidationFinalizationBudget
+                - ClampNonNegative(_timeProvider.GetElapsedTime(finalizationStartTimestamp));
             var timeoutTokenBudget = remainingBudget > TimeSpan.Zero
                 ? remainingBudget
                 : JobExecutionPolicy.ValidationFinalizationBudget;
@@ -574,12 +584,12 @@ public sealed class JobAttemptExecutor
                         lastRenewalError)),
                     Error: ex);
             }
-
-            remainingBudget = JobExecutionPolicy.ValidationFinalizationBudget
-                - ClampNonNegative(_timeProvider.GetElapsedTime(finalizationStartTimestamp));
         }
 
-        if (remainingBudget <= TimeSpan.Zero)
+        remainingBudget = JobExecutionPolicy.ValidationFinalizationBudget
+            - ClampNonNegative(_timeProvider.GetElapsedTime(finalizationStartTimestamp));
+
+        if (validationOutcome.IsBudgetExpired || (validationOutcome.IsValid && remainingBudget <= TimeSpan.Zero))
         {
             return await CommitValidationBudgetExhaustedAsync(
                 lease,
@@ -587,20 +597,10 @@ public sealed class JobAttemptExecutor
                 lastRenewalError).ConfigureAwait(false);
         }
 
-        using var finalizationCts = new CancellationTokenSource(remainingBudget, _timeProvider);
-
-        var validationOutcome = ValidateOptimizerResultWithinBudget(
-            lease.Problem,
-            optimizerResult,
-            finalizationStartTimestamp);
-
-        if (validationOutcome.IsBudgetExpired)
-        {
-            return await CommitValidationBudgetExhaustedAsync(
-                lease,
-                executionDuration,
-                lastRenewalError).ConfigureAwait(false);
-        }
+        var finalizeTokenBudget = remainingBudget > TimeSpan.Zero
+            ? remainingBudget
+            : JobExecutionPolicy.ValidationFinalizationBudget;
+        using var finalizationCts = new CancellationTokenSource(finalizeTokenBudget, _timeProvider);
 
         var command = BuildFinalizeCommand(lease, optimizerResult, validationOutcome, executionDuration);
         return await ExecuteFinalizationCommitAsync(lease, command, finalizationCts.Token, lastRenewalError).ConfigureAwait(false);
