@@ -1,14 +1,23 @@
 using CuttingOptimizer.Application.Configuration;
 using CuttingOptimizer.Infrastructure.Configuration;
+using CuttingOptimizer.Persistence;
 using CuttingOptimizer.Web.Components;
 using CuttingOptimizer.Web.Configuration;
 using CuttingOptimizer.Web.Http;
+using CuttingOptimizer.Web.Workers;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddOptimizationLimits();
 builder.Services.AddApiV1Boundary();
 builder.Services.AddPreviewEvaluation();
 builder.Services.AddSingleton<IPortableSettingsSerializer, PortableSettingsJsonSerializer>();
+
+var connectionString = builder.Configuration.GetConnectionString("CuttingOptimizer");
+if (!string.IsNullOrWhiteSpace(connectionString))
+{
+    builder.Services.AddCuttingOptimizerPersistence(connectionString);
+    builder.Services.AddDurableJobWorker();
+}
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
