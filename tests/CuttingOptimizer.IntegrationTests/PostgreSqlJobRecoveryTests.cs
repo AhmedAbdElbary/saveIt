@@ -659,6 +659,319 @@ public sealed class PostgreSqlJobRecoveryTests
         Assert.Single(await verifyDb.JobUsageRecords.Where(u => u.JobId == seed.Job.JobId).ToListAsync());
     }
 
+    [Fact]
+    public async Task Retry_scheduling_rolls_back_atomically_when_usage_update_fails_and_recovers_after_fault_clears()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var clock = new ControlledTimeProvider(BaseUtc);
+        var seed = PersistedJobSeedBuilder.CreateRunningJob(BaseUtc.AddMinutes(-2));
+        await using (var dbContext = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await seed.SaveAsync(dbContext);
+        }
+
+        await using var dataSource = NpgsqlDataSource.Create(db.ConnectionString);
+        var recoveryPort = new PostgreSqlJobRecoveryPort(dataSource, clock);
+        var (triggerName, functionName) = await InstallUsageUpdateFaultTriggerAsync(dataSource);
+
+        try
+        {
+            await Assert.ThrowsAsync<PostgresException>(() =>
+            {
+                return recoveryPort.ReconcileExpiredLeaseAsync(seed.Job.JobId, BaseUtc);
+            });
+
+            await using var verifyAfterFault = PersistedJobSeedBuilder.CreateDbContext(db);
+            var job = await verifyAfterFault.Jobs.AsNoTracking().SingleAsync(j => j.JobId == seed.Job.JobId);
+            Assert.Equal(JobStatus.Running, job.Status);
+            Assert.Equal(seed.Job.FenceToken, job.FenceToken);
+            Assert.Equal(seed.Job.ActiveAttemptId, job.ActiveAttemptId);
+            Assert.Equal(seed.Job.LeaseExpiresAtUtc, job.LeaseExpiresAtUtc);
+            Assert.Null(job.NextAttemptAtUtc);
+
+            var attempt = await verifyAfterFault.JobAttempts.AsNoTracking().SingleAsync(a => a.JobId == seed.Job.JobId);
+            Assert.Equal(AttemptStatus.Running, attempt.Status);
+            Assert.Null(attempt.ClosedAtUtc);
+            Assert.Equal(SolverExecutionEvidence.Unknown, attempt.ExecutionEvidence);
+            Assert.Null(attempt.FailureDetail);
+
+            var usage = await verifyAfterFault.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == seed.Job.JobId);
+            Assert.Equal(JobStatus.Running, usage.Status);
+            Assert.Null(usage.CompletedAtUtc);
+        }
+        finally
+        {
+            await DropUsageUpdateFaultTriggerAsync(dataSource, triggerName, functionName);
+        }
+
+        var retryResult = await recoveryPort.ReconcileExpiredLeaseAsync(seed.Job.JobId, BaseUtc);
+        Assert.Equal(ExpiredLeaseReconciliationOutcome.RetryScheduled, retryResult.Outcome);
+        Assert.Equal(BaseUtc.Add(JobExecutionPolicy.FirstRetryDelay), retryResult.NextAttemptAtUtc);
+
+        await using var verifyAfterRetry = PersistedJobSeedBuilder.CreateDbContext(db);
+        var recoveredJob = await verifyAfterRetry.Jobs.AsNoTracking().SingleAsync(j => j.JobId == seed.Job.JobId);
+        Assert.Equal(JobStatus.Queued, recoveredJob.Status);
+        Assert.Equal(seed.Job.FenceToken + 1, recoveredJob.FenceToken);
+        Assert.Null(recoveredJob.ActiveAttemptId);
+
+        var recoveredAttempt = await verifyAfterRetry.JobAttempts.AsNoTracking().SingleAsync(a => a.JobId == seed.Job.JobId);
+        Assert.Equal(AttemptStatus.InfrastructureInterrupted, recoveredAttempt.Status);
+        Assert.NotNull(recoveredAttempt.ClosedAtUtc);
+
+        var recoveredUsage = await verifyAfterRetry.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == seed.Job.JobId);
+        Assert.Equal(JobStatus.Queued, recoveredUsage.Status);
+        Assert.Null(recoveredUsage.CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task Retry_exhaustion_rolls_back_atomically_when_usage_update_fails_and_recovers_after_fault_clears()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var clock = new ControlledTimeProvider(BaseUtc);
+        var seed = PersistedJobSeedBuilder.CreateQueuedJob(BaseUtc);
+        await using (var dbContext = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await seed.SaveAsync(dbContext);
+        }
+
+        await using var dataSource = NpgsqlDataSource.Create(db.ConnectionString);
+        var leasePort = new PostgreSqlJobExecutionLeasePort(dataSource, clock);
+        var recoveryPort = new PostgreSqlJobRecoveryPort(dataSource, clock);
+
+        // Advance cleanly to attempt #3 (started and expired) so the next recovery triggers exhaustion.
+        for (var attemptNumber = 1; attemptNumber <= 3; attemptNumber++)
+        {
+            var claim = await leasePort.TryClaimNextAsync(new ClaimAttemptCommand(Guid.NewGuid(), clock.GetUtcNow().UtcDateTime));
+            Assert.True(claim.IsClaimed);
+            Assert.Equal(attemptNumber, claim.Lease!.AttemptNumber);
+
+            if (attemptNumber is 1 or 3)
+            {
+                var start = await leasePort.CommitComputationStartAsync(new CommitStartCommand(
+                    claim.Lease.JobId,
+                    claim.Lease.AttemptId,
+                    claim.Lease.FenceToken,
+                    "Algo",
+                    "1.0.0",
+                    clock.GetUtcNow().UtcDateTime));
+                Assert.Equal(CommitStartOutcome.Started, start.Outcome);
+            }
+
+            clock.Advance(JobExecutionPolicy.LeaseDuration);
+
+            if (attemptNumber == 1)
+            {
+                var r1 = await recoveryPort.ReconcileExpiredLeaseAsync(seed.Job.JobId, clock.GetUtcNow().UtcDateTime);
+                Assert.Equal(ExpiredLeaseReconciliationOutcome.RetryScheduled, r1.Outcome);
+                clock.Advance(JobExecutionPolicy.FirstRetryDelay);
+            }
+            else if (attemptNumber == 2)
+            {
+                var r2 = await recoveryPort.ReconcileExpiredLeaseAsync(seed.Job.JobId, clock.GetUtcNow().UtcDateTime);
+                Assert.Equal(ExpiredLeaseReconciliationOutcome.RetryScheduled, r2.Outcome);
+                clock.Advance(JobExecutionPolicy.SecondRetryDelay);
+            }
+        }
+
+        var faultTime = clock.GetUtcNow().UtcDateTime;
+        long preFaultFence;
+        Guid? preFaultAttemptId;
+        await using (var snapshotDb = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            var preFaultJob = await snapshotDb.Jobs.AsNoTracking().SingleAsync(j => j.JobId == seed.Job.JobId);
+            preFaultFence = preFaultJob.FenceToken;
+            preFaultAttemptId = preFaultJob.ActiveAttemptId;
+        }
+
+        var (triggerName, functionName) = await InstallUsageUpdateFaultTriggerAsync(dataSource);
+        try
+        {
+            await Assert.ThrowsAsync<PostgresException>(() =>
+            {
+                return recoveryPort.ReconcileExpiredLeaseAsync(seed.Job.JobId, faultTime);
+            });
+
+            await using var verifyAfterFault = PersistedJobSeedBuilder.CreateDbContext(db);
+            var job = await verifyAfterFault.Jobs.AsNoTracking().SingleAsync(j => j.JobId == seed.Job.JobId);
+            Assert.Equal(JobStatus.Running, job.Status);
+            Assert.Null(job.CommittedTerminationReason);
+            Assert.Null(job.FailureReason);
+            Assert.Null(job.CompletedAtUtc);
+            Assert.Equal(preFaultFence, job.FenceToken);
+            Assert.Equal(preFaultAttemptId, job.ActiveAttemptId);
+
+            var attempt3 = await verifyAfterFault.JobAttempts.AsNoTracking()
+                .SingleAsync(a => a.JobId == seed.Job.JobId && a.AttemptNumber == 3);
+            Assert.Equal(AttemptStatus.Running, attempt3.Status);
+            Assert.Null(attempt3.ClosedAtUtc);
+
+            var usage = await verifyAfterFault.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == seed.Job.JobId);
+            Assert.Equal(JobStatus.Running, usage.Status);
+            Assert.Null(usage.CommittedTerminationReason);
+            Assert.Null(usage.FailureReason);
+            Assert.Null(usage.CompletedAtUtc);
+        }
+        finally
+        {
+            await DropUsageUpdateFaultTriggerAsync(dataSource, triggerName, functionName);
+        }
+
+        var exhausted = await recoveryPort.ReconcileExpiredLeaseAsync(seed.Job.JobId, faultTime);
+        Assert.Equal(ExpiredLeaseReconciliationOutcome.ExhaustedAndFailed, exhausted.Outcome);
+
+        await using var verifyAfterRetry = PersistedJobSeedBuilder.CreateDbContext(db);
+        var finalJob = await verifyAfterRetry.Jobs.AsNoTracking().SingleAsync(j => j.JobId == seed.Job.JobId);
+        Assert.Equal(JobStatus.Failed, finalJob.Status);
+        Assert.Equal(JobFailureReason.InfrastructureRetriesExhausted, finalJob.FailureReason);
+        Assert.Equal(preFaultFence + 1, finalJob.FenceToken);
+
+        var finalAttempt3 = await verifyAfterRetry.JobAttempts.AsNoTracking()
+            .SingleAsync(a => a.JobId == seed.Job.JobId && a.AttemptNumber == 3);
+        Assert.Equal(AttemptStatus.InfrastructureInterrupted, finalAttempt3.Status);
+        Assert.NotNull(finalAttempt3.ClosedAtUtc);
+
+        var finalUsage = await verifyAfterRetry.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == seed.Job.JobId);
+        Assert.Equal(JobStatus.Failed, finalUsage.Status);
+        Assert.Equal(JobFailureReason.InfrastructureRetriesExhausted, finalUsage.FailureReason);
+        Assert.NotNull(finalUsage.CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task Interruption_convergence_rolls_back_atomically_when_usage_update_fails_and_recovers_after_fault_clears()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var clock = new ControlledTimeProvider(BaseUtc);
+
+        var leaseFreeCancel = PersistedJobSeedBuilder.CreateRetryPendingJob(BaseUtc.AddMinutes(-2), priorAttemptStarted: true);
+        leaseFreeCancel.Job.PendingInterruptionKind = JobInterruptionKind.Cancellation;
+        leaseFreeCancel.Job.PendingInterruptionAtUtc = BaseUtc.AddMinutes(-1);
+
+        var expiredTimeout = PersistedJobSeedBuilder.CreateRunningJob(BaseUtc.AddMinutes(-2));
+        expiredTimeout.Job.PendingInterruptionKind = JobInterruptionKind.Timeout;
+        expiredTimeout.Job.PendingInterruptionAtUtc = BaseUtc.AddMinutes(-1);
+
+        await using (var dbContext = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await leaseFreeCancel.SaveAsync(dbContext);
+            await expiredTimeout.SaveAsync(dbContext);
+        }
+
+        await using var dataSource = NpgsqlDataSource.Create(db.ConnectionString);
+        var recoveryPort = new PostgreSqlJobRecoveryPort(dataSource, clock);
+        var (triggerName, functionName) = await InstallUsageUpdateFaultTriggerAsync(dataSource);
+
+        try
+        {
+            await Assert.ThrowsAsync<PostgresException>(() =>
+            {
+                return recoveryPort.TryFinalizeLeaseFreeInterruptionAsync(leaseFreeCancel.Job.JobId, BaseUtc);
+            });
+
+            await Assert.ThrowsAsync<PostgresException>(() =>
+            {
+                return recoveryPort.ReconcileExpiredLeaseAsync(expiredTimeout.Job.JobId, BaseUtc);
+            });
+
+            await using var verifyAfterFault = PersistedJobSeedBuilder.CreateDbContext(db);
+
+            var cancelJob = await verifyAfterFault.Jobs.AsNoTracking().SingleAsync(j => j.JobId == leaseFreeCancel.Job.JobId);
+            Assert.Equal(JobStatus.Queued, cancelJob.Status);
+            Assert.Null(cancelJob.CommittedTerminationReason);
+            Assert.Null(cancelJob.CompletedAtUtc);
+            Assert.Equal(leaseFreeCancel.Job.FenceToken, cancelJob.FenceToken);
+
+            var cancelUsage = await verifyAfterFault.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == leaseFreeCancel.Job.JobId);
+            Assert.Equal(JobStatus.Queued, cancelUsage.Status);
+            Assert.Null(cancelUsage.CompletedAtUtc);
+
+            var timeoutJob = await verifyAfterFault.Jobs.AsNoTracking().SingleAsync(j => j.JobId == expiredTimeout.Job.JobId);
+            Assert.Equal(JobStatus.Running, timeoutJob.Status);
+            Assert.Null(timeoutJob.CommittedTerminationReason);
+            Assert.Null(timeoutJob.CompletedAtUtc);
+            Assert.Equal(expiredTimeout.Job.FenceToken, timeoutJob.FenceToken);
+            Assert.Equal(expiredTimeout.Job.ActiveAttemptId, timeoutJob.ActiveAttemptId);
+
+            var timeoutAttempt = await verifyAfterFault.JobAttempts.AsNoTracking().SingleAsync(a => a.JobId == expiredTimeout.Job.JobId);
+            Assert.Equal(AttemptStatus.Running, timeoutAttempt.Status);
+            Assert.Null(timeoutAttempt.ClosedAtUtc);
+
+            var timeoutUsage = await verifyAfterFault.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == expiredTimeout.Job.JobId);
+            Assert.Equal(JobStatus.Running, timeoutUsage.Status);
+            Assert.Null(timeoutUsage.CompletedAtUtc);
+        }
+        finally
+        {
+            await DropUsageUpdateFaultTriggerAsync(dataSource, triggerName, functionName);
+        }
+
+        var lfResult = await recoveryPort.TryFinalizeLeaseFreeInterruptionAsync(leaseFreeCancel.Job.JobId, BaseUtc);
+        Assert.Equal(LeaseFreeFinalizationOutcome.Finalized, lfResult.Outcome);
+        Assert.Equal(JobStatus.Cancelled, lfResult.Snapshot!.Status);
+
+        var recResult = await recoveryPort.ReconcileExpiredLeaseAsync(expiredTimeout.Job.JobId, BaseUtc);
+        Assert.Equal(ExpiredLeaseReconciliationOutcome.FinalizedInterruption, recResult.Outcome);
+        Assert.Equal(JobStatus.TimedOut, recResult.Snapshot!.Status);
+
+        await using var verifyAfterRetry = PersistedJobSeedBuilder.CreateDbContext(db);
+        var finalCancelUsage = await verifyAfterRetry.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == leaseFreeCancel.Job.JobId);
+        Assert.Equal(JobStatus.Cancelled, finalCancelUsage.Status);
+        Assert.NotNull(finalCancelUsage.CompletedAtUtc);
+
+        var finalTimeoutAttempt = await verifyAfterRetry.JobAttempts.AsNoTracking().SingleAsync(a => a.JobId == expiredTimeout.Job.JobId);
+        Assert.Equal(AttemptStatus.TimedOut, finalTimeoutAttempt.Status);
+        Assert.Equal(SolverExecutionEvidence.Unknown, finalTimeoutAttempt.ExecutionEvidence);
+        Assert.Null(finalTimeoutAttempt.ExecutionDurationTicks);
+
+        var finalTimeoutUsage = await verifyAfterRetry.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == expiredTimeout.Job.JobId);
+        Assert.Equal(JobStatus.TimedOut, finalTimeoutUsage.Status);
+        Assert.NotNull(finalTimeoutUsage.CompletedAtUtc);
+    }
+
+    private static async Task<(string TriggerName, string FunctionName)> InstallUsageUpdateFaultTriggerAsync(NpgsqlDataSource dataSource)
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        var functionName = $"public.fn_fault_usage_{suffix}";
+        var triggerName = $"tr_fault_usage_{suffix}";
+
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            CREATE FUNCTION {functionName}() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'Simulated usage update failure';
+            END;
+            $$;
+
+            CREATE TRIGGER {triggerName}
+            BEFORE UPDATE ON public.job_usage_records
+            FOR EACH ROW
+            EXECUTE FUNCTION {functionName}();
+            """;
+        await command.ExecuteNonQueryAsync();
+
+        return (triggerName, functionName);
+    }
+
+    private static async Task DropUsageUpdateFaultTriggerAsync(
+        NpgsqlDataSource dataSource,
+        string triggerName,
+        string functionName)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            DROP TRIGGER IF EXISTS {triggerName} ON public.job_usage_records;
+            DROP FUNCTION IF EXISTS {functionName}();
+            """;
+        await command.ExecuteNonQueryAsync();
+    }
+
     private sealed class BlockingCancellableOptimizer : ICuttingOptimizer
     {
         private readonly TaskCompletionSource _entered;

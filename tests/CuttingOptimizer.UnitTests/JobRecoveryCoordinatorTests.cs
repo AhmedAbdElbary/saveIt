@@ -253,9 +253,109 @@ public sealed class JobRecoveryCoordinatorTests
         Assert.Equal([firstJobId], port.ExpiredLeaseCalls);
     }
 
+    [Fact]
+    public async Task RecoverPendingAsync_defers_persistently_failing_head_batch_so_candidate_26_is_not_starved()
+    {
+        var clock = new AdvanceableTimeProvider(BaseUtc);
+        var tracker = new JobRecoveryFailureTracker(TimeSpan.FromSeconds(30), maxTrackedEntries: 256);
+
+        var failingIds = new List<Guid>(JobRecoveryCoordinator.DefaultBatchSize);
+        var allCandidates = new List<RecoveryCandidate>(JobRecoveryCoordinator.DefaultBatchSize + 1);
+        for (var i = 0; i < JobRecoveryCoordinator.DefaultBatchSize; i++)
+        {
+            var id = Guid.NewGuid();
+            failingIds.Add(id);
+            allCandidates.Add(new RecoveryCandidate(
+                id,
+                JobStatus.Running,
+                null,
+                Guid.NewGuid(),
+                BaseUtc.AddMinutes(-10).AddSeconds(i)));
+        }
+
+        var healthyId = Guid.NewGuid();
+        allCandidates.Add(new RecoveryCandidate(
+            healthyId,
+            JobStatus.Running,
+            null,
+            Guid.NewGuid(),
+            BaseUtc.AddMinutes(-1)));
+
+        var failingSet = failingIds.ToHashSet();
+        var port = new FakeJobRecoveryPort
+        {
+            FindHandler = (utcNow, maxCount) =>
+            {
+                return Task.FromResult<IReadOnlyList<RecoveryCandidate>>(allCandidates.Take(maxCount).ToArray());
+            },
+            ExpiredLeaseHandler = (id, utcNow) =>
+            {
+                if (failingSet.Contains(id))
+                {
+                    throw new InvalidOperationException("Persistent failure.");
+                }
+
+                allCandidates.RemoveAll(candidate => candidate.JobId == id);
+                return Task.FromResult(new ExpiredLeaseReconciliationResult(
+                    ExpiredLeaseReconciliationOutcome.RetryScheduled,
+                    utcNow.AddSeconds(1),
+                    null));
+            }
+        };
+
+        var coordinator = new JobRecoveryCoordinator(port, clock, tracker);
+
+        // Pass 1: oldest 25 candidates fail and enter cooldown deferral.
+        var pass1 = await coordinator.RecoverPendingAsync();
+        Assert.Equal(25, port.LastMaxCount);
+        Assert.Equal(25, pass1.CandidatesFound);
+        Assert.Equal(25, pass1.Failures.Count);
+        Assert.Equal(0, pass1.RetryScheduledCount);
+
+        // Pass 2 (within 30s cooldown): query widens past deferred 25, skips them, and recovers #26.
+        clock.Advance(TimeSpan.FromSeconds(5));
+        port.ExpiredLeaseCalls.Clear();
+        var pass2 = await coordinator.RecoverPendingAsync();
+        Assert.Equal(50, port.LastMaxCount);
+        Assert.Equal(26, pass2.CandidatesFound);
+        Assert.Equal(25, pass2.SkippedCount);
+        Assert.Equal(1, pass2.RetryScheduledCount);
+        Assert.Empty(pass2.Failures);
+        Assert.Equal([healthyId], port.ExpiredLeaseCalls);
+
+        // Pass 3 (after cooldown expires): deferred candidates are retried again.
+        clock.Advance(TimeSpan.FromSeconds(25));
+        port.ExpiredLeaseCalls.Clear();
+        var pass3 = await coordinator.RecoverPendingAsync();
+        Assert.Equal(25, port.LastMaxCount);
+        Assert.Equal(25, pass3.CandidatesFound);
+        Assert.Equal(25, pass3.Failures.Count);
+        Assert.Equal(25, port.ExpiredLeaseCalls.Count);
+    }
+
+    [Fact]
+    public void FailureTracker_bounds_entries_by_evicting_earliest_expiring()
+    {
+        var tracker = new JobRecoveryFailureTracker(TimeSpan.FromSeconds(30), maxTrackedEntries: 2);
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var third = Guid.NewGuid();
+
+        tracker.RecordFailure(first, BaseUtc);
+        tracker.RecordFailure(second, BaseUtc.AddSeconds(10));
+        tracker.RecordFailure(third, BaseUtc.AddSeconds(20));
+
+        Assert.False(tracker.IsDeferred(first, BaseUtc.AddSeconds(20)));
+        Assert.True(tracker.IsDeferred(second, BaseUtc.AddSeconds(20)));
+        Assert.True(tracker.IsDeferred(third, BaseUtc.AddSeconds(20)));
+        Assert.Equal(2, tracker.PruneAndCountActive(BaseUtc.AddSeconds(20)));
+    }
+
     private sealed class FakeJobRecoveryPort : IJobRecoveryPort
     {
         public IReadOnlyList<RecoveryCandidate> Candidates { get; set; } = [];
+
+        public Func<DateTime, int, Task<IReadOnlyList<RecoveryCandidate>>>? FindHandler { get; set; }
 
         public Func<Guid, DateTime, Task<LeaseFreeFinalizationResult>>? LeaseFreeHandler { get; set; }
 
@@ -276,6 +376,11 @@ public sealed class JobRecoveryCoordinatorTests
         {
             LastFindUtcNow = utcNow;
             LastMaxCount = maxCount;
+            if (FindHandler is not null)
+            {
+                return FindHandler(utcNow, maxCount);
+            }
+
             return Task.FromResult(Candidates);
         }
 
@@ -315,6 +420,26 @@ public sealed class JobRecoveryCoordinatorTests
         public FixedTimeProvider(DateTime utcNow)
         {
             _utcNow = new DateTimeOffset(utcNow, TimeSpan.Zero);
+        }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            return _utcNow;
+        }
+    }
+
+    private sealed class AdvanceableTimeProvider : TimeProvider
+    {
+        private DateTimeOffset _utcNow;
+
+        public AdvanceableTimeProvider(DateTime utcNow)
+        {
+            _utcNow = new DateTimeOffset(utcNow, TimeSpan.Zero);
+        }
+
+        public void Advance(TimeSpan delta)
+        {
+            _utcNow = _utcNow.Add(delta);
         }
 
         public override DateTimeOffset GetUtcNow()
