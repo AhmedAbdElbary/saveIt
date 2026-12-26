@@ -259,13 +259,31 @@ public sealed class JobAttemptExecutor
     {
         var renewalState = new RenewalState(lease.LeaseExpiresAtUtc);
 
+        var initialRemainingLease = lease.LeaseExpiresAtUtc - GetUtcNow();
+        if (initialRemainingLease <= TimeSpan.Zero)
+        {
+            return new JobExecutionCycleResult(
+                JobExecutionCycleOutcome.LeaseOwnershipLost,
+                lease.JobId,
+                lease.AttemptId,
+                lease.FenceToken,
+                Detail: "Claim lease expired before immediate post-start renewal could run; optimizer invocation skipped.");
+        }
+
+        using var initialLeaseDeadlineCts = new CancellationTokenSource(initialRemainingLease, _timeProvider);
+        using var initialRenewCallCts = CancellationTokenSource.CreateLinkedTokenSource(
+            workerStoppingToken,
+            initialLeaseDeadlineCts.Token);
+
         // CommitComputationStartAsync does not extend the 30s claim lease; renew immediately before invoking Optimize.
         LeaseRenewalResult initialRenewal;
         try
         {
             initialRenewal = await _leasePort.RenewLeaseAsync(
                 new RenewLeaseCommand(lease.JobId, lease.AttemptId, lease.FenceToken, GetUtcNow()),
-                workerStoppingToken).ConfigureAwait(false);
+                initialRenewCallCts.Token)
+                .WaitAsync(initialLeaseDeadlineCts.Token)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (workerStoppingToken.IsCancellationRequested)
         {
@@ -275,6 +293,16 @@ public sealed class JobAttemptExecutor
                 executionDuration: null,
                 "Worker host stopped after start commit before optimizer invocation.",
                 lastRenewalError: null).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (initialLeaseDeadlineCts.IsCancellationRequested)
+        {
+            return new JobExecutionCycleResult(
+                JobExecutionCycleOutcome.LeaseOwnershipLost,
+                lease.JobId,
+                lease.AttemptId,
+                lease.FenceToken,
+                Detail: "Claim lease expired while immediate post-start lease renewal was in flight; optimizer invocation skipped.",
+                Error: ex);
         }
         catch (Exception ex)
         {
@@ -593,6 +621,7 @@ public sealed class JobAttemptExecutor
         {
             return await CommitValidationBudgetExhaustedAsync(
                 lease,
+                optimizerResult.SolverTerminationReason,
                 executionDuration,
                 lastRenewalError).ConfigureAwait(false);
         }
@@ -680,6 +709,7 @@ public sealed class JobAttemptExecutor
 
     private async Task<JobExecutionCycleResult> CommitValidationBudgetExhaustedAsync(
         JobExecutionLease lease,
+        SolverTerminationReason rawSolverTerminationReason,
         TimeSpan executionDuration,
         Exception? lastRenewalError)
     {
@@ -689,7 +719,7 @@ public sealed class JobAttemptExecutor
             lease.JobId,
             lease.AttemptId,
             lease.FenceToken,
-            RawSolverTerminationReason: null,
+            RawSolverTerminationReason: rawSolverTerminationReason,
             ValidatedPlan: null,
             ExecutionDuration: executionDuration,
             AlgorithmName: _optimizer.AlgorithmName,
@@ -874,7 +904,7 @@ public sealed class JobAttemptExecutor
                 lease.JobId,
                 lease.AttemptId,
                 lease.FenceToken,
-                RawSolverTerminationReason: null,
+                RawSolverTerminationReason: optimizerResult.SolverTerminationReason,
                 ValidatedPlan: null,
                 ExecutionDuration: executionDuration,
                 AlgorithmName: _optimizer.AlgorithmName,
@@ -894,7 +924,7 @@ public sealed class JobAttemptExecutor
                 lease.JobId,
                 lease.AttemptId,
                 lease.FenceToken,
-                RawSolverTerminationReason: null,
+                RawSolverTerminationReason: optimizerResult.SolverTerminationReason,
                 ValidatedPlan: null,
                 ExecutionDuration: executionDuration,
                 AlgorithmName: _optimizer.AlgorithmName,

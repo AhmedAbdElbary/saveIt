@@ -571,7 +571,7 @@ public sealed class JobAttemptExecutorTests
         Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, result.Outcome);
         Assert.Equal(1, finalizationPort.FinalizeCallCount);
         Assert.Null(finalizationPort.LastFinalizeCommand!.ValidatedPlan);
-        Assert.Null(finalizationPort.LastFinalizeCommand.RawSolverTerminationReason);
+        Assert.Equal(SolverTerminationReason.Completed, finalizationPort.LastFinalizeCommand.RawSolverTerminationReason);
         Assert.Equal(JobFailureReason.ValidationBudgetExhausted, finalizationPort.LastFinalizeCommand.FailureReason);
     }
 
@@ -608,7 +608,7 @@ public sealed class JobAttemptExecutorTests
         Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, result.Outcome);
         Assert.Equal(1, finalizationPort.FinalizeCallCount);
         Assert.Null(finalizationPort.LastFinalizeCommand!.ValidatedPlan);
-        Assert.Null(finalizationPort.LastFinalizeCommand.RawSolverTerminationReason);
+        Assert.Equal(SolverTerminationReason.Completed, finalizationPort.LastFinalizeCommand.RawSolverTerminationReason);
         Assert.Equal(JobFailureReason.InvalidCandidatePlan, finalizationPort.LastFinalizeCommand.FailureReason);
     }
 
@@ -705,6 +705,25 @@ public sealed class JobAttemptExecutorTests
         Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, r3.Outcome);
         Assert.Equal(JobFailureReason.SolverFailed, fp3.LastFinalizeCommand!.FailureReason);
         Assert.Null(fp3.LastFinalizeCommand.ValidatedPlan);
+
+        // Solver-reported Failed -> preserves RawSolverTerminationReason.Failed.
+        var fp4 = new FakeFinalizationPort();
+        var r4 = await new JobAttemptExecutor(
+            new FakeLeasePort { ClaimResult = new ClaimAttemptResult(lease) },
+            fp4,
+            new FakeOptimizer
+            {
+                OnOptimize = (_, limits, _) =>
+                {
+                    return CreateResult(null, SolverTerminationReason.Failed, limits.CandidateEvaluations);
+                }
+            },
+            clock).ExecuteNextAsync();
+
+        Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, r4.Outcome);
+        Assert.Equal(JobFailureReason.SolverFailed, fp4.LastFinalizeCommand!.FailureReason);
+        Assert.Equal(SolverTerminationReason.Failed, fp4.LastFinalizeCommand.RawSolverTerminationReason);
+        Assert.Null(fp4.LastFinalizeCommand.ValidatedPlan);
     }
 
     [Fact]
@@ -945,7 +964,7 @@ public sealed class JobAttemptExecutorTests
         Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, result.Outcome);
         Assert.Equal(["validate", "record-timeout", "finalize:ValidationBudgetExhausted"], events);
         Assert.Null(finalizationPort.LastFinalizeCommand!.ValidatedPlan);
-        Assert.Null(finalizationPort.LastFinalizeCommand.RawSolverTerminationReason);
+        Assert.Equal(SolverTerminationReason.TimedOut, finalizationPort.LastFinalizeCommand.RawSolverTerminationReason);
     }
 
     [Fact]
@@ -996,7 +1015,7 @@ public sealed class JobAttemptExecutorTests
         Assert.False(recordTimeoutCalled);
         Assert.Equal(1, finalizationPort.FinalizeCallCount);
         Assert.Null(finalizationPort.LastFinalizeCommand!.ValidatedPlan);
-        Assert.Null(finalizationPort.LastFinalizeCommand.RawSolverTerminationReason);
+        Assert.Equal(SolverTerminationReason.TimedOut, finalizationPort.LastFinalizeCommand.RawSolverTerminationReason);
         Assert.Equal(JobFailureReason.InvalidCandidatePlan, finalizationPort.LastFinalizeCommand.FailureReason);
     }
 
@@ -1283,6 +1302,42 @@ public sealed class JobAttemptExecutorTests
         Assert.Equal(0, finalizationPort.InfraInterruptionCallCount);
         Assert.Equal(0, finalizationPort.FinalizeCallCount);
         Assert.IsType<OperationCanceledException>(result.Error);
+    }
+
+    [Fact]
+    public async Task Blocked_initial_post_start_renewal_past_claim_lease_expiry_returns_lease_lost_without_invoking_optimizer()
+    {
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var lease = CreateLease();
+        var renewalStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var neverEndingRenewal = new TaskCompletionSource<LeaseRenewalResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var leasePort = new FakeLeasePort
+        {
+            ClaimResult = new ClaimAttemptResult(lease),
+            OnRenewLease = _ =>
+            {
+                renewalStarted.TrySetResult();
+                return neverEndingRenewal.Task;
+            }
+        };
+        var finalizationPort = new FakeFinalizationPort();
+        var optimizer = new FakeOptimizer();
+
+        var executor = new JobAttemptExecutor(leasePort, finalizationPort, optimizer, clock);
+        var executionTask = executor.ExecuteNextAsync();
+
+        await renewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Advance(JobExecutionPolicy.LeaseDuration);
+
+        var result = await executionTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(JobExecutionCycleOutcome.LeaseOwnershipLost, result.Outcome);
+        Assert.Equal(1, leasePort.CommitStartCallCount);
+        Assert.Equal(0, optimizer.CallCount);
+        Assert.Equal(0, finalizationPort.FinalizeCallCount);
+        Assert.Equal(0, finalizationPort.InfraInterruptionCallCount);
+        Assert.IsAssignableFrom<OperationCanceledException>(result.Error);
     }
 
     private static CuttingProblem CreateProblem()
