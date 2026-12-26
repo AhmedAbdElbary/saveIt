@@ -52,6 +52,7 @@ public sealed class PostgreSqlJobCancellationPort : IJobCancellationPort
 
     private const string LockOpenAttemptsSql = """
         SELECT attempt_id,
+               attempt_number,
                started_at_utc,
                closed_at_utc
         FROM public.job_attempts
@@ -200,8 +201,9 @@ public sealed class PostgreSqlJobCancellationPort : IJobCancellationPort
             {
                 openAttempts.Add(new OpenAttemptRow(
                     reader.GetGuid(0),
-                    ReadNullableUtcDateTime(reader, 1),
-                    ReadNullableUtcDateTime(reader, 2)));
+                    reader.GetInt32(1),
+                    ReadNullableUtcDateTime(reader, 2),
+                    ReadNullableUtcDateTime(reader, 3)));
             }
         }
 
@@ -299,6 +301,12 @@ public sealed class PostgreSqlJobCancellationPort : IJobCancellationPort
         {
             throw new InvalidOperationException(
                 $"Job '{jobRow.JobId}' active attempt '{jobRow.ActiveAttemptId.Value}' does not match unclosed attempt rows.");
+        }
+
+        if (openAttempts[0].AttemptNumber != jobRow.AttemptCount)
+        {
+            throw new InvalidOperationException(
+                $"Job '{jobRow.JobId}' attempt count {jobRow.AttemptCount} disagrees with active attempt number {openAttempts[0].AttemptNumber}.");
         }
 
         if (!jobRow.InitialStartCommittedAtUtc.HasValue && openAttempts[0].StartedAtUtc.HasValue)
@@ -499,6 +507,7 @@ public sealed class PostgreSqlJobCancellationPort : IJobCancellationPort
 
     private sealed record OpenAttemptRow(
         Guid AttemptId,
+        int AttemptNumber,
         DateTime? StartedAtUtc,
         DateTime? ClosedAtUtc);
 }

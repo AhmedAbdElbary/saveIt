@@ -954,6 +954,56 @@ public sealed class PostgreSqlJobInterruptionAndFinalizationTests
     }
 
     [Fact]
+    public async Task RequestCancellationAsync_rejects_inconsistent_attempt_count_without_committing_writes()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var t0 = new DateTime(2026, 12, 23, 12, 48, 0, DateTimeKind.Utc);
+        var attemptId = Guid.NewGuid();
+        var seed = PersistedJobSeedBuilder.CreateRunningJob(t0, attemptId: attemptId);
+        await using (var ctx = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await seed.SaveAsync(ctx);
+        }
+
+        // Corrupt jobs.attempt_count so it disagrees with the open job_attempts.attempt_number (both stay within CHECK 1..3).
+        await using (var conn = await db.OpenConnectionAsync())
+        {
+            await ExecAsync(
+                conn,
+                null,
+                "UPDATE public.jobs SET attempt_count = 2 WHERE job_id = @id;",
+                ("id", seed.Job.JobId));
+        }
+
+        var clock = new ControlledTimeProvider(new DateTimeOffset(t0, TimeSpan.Zero));
+        var cancelPort = new PostgreSqlJobCancellationPort(db.DataSource, clock);
+        var afterExpiry = seed.Job.LeaseExpiresAtUtc!.Value.AddSeconds(1);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => cancelPort.RequestCancellationAsync(seed.Job.JobId, afterExpiry));
+        Assert.Contains("attempt count 2 disagrees with active attempt number 1", ex.Message, StringComparison.Ordinal);
+
+        await using var verifyCtx = PersistedJobSeedBuilder.CreateDbContext(db);
+        var job = await verifyCtx.Jobs.AsNoTracking().SingleAsync(j => j.JobId == seed.Job.JobId);
+        Assert.Equal(JobStatus.Running, job.Status);
+        Assert.Null(job.PendingInterruptionKind);
+        Assert.Null(job.CompletedAtUtc);
+        Assert.Null(job.CommittedTerminationReason);
+        Assert.Equal(attemptId, job.ActiveAttemptId);
+        Assert.Equal(seed.Job.FenceToken, job.FenceToken);
+
+        var attempt = await verifyCtx.JobAttempts.AsNoTracking().SingleAsync(a => a.JobId == seed.Job.JobId && a.AttemptId == attemptId);
+        Assert.Equal(AttemptStatus.Running, attempt.Status);
+        Assert.Null(attempt.ClosedAtUtc);
+
+        var usage = await verifyCtx.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == seed.Job.JobId);
+        Assert.Equal(JobStatus.Running, usage.Status);
+        Assert.Null(usage.CompletedAtUtc);
+        Assert.Null(usage.CommittedTerminationReason);
+    }
+
+    [Fact]
     public async Task Commit_faults_roll_back_atomically_for_every_terminal_outcome_and_recover_on_retry()
     {
         await using var db = await _fixture.CreateDatabaseAsync();
