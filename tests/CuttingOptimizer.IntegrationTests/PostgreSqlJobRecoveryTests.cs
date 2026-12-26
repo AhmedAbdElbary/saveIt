@@ -1053,6 +1053,158 @@ public sealed class PostgreSqlJobRecoveryTests
         Assert.NotNull(finalTimeoutUsage.CompletedAtUtc);
     }
 
+    [Fact]
+    public async Task ReconcileExpiredLeaseAsync_schedules_retry_when_lease_expires_during_job_row_lock_wait()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var seed = PersistedJobSeedBuilder.CreateRunningJob(BaseUtc);
+        await using (var dbContext = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await seed.SaveAsync(dbContext);
+        }
+
+        var leaseExpiry = seed.Job.LeaseExpiresAtUtc!.Value;
+        var clock = new ControlledTimeProvider(new DateTimeOffset(leaseExpiry.AddSeconds(-1), TimeSpan.Zero));
+        var recoveryPort = new PostgreSqlJobRecoveryPort(db.DataSource, clock);
+
+        await using var lockScope = await db.BeginTransactionScopeAsync();
+        await using (var lockCmd = lockScope.Connection.CreateCommand())
+        {
+            lockCmd.Transaction = lockScope.Transaction;
+            lockCmd.CommandText = "SELECT job_id FROM public.jobs WHERE job_id = @id FOR UPDATE;";
+            lockCmd.Parameters.AddWithValue("id", seed.Job.JobId);
+            await lockCmd.ExecuteScalarAsync();
+        }
+
+        var reconcileTask = recoveryPort.ReconcileExpiredLeaseAsync(seed.Job.JobId, clock.GetUtcNow().UtcDateTime);
+        await WaitForLockWaitAsync(db, "FROM public.jobs", "transactionid");
+        Assert.False(reconcileTask.IsCompleted);
+
+        // Advance clock across expiry while blocked on the job row lock (effectiveUtcNow = leaseExpiry + 1s).
+        clock.Advance(TimeSpan.FromSeconds(2));
+        await lockScope.RollbackAsync();
+
+        var result = await reconcileTask.WaitAsync(TestTimeout);
+        Assert.Equal(ExpiredLeaseReconciliationOutcome.RetryScheduled, result.Outcome);
+        Assert.Equal(leaseExpiry.AddSeconds(1).Add(JobExecutionPolicy.FirstRetryDelay), result.NextAttemptAtUtc);
+
+        await using var verifyDb = PersistedJobSeedBuilder.CreateDbContext(db);
+        var job = await verifyDb.Jobs.AsNoTracking().SingleAsync(j => j.JobId == seed.Job.JobId);
+        Assert.Equal(JobStatus.Queued, job.Status);
+        Assert.Equal(seed.Job.FenceToken + 1, job.FenceToken);
+        Assert.Null(job.ActiveAttemptId);
+        Assert.Null(job.LeaseExpiresAtUtc);
+
+        var attempt = await verifyDb.JobAttempts.AsNoTracking().SingleAsync(a => a.JobId == seed.Job.JobId);
+        Assert.Equal(AttemptStatus.InfrastructureInterrupted, attempt.Status);
+        Assert.Equal(SolverExecutionEvidence.Unknown, attempt.ExecutionEvidence);
+        Assert.Null(attempt.ExecutionDurationTicks);
+
+        var usage = await verifyDb.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == seed.Job.JobId);
+        Assert.Equal(JobStatus.Queued, usage.Status);
+        Assert.Null(usage.CompletedAtUtc);
+    }
+
+    [Fact]
+    public async Task ReconcileExpiredLeaseAsync_rejects_lease_that_is_renewed_during_job_row_lock_wait()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var seed = PersistedJobSeedBuilder.CreateRunningJob(BaseUtc);
+        await using (var dbContext = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await seed.SaveAsync(dbContext);
+        }
+
+        var leaseExpiry = seed.Job.LeaseExpiresAtUtc!.Value;
+        var renewedExpiry = leaseExpiry.AddSeconds(30);
+        var checkTime = leaseExpiry.AddSeconds(1);
+        var clock = new ControlledTimeProvider(new DateTimeOffset(checkTime, TimeSpan.Zero));
+        var recoveryPort = new PostgreSqlJobRecoveryPort(db.DataSource, clock);
+
+        await using var lockScope = await db.BeginTransactionScopeAsync();
+        await using (var renewCmd = lockScope.Connection.CreateCommand())
+        {
+            renewCmd.Transaction = lockScope.Transaction;
+            renewCmd.CommandText = """
+                UPDATE public.jobs
+                SET lease_expires_at_utc = @renewedExpiry,
+                    updated_at_utc = @updatedAt
+                WHERE job_id = @id;
+                """;
+            renewCmd.Parameters.AddWithValue("renewedExpiry", renewedExpiry);
+            renewCmd.Parameters.AddWithValue("updatedAt", checkTime);
+            renewCmd.Parameters.AddWithValue("id", seed.Job.JobId);
+            Assert.Equal(1, await renewCmd.ExecuteNonQueryAsync());
+        }
+
+        var reconcileTask = recoveryPort.ReconcileExpiredLeaseAsync(seed.Job.JobId, checkTime);
+        await WaitForLockWaitAsync(db, "FROM public.jobs", "transactionid");
+        Assert.False(reconcileTask.IsCompleted);
+
+        // Commit the renewal so recovery sees the live renewed lease after acquiring the lock.
+        await lockScope.CommitAsync();
+
+        var result = await reconcileTask.WaitAsync(TestTimeout);
+        Assert.Equal(ExpiredLeaseReconciliationOutcome.LiveLeaseStillActive, result.Outcome);
+        Assert.Null(result.NextAttemptAtUtc);
+
+        await using var verifyDb = PersistedJobSeedBuilder.CreateDbContext(db);
+        var job = await verifyDb.Jobs.AsNoTracking().SingleAsync(j => j.JobId == seed.Job.JobId);
+        Assert.Equal(JobStatus.Running, job.Status);
+        Assert.Equal(seed.Job.FenceToken, job.FenceToken);
+        Assert.Equal(seed.Job.ActiveAttemptId, job.ActiveAttemptId);
+        Assert.Equal(renewedExpiry, job.LeaseExpiresAtUtc);
+
+        var attempt = await verifyDb.JobAttempts.AsNoTracking().SingleAsync(a => a.JobId == seed.Job.JobId);
+        Assert.Equal(AttemptStatus.Running, attempt.Status);
+        Assert.Null(attempt.ClosedAtUtc);
+
+        var usage = await verifyDb.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == seed.Job.JobId);
+        Assert.Equal(JobStatus.Running, usage.Status);
+        Assert.Null(usage.CompletedAtUtc);
+    }
+
+    private static async Task WaitForLockWaitAsync(
+        PostgresTestDatabase database,
+        string queryFragment,
+        string expectedWaitEvent)
+    {
+        var deadline = DateTime.UtcNow.Add(TestTimeout);
+        while (DateTime.UtcNow < deadline)
+        {
+            await using var conn = await database.OpenConnectionAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_stat_activity
+                    WHERE datname = current_database()
+                      AND pid <> pg_backend_pid()
+                      AND state = 'active'
+                      AND wait_event_type = 'Lock'
+                      AND wait_event = @waitEvent
+                      AND query ILIKE @pattern
+                );
+                """;
+            cmd.Parameters.AddWithValue("waitEvent", expectedWaitEvent);
+            cmd.Parameters.AddWithValue("pattern", $"%{queryFragment}%");
+
+            var found = (bool)(await cmd.ExecuteScalarAsync() ?? false);
+            if (found)
+            {
+                return;
+            }
+
+            await Task.Delay(25);
+        }
+
+        throw new TimeoutException($"Timed out waiting for PostgreSQL lock wait '{expectedWaitEvent}' on '{queryFragment}'.");
+    }
+
     private static async Task<(string TriggerName, string FunctionName)> InstallUsageUpdateFaultTriggerAsync(NpgsqlDataSource dataSource)
     {
         var suffix = Guid.NewGuid().ToString("N");

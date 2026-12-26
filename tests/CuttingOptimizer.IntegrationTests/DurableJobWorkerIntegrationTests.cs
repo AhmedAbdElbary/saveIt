@@ -372,6 +372,319 @@ public sealed class DurableJobWorkerIntegrationTests
         Assert.Equal(2, Volatile.Read(ref claimCalls));
     }
 
+    [Fact]
+    public async Task Startup_recovery_failure_blocks_claiming_and_retries_after_full_cooldown_before_claiming()
+    {
+        var clock = new ControlledTimeProvider(DateTimeOffset.UtcNow);
+        var recoveryCalls = 0;
+        var claimCalls = 0;
+        var firstRecoveryFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondRecoverySucceeded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstClaimStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddScoped<IJobExecutionLeasePort>(_ =>
+        {
+            return new CountingEmptyLeasePort(() =>
+            {
+                if (Interlocked.Increment(ref claimCalls) == 1)
+                {
+                    firstClaimStarted.TrySetResult();
+                }
+            });
+        });
+        services.AddScoped<IJobFinalizationPort>(_ =>
+        {
+            return new UnusedFinalizationPort();
+        });
+        services.AddScoped<IJobRecoveryPort>(_ =>
+        {
+            return new ScriptedRecoveryPort((utcNow, maxCount, cursor) =>
+            {
+                var call = Interlocked.Increment(ref recoveryCalls);
+                if (call == 1)
+                {
+                    firstRecoveryFailed.TrySetResult();
+                    return Task.FromException<RecoveryCandidatePage>(new InvalidOperationException("Simulated startup recovery outage."));
+                }
+
+                if (call == 2)
+                {
+                    secondRecoverySucceeded.TrySetResult();
+                }
+
+                return Task.FromResult(new RecoveryCandidatePage(Array.Empty<RecoveryCandidate>(), null));
+            });
+        });
+        services.AddDurableJobWorker();
+
+        using var provider = services.BuildServiceProvider();
+        var worker = provider.GetServices<IHostedService>().OfType<DurableJobWorker>().Single();
+        await worker.StartAsync(CancellationToken.None);
+
+        await firstRecoveryFailed.Task.WaitAsync(TestTimeout);
+        await Task.Delay(50);
+        Assert.Equal(1, Volatile.Read(ref recoveryCalls));
+        Assert.Equal(0, Volatile.Read(ref claimCalls));
+
+        // 999ms is strictly shorter than the 1s cooldown: startup recovery must not retry and claiming must stay blocked.
+        clock.Advance(TimeSpan.FromMilliseconds(999));
+        await Task.Delay(50);
+        Assert.Equal(1, Volatile.Read(ref recoveryCalls));
+        Assert.Equal(0, Volatile.Read(ref claimCalls));
+
+        // Completing the full 1s cooldown retries startup recovery and allows claiming once it succeeds.
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        await secondRecoverySucceeded.Task.WaitAsync(TestTimeout);
+        await firstClaimStarted.Task.WaitAsync(TestTimeout);
+
+        await worker.StopAsync(CancellationToken.None);
+        Assert.Equal(2, Volatile.Read(ref recoveryCalls));
+        Assert.Equal(1, Volatile.Read(ref claimCalls));
+    }
+
+    [Fact]
+    public async Task Periodic_recovery_failure_waits_cooldown_resumes_claiming_and_does_not_retry_before_5s()
+    {
+        var clock = new ControlledTimeProvider(DateTimeOffset.UtcNow);
+        var recoveryCalls = 0;
+        var claimCalls = 0;
+        var startupRecoveryDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondRecoveryFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thirdRecoveryDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource? nextClaimSignal = null;
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddScoped<IJobExecutionLeasePort>(_ =>
+        {
+            return new CountingEmptyLeasePort(() =>
+            {
+                Interlocked.Increment(ref claimCalls);
+                Volatile.Read(ref nextClaimSignal)?.TrySetResult();
+            });
+        });
+        services.AddScoped<IJobFinalizationPort>(_ =>
+        {
+            return new UnusedFinalizationPort();
+        });
+        services.AddScoped<IJobRecoveryPort>(_ =>
+        {
+            return new ScriptedRecoveryPort((utcNow, maxCount, cursor) =>
+            {
+                var call = Interlocked.Increment(ref recoveryCalls);
+                if (call == 1)
+                {
+                    startupRecoveryDone.TrySetResult();
+                    return Task.FromResult(new RecoveryCandidatePage(Array.Empty<RecoveryCandidate>(), null));
+                }
+
+                if (call == 2)
+                {
+                    secondRecoveryFailed.TrySetResult();
+                    return Task.FromException<RecoveryCandidatePage>(new InvalidOperationException("Simulated periodic recovery outage."));
+                }
+
+                if (call == 3)
+                {
+                    thirdRecoveryDone.TrySetResult();
+                }
+
+                return Task.FromResult(new RecoveryCandidatePage(Array.Empty<RecoveryCandidate>(), null));
+            });
+        });
+        services.AddDurableJobWorker();
+
+        using var provider = services.BuildServiceProvider();
+        var worker = provider.GetServices<IHostedService>().OfType<DurableJobWorker>().Single();
+        await worker.StartAsync(CancellationToken.None);
+
+        await startupRecoveryDone.Task.WaitAsync(TestTimeout);
+        await Task.Delay(50);
+
+        // Advance through 4 idle 1s ticks: periodic recovery must NOT fire before 5s elapses.
+        for (var i = 0; i < 4; i++)
+        {
+            var tick = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref nextClaimSignal, tick);
+            clock.Advance(JobExecutionPolicy.WorkerPollInterval);
+            await tick.Task.WaitAsync(TestTimeout);
+            Assert.Equal(1, Volatile.Read(ref recoveryCalls));
+        }
+
+        // Advance the 5th second: periodic recovery fires and throws.
+        clock.Advance(JobExecutionPolicy.WorkerPollInterval);
+        await secondRecoveryFailed.Task.WaitAsync(TestTimeout);
+        await Task.Delay(50);
+        var claimsAtFailure = Volatile.Read(ref claimCalls);
+
+        // 999ms cooldown check: neither claiming nor recovery runs yet.
+        clock.Advance(TimeSpan.FromMilliseconds(999));
+        await Task.Delay(50);
+        Assert.Equal(claimsAtFailure, Volatile.Read(ref claimCalls));
+        Assert.Equal(2, Volatile.Read(ref recoveryCalls));
+
+        // At 1s after failure, normal claiming resumes while periodic recovery stays deferred until 5s.
+        var resumedClaim = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Volatile.Write(ref nextClaimSignal, resumedClaim);
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        await resumedClaim.Task.WaitAsync(TestTimeout);
+        Assert.Equal(claimsAtFailure + 1, Volatile.Read(ref claimCalls));
+        Assert.Equal(2, Volatile.Read(ref recoveryCalls));
+
+        // Advance 3 more idle seconds (total 4s since failure): still must NOT rerun periodic recovery.
+        for (var i = 0; i < 3; i++)
+        {
+            var tick = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref nextClaimSignal, tick);
+            clock.Advance(JobExecutionPolicy.WorkerPollInterval);
+            await tick.Task.WaitAsync(TestTimeout);
+            Assert.Equal(2, Volatile.Read(ref recoveryCalls));
+        }
+
+        // At 5s since the failed periodic pass, periodic recovery runs again and succeeds.
+        clock.Advance(JobExecutionPolicy.WorkerPollInterval);
+        await thirdRecoveryDone.Task.WaitAsync(TestTimeout);
+
+        await worker.StopAsync(CancellationToken.None);
+        Assert.Equal(3, Volatile.Read(ref recoveryCalls));
+    }
+
+    [Fact]
+    public async Task Running_worker_periodically_recovers_expired_lease_without_restart_and_preserves_single_eligibility()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var t0 = new DateTime(2026, 12, 26, 15, 0, 0, DateTimeKind.Utc);
+        var clock = new ControlledTimeProvider(new DateTimeOffset(t0, TimeSpan.Zero));
+        var seed = PersistedJobSeedBuilder.CreateRunningJob(t0);
+        await using (var dbContext = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await seed.SaveAsync(dbContext);
+        }
+
+        // At t0 the lease is still live (CreateRunningJob claims at t0+1s, expires at t0+31s).
+        Assert.True(seed.Job.LeaseExpiresAtUtc!.Value > t0);
+
+        var passCompleted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var claimCompleted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completedPasses = 0;
+        var completedClaims = 0;
+
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton<TimeProvider>(clock);
+        builder.Services.AddCuttingOptimizerPersistence(db.ConnectionString);
+        builder.Services.AddScoped<IJobExecutionLeasePort>(sp =>
+        {
+            var inner = new CuttingOptimizer.Persistence.Jobs.PostgreSqlJobExecutionLeasePort(
+                sp.GetRequiredService<Npgsql.NpgsqlDataSource>(),
+                sp.GetRequiredService<TimeProvider>());
+            return new ObservingLeasePort(inner, () =>
+            {
+                var count = Interlocked.Increment(ref completedClaims);
+                claimCompleted.TrySetResult(count);
+            });
+        });
+        builder.Services.AddScoped<IJobRecoveryPort>(sp =>
+        {
+            var inner = new CuttingOptimizer.Persistence.Jobs.PostgreSqlJobRecoveryPort(
+                sp.GetRequiredService<Npgsql.NpgsqlDataSource>(),
+                sp.GetRequiredService<TimeProvider>());
+            return new ObservingRecoveryPort(inner, () =>
+            {
+                var count = Interlocked.Increment(ref completedPasses);
+                passCompleted.TrySetResult(count);
+            });
+        });
+        builder.Services.AddDurableJobWorker();
+        using var host = builder.Build();
+        await host.StartAsync();
+
+        try
+        {
+            // Wait for startup recovery AND the subsequent idle claim attempt so the worker parks in its 1s delay.
+            await passCompleted.Task.WaitAsync(TestTimeout);
+            await claimCompleted.Task.WaitAsync(TestTimeout);
+            await Task.Delay(50);
+
+            await using (var initialCheck = PersistedJobSeedBuilder.CreateDbContext(db))
+            {
+                var job = await initialCheck.Jobs.AsNoTracking().SingleAsync(j => j.JobId == seed.Job.JobId);
+                Assert.Equal(JobStatus.Running, job.Status);
+                Assert.Equal(seed.Job.FenceToken, job.FenceToken);
+                Assert.Equal(1, job.AttemptCount);
+            }
+
+            // Advance in 1s poll steps (matching the worker's 1s delay) past lease expiry (t0+35s) WITHOUT restarting the worker.
+            CuttingOptimizer.Persistence.Entities.JobEntity? recoveredJob = null;
+            for (var second = 1; second <= 40 && recoveredJob is null; second++)
+            {
+                var expectRecovery = second % (int)JobRecoveryCoordinator.PeriodicRecoveryInterval.TotalSeconds == 0;
+                if (expectRecovery)
+                {
+                    passCompleted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+
+                claimCompleted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                clock.Advance(JobExecutionPolicy.WorkerPollInterval);
+
+                if (expectRecovery)
+                {
+                    await passCompleted.Task.WaitAsync(TestTimeout);
+                }
+
+                await claimCompleted.Task.WaitAsync(TestTimeout);
+                await Task.Delay(15);
+
+                if (expectRecovery)
+                {
+                    await using var checkDb = PersistedJobSeedBuilder.CreateDbContext(db);
+                    var current = await checkDb.Jobs.AsNoTracking().SingleAsync(j => j.JobId == seed.Job.JobId);
+                    if (current.Status == JobStatus.Queued && current.NextAttemptAtUtc.HasValue)
+                    {
+                        recoveredJob = current;
+                    }
+                }
+            }
+
+            Assert.NotNull(recoveredJob);
+            Assert.Equal(seed.Job.FenceToken + 1, recoveredJob.FenceToken);
+            Assert.Equal(1, recoveredJob.AttemptCount);
+
+            // Advance past the 1s retry backoff so the same running worker executes attempt #2 to completion.
+            clock.Advance(JobExecutionPolicy.FirstRetryDelay);
+            var finalSnapshot = await WaitForTerminalStatusAsync(db, seed.Job.JobId, JobStatus.Succeeded);
+            Assert.True(finalSnapshot.IsUsageEligible);
+            Assert.Equal(2, finalSnapshot.AttemptCount);
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+
+        await using var verifyDb = PersistedJobSeedBuilder.CreateDbContext(db);
+        var attempts = await verifyDb.JobAttempts
+            .AsNoTracking()
+            .Where(a => a.JobId == seed.Job.JobId)
+            .OrderBy(a => a.AttemptNumber)
+            .ToListAsync();
+        Assert.Equal(2, attempts.Count);
+        Assert.Equal(AttemptStatus.InfrastructureInterrupted, attempts[0].Status);
+        Assert.Equal(SolverExecutionEvidence.Unknown, attempts[0].ExecutionEvidence);
+        Assert.Null(attempts[0].ExecutionDurationTicks);
+        Assert.Equal(AttemptStatus.Succeeded, attempts[1].Status);
+        Assert.Equal(SolverExecutionEvidence.Executed, attempts[1].ExecutionEvidence);
+
+        var usageRows = await verifyDb.JobUsageRecords.AsNoTracking().Where(u => u.JobId == seed.Job.JobId).ToListAsync();
+        Assert.Single(usageRows);
+        Assert.Equal(attempts[0].AttemptId, usageRows[0].EligibilityAttemptId);
+        Assert.Equal(JobStatus.Succeeded, usageRows[0].Status);
+    }
+
     private static WebApplicationFactory<Program> CreateWebFactory(string connectionString)
     {
         return new WebApplicationFactory<Program>()
@@ -569,6 +882,152 @@ public sealed class DurableJobWorkerIntegrationTests
             CancellationToken cancellationToken = default)
         {
             throw new NotSupportedException();
+        }
+    }
+
+    private sealed class CountingEmptyLeasePort : IJobExecutionLeasePort
+    {
+        private readonly Action _onClaimAttempt;
+
+        public CountingEmptyLeasePort(Action onClaimAttempt)
+        {
+            _onClaimAttempt = onClaimAttempt;
+        }
+
+        public Task<ClaimAttemptResult> TryClaimNextAsync(ClaimAttemptCommand command, CancellationToken cancellationToken = default)
+        {
+            _onClaimAttempt();
+            return Task.FromResult(new ClaimAttemptResult(null));
+        }
+
+        public Task<LeaseRenewalResult> RenewLeaseAsync(RenewLeaseCommand command, CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<CommitStartResult> CommitComputationStartAsync(CommitStartCommand command, CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+    }
+
+    private sealed class ScriptedRecoveryPort : IJobRecoveryPort
+    {
+        private readonly Func<DateTime, int, JobRecoveryCursor?, Task<RecoveryCandidatePage>> _findPage;
+
+        public ScriptedRecoveryPort(Func<DateTime, int, JobRecoveryCursor?, Task<RecoveryCandidatePage>> findPage)
+        {
+            _findPage = findPage;
+        }
+
+        public Task<IReadOnlyList<RecoveryCandidate>> FindJobsRequiringRecoveryAsync(
+            DateTime utcNow,
+            int maxCount,
+            CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<RecoveryCandidatePage> FindJobsRequiringRecoveryPageAsync(
+            DateTime utcNow,
+            int maxCount,
+            JobRecoveryCursor? afterCursor,
+            CancellationToken cancellationToken = default)
+        {
+            return _findPage(utcNow, maxCount, afterCursor);
+        }
+
+        public Task<LeaseFreeFinalizationResult> TryFinalizeLeaseFreeInterruptionAsync(
+            Guid jobId,
+            DateTime utcNow,
+            CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<ExpiredLeaseReconciliationResult> ReconcileExpiredLeaseAsync(
+            Guid jobId,
+            DateTime utcNow,
+            CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+    }
+
+    private sealed class ObservingRecoveryPort : IJobRecoveryPort
+    {
+        private readonly IJobRecoveryPort _inner;
+        private readonly Action _onPageQueried;
+
+        public ObservingRecoveryPort(IJobRecoveryPort inner, Action onPageQueried)
+        {
+            _inner = inner;
+            _onPageQueried = onPageQueried;
+        }
+
+        public Task<IReadOnlyList<RecoveryCandidate>> FindJobsRequiringRecoveryAsync(
+            DateTime utcNow,
+            int maxCount,
+            CancellationToken cancellationToken = default)
+        {
+            return _inner.FindJobsRequiringRecoveryAsync(utcNow, maxCount, cancellationToken);
+        }
+
+        public async Task<RecoveryCandidatePage> FindJobsRequiringRecoveryPageAsync(
+            DateTime utcNow,
+            int maxCount,
+            JobRecoveryCursor? afterCursor,
+            CancellationToken cancellationToken = default)
+        {
+            var page = await _inner.FindJobsRequiringRecoveryPageAsync(utcNow, maxCount, afterCursor, cancellationToken)
+                .ConfigureAwait(false);
+            _onPageQueried();
+            return page;
+        }
+
+        public Task<LeaseFreeFinalizationResult> TryFinalizeLeaseFreeInterruptionAsync(
+            Guid jobId,
+            DateTime utcNow,
+            CancellationToken cancellationToken = default)
+        {
+            return _inner.TryFinalizeLeaseFreeInterruptionAsync(jobId, utcNow, cancellationToken);
+        }
+
+        public Task<ExpiredLeaseReconciliationResult> ReconcileExpiredLeaseAsync(
+            Guid jobId,
+            DateTime utcNow,
+            CancellationToken cancellationToken = default)
+        {
+            return _inner.ReconcileExpiredLeaseAsync(jobId, utcNow, cancellationToken);
+        }
+    }
+
+    private sealed class ObservingLeasePort : IJobExecutionLeasePort
+    {
+        private readonly IJobExecutionLeasePort _inner;
+        private readonly Action _onClaimCompleted;
+
+        public ObservingLeasePort(IJobExecutionLeasePort inner, Action onClaimCompleted)
+        {
+            _inner = inner;
+            _onClaimCompleted = onClaimCompleted;
+        }
+
+        public async Task<ClaimAttemptResult> TryClaimNextAsync(ClaimAttemptCommand command, CancellationToken cancellationToken = default)
+        {
+            var result = await _inner.TryClaimNextAsync(command, cancellationToken).ConfigureAwait(false);
+            _onClaimCompleted();
+            return result;
+        }
+
+        public Task<LeaseRenewalResult> RenewLeaseAsync(RenewLeaseCommand command, CancellationToken cancellationToken = default)
+        {
+            return _inner.RenewLeaseAsync(command, cancellationToken);
+        }
+
+        public Task<CommitStartResult> CommitComputationStartAsync(CommitStartCommand command, CancellationToken cancellationToken = default)
+        {
+            return _inner.CommitComputationStartAsync(command, cancellationToken);
         }
     }
 }
