@@ -31,13 +31,13 @@ public static class DurableJobWorkerServiceExtensions
                 sp.GetRequiredService<TimeProvider>());
         });
 
-        services.TryAddSingleton<JobRecoveryFailureTracker>();
+        services.TryAddSingleton<JobRecoveryScanState>();
         services.AddScoped(static sp =>
         {
             return new JobRecoveryCoordinator(
                 sp.GetRequiredService<IJobRecoveryPort>(),
                 sp.GetRequiredService<TimeProvider>(),
-                sp.GetRequiredService<JobRecoveryFailureTracker>());
+                sp.GetRequiredService<JobRecoveryScanState>());
         });
 
         services.AddHostedService<DurableJobWorker>();

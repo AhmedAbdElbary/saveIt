@@ -103,6 +103,60 @@ public sealed class PostgreSqlJobRecoveryTests
     }
 
     [Fact]
+    public async Task FindJobsRequiringRecoveryPageAsync_paginates_deterministically_with_timestamp_ties_and_wraps()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var sharedCreatedAt = BaseUtc.AddMinutes(-2);
+        var seeds = new List<PersistedJobSeed>(5);
+        for (var i = 0; i < 5; i++)
+        {
+            seeds.Add(PersistedJobSeedBuilder.CreateRunningJob(sharedCreatedAt));
+        }
+
+        await using (var dbContext = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            for (var i = 0; i < seeds.Count; i++)
+            {
+                await seeds[i].SaveAsync(dbContext);
+            }
+        }
+
+        // All five jobs share the exact same lease_expires_at_utc, so PostgreSQL breaks ties strictly by job_id ASC.
+        var expectedOrder = seeds
+            .Select(static s => s.Job.JobId)
+            .OrderBy(static id => id)
+            .ToArray();
+
+        await using var dataSource = NpgsqlDataSource.Create(db.ConnectionString);
+        var recoveryPort = new PostgreSqlJobRecoveryPort(dataSource, new ControlledTimeProvider(BaseUtc));
+
+        var page1 = await recoveryPort.FindJobsRequiringRecoveryPageAsync(BaseUtc, maxCount: 2, afterCursor: null);
+        Assert.Equal(2, page1.Candidates.Count);
+        Assert.NotNull(page1.NextCursor);
+        Assert.Equal(expectedOrder[0], page1.Candidates[0].JobId);
+        Assert.Equal(expectedOrder[1], page1.Candidates[1].JobId);
+
+        var page2 = await recoveryPort.FindJobsRequiringRecoveryPageAsync(BaseUtc, maxCount: 2, afterCursor: page1.NextCursor);
+        Assert.Equal(2, page2.Candidates.Count);
+        Assert.NotNull(page2.NextCursor);
+        Assert.Equal(expectedOrder[2], page2.Candidates[0].JobId);
+        Assert.Equal(expectedOrder[3], page2.Candidates[1].JobId);
+
+        var page3 = await recoveryPort.FindJobsRequiringRecoveryPageAsync(BaseUtc, maxCount: 2, afterCursor: page2.NextCursor);
+        Assert.Single(page3.Candidates);
+        Assert.Null(page3.NextCursor);
+        Assert.Equal(expectedOrder[4], page3.Candidates[0].JobId);
+
+        // Cursor pointing at or beyond the final row returns an empty page with null NextCursor.
+        var tailCursor = new JobRecoveryCursor(page3.Candidates[0].LeaseExpiresAtUtc!.Value, expectedOrder[4]);
+        var emptyTail = await recoveryPort.FindJobsRequiringRecoveryPageAsync(BaseUtc, maxCount: 2, afterCursor: tailCursor);
+        Assert.Empty(emptyTail.Candidates);
+        Assert.Null(emptyTail.NextCursor);
+    }
+
+    [Fact]
     public async Task Restart_after_start_before_solver_invocation_preserves_single_eligibility_and_unknown_duration()
     {
         await using var db = await _fixture.CreateDatabaseAsync();

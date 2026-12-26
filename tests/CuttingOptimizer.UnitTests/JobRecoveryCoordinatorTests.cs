@@ -40,6 +40,7 @@ public sealed class JobRecoveryCoordinatorTests
 
         Assert.Equal(JobRecoveryCoordinator.DefaultBatchSize, port.LastMaxCount);
         Assert.Equal(BaseUtc, port.LastFindUtcNow);
+        Assert.Null(port.LastAfterCursor);
         Assert.Equal(0, result.CandidatesFound);
         Assert.Equal(0, result.FinalizedInterruptionCount);
         Assert.Equal(0, result.RetryScheduledCount);
@@ -254,39 +255,53 @@ public sealed class JobRecoveryCoordinatorTests
     }
 
     [Fact]
-    public async Task RecoverPendingAsync_defers_persistently_failing_head_batch_so_candidate_26_is_not_starved()
+    public async Task RecoverPendingAsync_rotates_keyset_cursor_past_150_failing_candidates_to_recover_candidate_151_and_wraps()
     {
         var clock = new AdvanceableTimeProvider(BaseUtc);
-        var tracker = new JobRecoveryFailureTracker(TimeSpan.FromSeconds(30), maxTrackedEntries: 256);
+        var scanState = new JobRecoveryScanState();
 
-        var failingIds = new List<Guid>(JobRecoveryCoordinator.DefaultBatchSize);
-        var allCandidates = new List<RecoveryCandidate>(JobRecoveryCoordinator.DefaultBatchSize + 1);
-        for (var i = 0; i < JobRecoveryCoordinator.DefaultBatchSize; i++)
+        const int failingCount = 150;
+        var orderedEntries = new List<(DateTime OrderTs, Guid JobId, RecoveryCandidate Candidate)>(failingCount + 1);
+        var failingSet = new HashSet<Guid>();
+
+        for (var i = 0; i < failingCount; i++)
         {
             var id = Guid.NewGuid();
-            failingIds.Add(id);
-            allCandidates.Add(new RecoveryCandidate(
-                id,
-                JobStatus.Running,
-                null,
-                Guid.NewGuid(),
-                BaseUtc.AddMinutes(-10).AddSeconds(i)));
+            var orderTs = BaseUtc.AddMinutes(-20).AddSeconds(i);
+            failingSet.Add(id);
+            orderedEntries.Add((orderTs, id, new RecoveryCandidate(id, JobStatus.Running, null, Guid.NewGuid(), orderTs)));
         }
 
         var healthyId = Guid.NewGuid();
-        allCandidates.Add(new RecoveryCandidate(
-            healthyId,
-            JobStatus.Running,
-            null,
-            Guid.NewGuid(),
-            BaseUtc.AddMinutes(-1)));
+        var healthyOrderTs = BaseUtc.AddMinutes(-20).AddSeconds(failingCount);
+        orderedEntries.Add((healthyOrderTs, healthyId, new RecoveryCandidate(healthyId, JobStatus.Running, null, Guid.NewGuid(), healthyOrderTs)));
 
-        var failingSet = failingIds.ToHashSet();
+        orderedEntries.Sort(static (a, b) =>
+        {
+            var cmp = a.OrderTs.CompareTo(b.OrderTs);
+            return cmp != 0 ? cmp : a.JobId.CompareTo(b.JobId);
+        });
+
         var port = new FakeJobRecoveryPort
         {
-            FindHandler = (utcNow, maxCount) =>
+            FindPageHandler = (utcNow, maxCount, afterCursor) =>
             {
-                return Task.FromResult<IReadOnlyList<RecoveryCandidate>>(allCandidates.Take(maxCount).ToArray());
+                IEnumerable<(DateTime OrderTs, Guid JobId, RecoveryCandidate Candidate)> query = orderedEntries;
+                if (afterCursor is not null)
+                {
+                    query = query.Where(entry =>
+                        entry.OrderTs > afterCursor.OrderingTimestampUtc
+                        || (entry.OrderTs == afterCursor.OrderingTimestampUtc && entry.JobId.CompareTo(afterCursor.JobId) > 0));
+                }
+
+                var pageEntries = query.Take(maxCount).ToList();
+                var nextCursor = pageEntries.Count == maxCount
+                    ? new JobRecoveryCursor(pageEntries[^1].OrderTs, pageEntries[^1].JobId)
+                    : null;
+
+                return Task.FromResult(new RecoveryCandidatePage(
+                    pageEntries.Select(static e => e.Candidate).ToArray(),
+                    nextCursor));
             },
             ExpiredLeaseHandler = (id, utcNow) =>
             {
@@ -295,7 +310,7 @@ public sealed class JobRecoveryCoordinatorTests
                     throw new InvalidOperationException("Persistent failure.");
                 }
 
-                allCandidates.RemoveAll(candidate => candidate.JobId == id);
+                orderedEntries.RemoveAll(entry => entry.JobId == id);
                 return Task.FromResult(new ExpiredLeaseReconciliationResult(
                     ExpiredLeaseReconciliationOutcome.RetryScheduled,
                     utcNow.AddSeconds(1),
@@ -303,59 +318,87 @@ public sealed class JobRecoveryCoordinatorTests
             }
         };
 
-        var coordinator = new JobRecoveryCoordinator(port, clock, tracker);
+        var coordinator = new JobRecoveryCoordinator(port, clock, scanState);
 
-        // Pass 1: oldest 25 candidates fail and enter cooldown deferral.
-        var pass1 = await coordinator.RecoverPendingAsync();
-        Assert.Equal(25, port.LastMaxCount);
-        Assert.Equal(25, pass1.CandidatesFound);
-        Assert.Equal(25, pass1.Failures.Count);
-        Assert.Equal(0, pass1.RetryScheduledCount);
+        // Passes 1..6 (30 seconds elapsed at 5s cadence): strictly LIMIT 25 per pass across the 150 failing jobs.
+        for (var pass = 1; pass <= 6; pass++)
+        {
+            var result = await coordinator.RecoverPendingAsync();
+            Assert.Equal(JobRecoveryCoordinator.DefaultBatchSize, port.LastMaxCount);
+            Assert.Equal(25, result.CandidatesFound);
+            Assert.Equal(25, result.Failures.Count);
+            Assert.Equal(0, result.RetryScheduledCount);
+            Assert.NotNull(scanState.GetNextCursor());
+            clock.Advance(JobRecoveryCoordinator.PeriodicRecoveryInterval);
+        }
 
-        // Pass 2 (within 30s cooldown): query widens past deferred 25, skips them, and recovers #26.
-        clock.Advance(TimeSpan.FromSeconds(5));
+        // Pass 7 (35s total — beyond any 30s cooldown window): reaches healthy candidate #151 and wraps cursor back to null.
         port.ExpiredLeaseCalls.Clear();
-        var pass2 = await coordinator.RecoverPendingAsync();
-        Assert.Equal(50, port.LastMaxCount);
-        Assert.Equal(26, pass2.CandidatesFound);
-        Assert.Equal(25, pass2.SkippedCount);
-        Assert.Equal(1, pass2.RetryScheduledCount);
-        Assert.Empty(pass2.Failures);
+        var pass7 = await coordinator.RecoverPendingAsync();
+        Assert.Equal(JobRecoveryCoordinator.DefaultBatchSize, port.LastMaxCount);
+        Assert.Equal(1, pass7.CandidatesFound);
+        Assert.Equal(1, pass7.RetryScheduledCount);
+        Assert.Empty(pass7.Failures);
         Assert.Equal([healthyId], port.ExpiredLeaseCalls);
+        Assert.Null(scanState.GetNextCursor());
 
-        // Pass 3 (after cooldown expires): deferred candidates are retried again.
-        clock.Advance(TimeSpan.FromSeconds(25));
+        // Pass 8 starts cleanly from the beginning of the backlog again.
         port.ExpiredLeaseCalls.Clear();
-        var pass3 = await coordinator.RecoverPendingAsync();
-        Assert.Equal(25, port.LastMaxCount);
-        Assert.Equal(25, pass3.CandidatesFound);
-        Assert.Equal(25, pass3.Failures.Count);
-        Assert.Equal(25, port.ExpiredLeaseCalls.Count);
+        var pass8 = await coordinator.RecoverPendingAsync();
+        Assert.Null(port.LastAfterCursor);
+        Assert.Equal(25, pass8.CandidatesFound);
+        Assert.Equal(25, pass8.Failures.Count);
     }
 
     [Fact]
-    public void FailureTracker_bounds_entries_by_evicting_earliest_expiring()
+    public async Task RecoverPendingAsync_wraps_immediately_when_tail_cursor_returns_empty_page()
     {
-        var tracker = new JobRecoveryFailureTracker(TimeSpan.FromSeconds(30), maxTrackedEntries: 2);
-        var first = Guid.NewGuid();
-        var second = Guid.NewGuid();
-        var third = Guid.NewGuid();
+        var healthyId = Guid.NewGuid();
+        var staleCursor = new JobRecoveryCursor(BaseUtc.AddMinutes(-1), Guid.NewGuid());
+        var scanState = new JobRecoveryScanState();
+        scanState.SetNextCursor(staleCursor);
 
-        tracker.RecordFailure(first, BaseUtc);
-        tracker.RecordFailure(second, BaseUtc.AddSeconds(10));
-        tracker.RecordFailure(third, BaseUtc.AddSeconds(20));
+        var findCalls = new List<JobRecoveryCursor?>();
+        var port = new FakeJobRecoveryPort
+        {
+            FindPageHandler = (utcNow, maxCount, afterCursor) =>
+            {
+                findCalls.Add(afterCursor);
+                if (afterCursor is not null)
+                {
+                    return Task.FromResult(new RecoveryCandidatePage(Array.Empty<RecoveryCandidate>(), null));
+                }
 
-        Assert.False(tracker.IsDeferred(first, BaseUtc.AddSeconds(20)));
-        Assert.True(tracker.IsDeferred(second, BaseUtc.AddSeconds(20)));
-        Assert.True(tracker.IsDeferred(third, BaseUtc.AddSeconds(20)));
-        Assert.Equal(2, tracker.PruneAndCountActive(BaseUtc.AddSeconds(20)));
+                return Task.FromResult(new RecoveryCandidatePage(
+                    [new RecoveryCandidate(healthyId, JobStatus.Running, null, Guid.NewGuid(), BaseUtc.AddMinutes(-5))],
+                    null));
+            },
+            ExpiredLeaseHandler = (id, utcNow) =>
+            {
+                return Task.FromResult(new ExpiredLeaseReconciliationResult(
+                    ExpiredLeaseReconciliationOutcome.RetryScheduled,
+                    utcNow.AddSeconds(1),
+                    null));
+            }
+        };
+
+        var coordinator = new JobRecoveryCoordinator(port, new FixedTimeProvider(BaseUtc), scanState);
+
+        var result = await coordinator.RecoverPendingAsync();
+
+        Assert.Equal(2, findCalls.Count);
+        Assert.Equal(staleCursor, findCalls[0]);
+        Assert.Null(findCalls[1]);
+        Assert.Equal(1, result.RetryScheduledCount);
+        Assert.Equal([healthyId], port.ExpiredLeaseCalls);
+        Assert.Null(scanState.GetNextCursor());
     }
 
     private sealed class FakeJobRecoveryPort : IJobRecoveryPort
     {
         public IReadOnlyList<RecoveryCandidate> Candidates { get; set; } = [];
 
-        public Func<DateTime, int, Task<IReadOnlyList<RecoveryCandidate>>>? FindHandler { get; set; }
+        public Func<DateTime, int, JobRecoveryCursor?, Task<RecoveryCandidatePage>>? FindPageHandler { get; set; }
 
         public Func<Guid, DateTime, Task<LeaseFreeFinalizationResult>>? LeaseFreeHandler { get; set; }
 
@@ -364,6 +407,8 @@ public sealed class JobRecoveryCoordinatorTests
         public int LastMaxCount { get; private set; }
 
         public DateTime LastFindUtcNow { get; private set; }
+
+        public JobRecoveryCursor? LastAfterCursor { get; private set; }
 
         public List<Guid> LeaseFreeCalls { get; } = [];
 
@@ -376,12 +421,25 @@ public sealed class JobRecoveryCoordinatorTests
         {
             LastFindUtcNow = utcNow;
             LastMaxCount = maxCount;
-            if (FindHandler is not null)
+            LastAfterCursor = null;
+            return Task.FromResult(Candidates);
+        }
+
+        public Task<RecoveryCandidatePage> FindJobsRequiringRecoveryPageAsync(
+            DateTime utcNow,
+            int maxCount,
+            JobRecoveryCursor? afterCursor,
+            CancellationToken cancellationToken = default)
+        {
+            LastFindUtcNow = utcNow;
+            LastMaxCount = maxCount;
+            LastAfterCursor = afterCursor;
+            if (FindPageHandler is not null)
             {
-                return FindHandler(utcNow, maxCount);
+                return FindPageHandler(utcNow, maxCount, afterCursor);
             }
 
-            return Task.FromResult(Candidates);
+            return Task.FromResult(new RecoveryCandidatePage(Candidates, null));
         }
 
         public Task<LeaseFreeFinalizationResult> TryFinalizeLeaseFreeInterruptionAsync(

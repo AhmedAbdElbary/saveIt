@@ -546,6 +546,15 @@ public sealed class DurableJobWorkerIntegrationTests
             return Task.FromResult(empty);
         }
 
+        public Task<RecoveryCandidatePage> FindJobsRequiringRecoveryPageAsync(
+            DateTime utcNow,
+            int maxCount,
+            JobRecoveryCursor? afterCursor,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(new RecoveryCandidatePage(Array.Empty<RecoveryCandidate>(), null));
+        }
+
         public Task<LeaseFreeFinalizationResult> TryFinalizeLeaseFreeInterruptionAsync(
             Guid jobId,
             DateTime utcNow,

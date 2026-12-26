@@ -19,19 +19,39 @@ public sealed class PostgreSqlJobRecoveryPort : IJobRecoveryPort
     private const string ExpiredBeforeStartDetail = "Attempt lease expired before computation start committed.";
     private const string ExpiredAfterStartDetail = "Attempt lease expired after computation start committed; execution duration is unknown.";
 
-    private const string FindCandidatesSql = """
+    private const string FindCandidatesPageSql = """
         SELECT job_id,
                status,
                pending_interruption_kind,
                pending_interruption_at_utc,
                active_attempt_id,
-               lease_expires_at_utc
+               lease_expires_at_utc,
+               COALESCE(lease_expires_at_utc, updated_at_utc) AS ordering_timestamp_utc
         FROM public.jobs
         WHERE status IN ('Queued', 'Running')
           AND (
                 (pending_interruption_kind IS NOT NULL AND (active_attempt_id IS NULL OR lease_expires_at_utc <= @utcNow))
                 OR (active_attempt_id IS NOT NULL AND lease_expires_at_utc <= @utcNow)
               )
+        ORDER BY COALESCE(lease_expires_at_utc, updated_at_utc) ASC, job_id ASC
+        LIMIT @maxCount;
+        """;
+
+    private const string FindCandidatesPageAfterCursorSql = """
+        SELECT job_id,
+               status,
+               pending_interruption_kind,
+               pending_interruption_at_utc,
+               active_attempt_id,
+               lease_expires_at_utc,
+               COALESCE(lease_expires_at_utc, updated_at_utc) AS ordering_timestamp_utc
+        FROM public.jobs
+        WHERE status IN ('Queued', 'Running')
+          AND (
+                (pending_interruption_kind IS NOT NULL AND (active_attempt_id IS NULL OR lease_expires_at_utc <= @utcNow))
+                OR (active_attempt_id IS NOT NULL AND lease_expires_at_utc <= @utcNow)
+              )
+          AND (COALESCE(lease_expires_at_utc, updated_at_utc), job_id) > (@afterOrderingTimestampUtc, @afterJobId)
         ORDER BY COALESCE(lease_expires_at_utc, updated_at_utc) ASC, job_id ASC
         LIMIT @maxCount;
         """;
@@ -207,28 +227,62 @@ public sealed class PostgreSqlJobRecoveryPort : IJobRecoveryPort
         int maxCount,
         CancellationToken cancellationToken = default)
     {
+        var page = await FindJobsRequiringRecoveryPageAsync(utcNow, maxCount, afterCursor: null, cancellationToken)
+            .ConfigureAwait(false);
+        return page.Candidates;
+    }
+
+    public async Task<RecoveryCandidatePage> FindJobsRequiringRecoveryPageAsync(
+        DateTime utcNow,
+        int maxCount,
+        JobRecoveryCursor? afterCursor,
+        CancellationToken cancellationToken = default)
+    {
         RequireUtc(utcNow, nameof(utcNow));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
 
+        if (afterCursor is not null)
+        {
+            RequireUtc(afterCursor.OrderingTimestampUtc, nameof(afterCursor));
+            RequireNonEmpty(afterCursor.JobId, nameof(afterCursor));
+        }
+
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = FindCandidatesSql;
+        command.CommandText = afterCursor is null ? FindCandidatesPageSql : FindCandidatesPageAfterCursorSql;
         AddTimestampTzParameter(command, "utcNow", utcNow);
         AddIntParameter(command, "maxCount", maxCount);
 
+        if (afterCursor is not null)
+        {
+            AddTimestampTzParameter(command, "afterOrderingTimestampUtc", afterCursor.OrderingTimestampUtc);
+            AddUuidParameter(command, "afterJobId", afterCursor.JobId);
+        }
+
         var candidates = new List<RecoveryCandidate>();
+        DateTime lastOrderingTimestampUtc = default;
+        var lastJobId = Guid.Empty;
+
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
+            var jobId = reader.GetGuid(0);
+            lastOrderingTimestampUtc = ReadRequiredUtcDateTime(reader, 6);
+            lastJobId = jobId;
+
             candidates.Add(new RecoveryCandidate(
-                reader.GetGuid(0),
+                jobId,
                 ParseStrictEnum<JobStatus>(reader.GetString(1), "jobs.status"),
                 ReadPendingInterruption(reader, 2, 3),
                 ReadNullableGuid(reader, 4),
                 ReadNullableUtcDateTime(reader, 5)));
         }
 
-        return Array.AsReadOnly(candidates.ToArray());
+        var nextCursor = candidates.Count == maxCount
+            ? new JobRecoveryCursor(lastOrderingTimestampUtc, lastJobId)
+            : null;
+
+        return new RecoveryCandidatePage(Array.AsReadOnly(candidates.ToArray()), nextCursor);
     }
 
     public async Task<LeaseFreeFinalizationResult> TryFinalizeLeaseFreeInterruptionAsync(
