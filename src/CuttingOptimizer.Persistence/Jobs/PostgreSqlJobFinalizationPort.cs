@@ -438,6 +438,12 @@ public sealed class PostgreSqlJobFinalizationPort : IJobFinalizationPort
             return new FinalizationResult(FinalizationOutcome.FenceOrLeaseInvalid, BuildSnapshot(jobRow.Base));
         }
 
+        if (attemptRow.AttemptNumber != jobRow.Base.AttemptCount)
+        {
+            throw new InvalidOperationException(
+                $"Job '{command.JobId}' attempt count {jobRow.Base.AttemptCount} disagrees with active attempt number {attemptRow.AttemptNumber}.");
+        }
+
         var hasStarted = attemptRow.StartedAtUtc.HasValue;
         if (hasStarted && !jobRow.Base.InitialStartCommittedAtUtc.HasValue)
         {
