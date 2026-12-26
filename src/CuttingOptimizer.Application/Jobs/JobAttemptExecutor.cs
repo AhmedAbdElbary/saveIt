@@ -353,9 +353,9 @@ public sealed class JobAttemptExecutor
             renewalState.UpdateLeaseExpiry(initialRenewal.LeaseExpiresAtUtc.Value);
         }
 
-        using var leaseInterruptionCts = new CancellationTokenSource();
-        using var renewalCts = new CancellationTokenSource();
-        using var solverCts = CancellationTokenSource.CreateLinkedTokenSource(workerStoppingToken, leaseInterruptionCts.Token);
+        var leaseInterruptionCts = new CancellationTokenSource();
+        var renewalCts = new CancellationTokenSource();
+        var solverCts = CancellationTokenSource.CreateLinkedTokenSource(workerStoppingToken, leaseInterruptionCts.Token);
 
         var renewalTask = RunLeaseRenewalLoopAsync(lease, renewalState, leaseInterruptionCts, renewalCts.Token);
 
@@ -376,12 +376,30 @@ public sealed class JobAttemptExecutor
         {
             solverException = ex;
         }
+        finally
+        {
+            solverCts.Dispose();
+        }
 
         var executionDuration = ClampNonNegative(_timeProvider.GetElapsedTime(executionStartTimestamp));
         // TA-017: capture the 5-second post-Optimize budget start immediately before renewal cleanup.
         var finalizationStartTimestamp = _timeProvider.GetTimestamp();
 
-        await StopRenewalLoopAsync(renewalCts, renewalTask).ConfigureAwait(false);
+        var drained = await StopRenewalLoopAsync(renewalCts, leaseInterruptionCts, renewalTask, finalizationStartTimestamp)
+            .ConfigureAwait(false);
+        if (!drained)
+        {
+            // Keep the attempt cleanly recoverable once its lease expires; never block past the 5s post-Optimize budget.
+            return new JobExecutionCycleResult(
+                JobExecutionCycleOutcome.FinalizationPersistenceFailed,
+                lease.JobId,
+                lease.AttemptId,
+                lease.FenceToken,
+                Detail: AppendRenewalWarning(
+                    "Lease renewal loop did not drain within the 5-second post-Optimize budget; skipping finalization so the attempt remains recoverable.",
+                    renewalState.LastRenewalError),
+                Error: new TimeoutException("Lease renewal cleanup exceeded the 5-second post-Optimize validation/finalization budget."));
+        }
 
         if (renewalState.LostLeaseOwnership)
         {
@@ -961,16 +979,77 @@ public sealed class JobAttemptExecutor
         return _timeProvider.GetUtcNow().UtcDateTime;
     }
 
-    private static async Task StopRenewalLoopAsync(CancellationTokenSource renewalCts, Task renewalTask)
+    private async Task<bool> StopRenewalLoopAsync(
+        CancellationTokenSource renewalCts,
+        CancellationTokenSource leaseInterruptionCts,
+        Task renewalTask,
+        long finalizationStartTimestamp)
     {
         await CancelQuietlyAsync(renewalCts).ConfigureAwait(false);
+
+        var remainingCleanupBudget = JobExecutionPolicy.ValidationFinalizationBudget
+            - ClampNonNegative(_timeProvider.GetElapsedTime(finalizationStartTimestamp));
+
+        if (remainingCleanupBudget <= TimeSpan.Zero)
+        {
+            if (renewalTask.IsCompleted)
+            {
+                ObserveCompletedRenewal(renewalTask, renewalCts, leaseInterruptionCts);
+                return true;
+            }
+
+            ScheduleDeferredRenewalDisposal(renewalTask, renewalCts, leaseInterruptionCts);
+            return false;
+        }
+
+        using var cleanupBudgetCts = new CancellationTokenSource(remainingCleanupBudget, _timeProvider);
         try
         {
-            await renewalTask.ConfigureAwait(false);
+            await renewalTask.WaitAsync(cleanupBudgetCts.Token).ConfigureAwait(false);
+            renewalCts.Dispose();
+            leaseInterruptionCts.Dispose();
+            return true;
+        }
+        catch (OperationCanceledException) when (cleanupBudgetCts.IsCancellationRequested)
+        {
+            ScheduleDeferredRenewalDisposal(renewalTask, renewalCts, leaseInterruptionCts);
+            return false;
         }
         catch (OperationCanceledException)
         {
+            renewalCts.Dispose();
+            leaseInterruptionCts.Dispose();
+            return true;
         }
+    }
+
+    private static void ObserveCompletedRenewal(
+        Task renewalTask,
+        CancellationTokenSource renewalCts,
+        CancellationTokenSource leaseInterruptionCts)
+    {
+        _ = renewalTask.Exception;
+        renewalCts.Dispose();
+        leaseInterruptionCts.Dispose();
+    }
+
+    private static void ScheduleDeferredRenewalDisposal(
+        Task renewalTask,
+        CancellationTokenSource renewalCts,
+        CancellationTokenSource leaseInterruptionCts)
+    {
+        _ = renewalTask.ContinueWith(
+            static (completedTask, state) =>
+            {
+                _ = completedTask.Exception;
+                var sources = (CancellationTokenSource[])state!;
+                sources[0].Dispose();
+                sources[1].Dispose();
+            },
+            new[] { renewalCts, leaseInterruptionCts },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private static async Task CancelQuietlyAsync(CancellationTokenSource cts)

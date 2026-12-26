@@ -1107,26 +1107,86 @@ public sealed class JobAttemptExecutorTests
             (p, c) =>
             {
                 validatorCalled = true;
+                // Only 1s remains out of the 5s budget because 4s elapsed during renewal cleanup.
+                clock.Advance(TimeSpan.FromSeconds(1));
                 return CuttingPlanValidator.Validate(p, c);
             });
 
         var executionTask = executor.ExecuteNextAsync();
         await enteredOptimizer.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-        // Start the in-flight periodic renewal, let Optimize return, then spend the entire 5s budget during renewal cleanup.
+        // Start the in-flight periodic renewal, let Optimize return, spend 4s during renewal cleanup, then drain.
         clock.Advance(JobExecutionPolicy.LeaseRenewalInterval);
         await renewalInFlight.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await Task.Delay(25);
-        clock.Advance(JobExecutionPolicy.ValidationFinalizationBudget);
+        clock.Advance(TimeSpan.FromSeconds(4));
         releaseRenewal.TrySetResult();
 
         var result = await executionTask.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, result.Outcome);
-        Assert.False(validatorCalled);
+        Assert.True(validatorCalled);
         Assert.Equal(1, finalizationPort.FinalizeCallCount);
         Assert.Null(finalizationPort.LastFinalizeCommand!.ValidatedPlan);
         Assert.Equal(JobFailureReason.ValidationBudgetExhausted, finalizationPort.LastFinalizeCommand.FailureReason);
+    }
+
+    [Fact]
+    public async Task Renewal_cleanup_that_ignores_cancellation_past_five_second_budget_aborts_finalization_and_leaves_attempt_recoverable()
+    {
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var problem = CreateProblem();
+        var lease = CreateLease(problem);
+        var validPlan = BuildSimplePlan(problem, SolverTerminationReason.Completed);
+        var enteredOptimizer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var renewalInFlight = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var neverEndingRenewal = new TaskCompletionSource<LeaseRenewalResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var renewCount = 0;
+
+        var leasePort = new FakeLeasePort
+        {
+            ClaimResult = new ClaimAttemptResult(lease),
+            OnRenewLease = cmd =>
+            {
+                if (Interlocked.Increment(ref renewCount) == 1)
+                {
+                    return Task.FromResult(new LeaseRenewalResult(
+                        LeaseRenewalOutcome.Renewed,
+                        cmd.UtcNow.Add(JobExecutionPolicy.LeaseDuration),
+                        null));
+                }
+
+                // Ignore cancellation and hang indefinitely past the 5s post-Optimize budget.
+                renewalInFlight.TrySetResult();
+                return neverEndingRenewal.Task;
+            }
+        };
+        var finalizationPort = new FakeFinalizationPort();
+        var optimizer = new FakeOptimizer
+        {
+            OnOptimize = (_, limits, _) =>
+            {
+                enteredOptimizer.TrySetResult();
+                renewalInFlight.Task.GetAwaiter().GetResult();
+                return CreateResult(validPlan, SolverTerminationReason.Completed, limits.CandidateEvaluations);
+            }
+        };
+
+        var executor = new JobAttemptExecutor(leasePort, finalizationPort, optimizer, clock);
+        var executionTask = executor.ExecuteNextAsync();
+        await enteredOptimizer.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        clock.Advance(JobExecutionPolicy.LeaseRenewalInterval);
+        await renewalInFlight.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(25);
+        clock.Advance(JobExecutionPolicy.ValidationFinalizationBudget);
+
+        var result = await executionTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(JobExecutionCycleOutcome.FinalizationPersistenceFailed, result.Outcome);
+        Assert.IsType<TimeoutException>(result.Error);
+        Assert.Equal(0, finalizationPort.FinalizeCallCount);
+        Assert.Equal(0, finalizationPort.InfraInterruptionCallCount);
     }
 
     [Fact]
