@@ -297,17 +297,19 @@ scoped approvals together determine readiness.
 | Jobs | `scope:jobs` | P1-09, P1-12, P1-15, P1-16 |
 | Database | `scope:db` | P1-10, P1-13, P1-14, P1-36 |
 | Configuration | `scope:configuration` | P1-19, P1-20 |
-| UI | `scope:ui` | P1-22, P1-23, P1-24, P1-25, P1-26, P1-34, P1-38 |
+| UI | `scope:ui` | P1-22, P1-23, P1-24, P1-25, P1-26, P1-34, P1-38, P1-39 |
 | Reporting | `scope:reporting` | P1-27, P1-28 |
 | Tests/verification | `scope:tests` | P1-11, P1-29, P1-30, P1-31, P1-33 |
 | Operations | `scope:ops` | P1-32 |
 | Usage/audit (secondary) | `scope:usage` | P1-09, P1-10, P1-13, P1-14, P1-16, P1-17, P1-26, P1-30, P1-36 |
 | Build/CI (secondary) | `scope:build` | P1-38 |
 | Operations (secondary) | `scope:ops` | P1-38 |
+| Reporting/Tests/Docs (secondary) | `scope:reporting`, `scope:tests`, `scope:docs` | P1-39 |
 
-Use the grouping guide and assumption register for all 38 work packages,
-including the three bounded integration tickets added after review (P1-34/35/36)
-and the additive post-integration GitHub Pages deliverable (P1-38).
+Use the grouping guide and assumption register for all 39 work packages,
+including the three bounded integration tickets added after review (P1-34/35/36),
+the additive post-integration GitHub Pages deliverable (P1-38), and the additive
+Batch 2 follow-up closure package (P1-39).
 Each live issue carries its primary/secondary scope, assumptions and direct
 prerequisites. Package numbers are stable identifiers, not an execution sequence.
 
@@ -831,7 +833,7 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
 
 ### P1-33 - Verify the Phase 1 acceptance matrix and handoff
 
-- Depends on: P1-29, P1-30, P1-31, P1-32.
+- Depends on: P1-29, P1-30, P1-31, P1-32, P1-39.
 - Deliverable/scope: evidence-backed requirement-to-ticket/test matrix, accurate
   internal operation/handoff docs and user-confirmed guide synchronization.
 - Chunks: trace every Phase 1 requirement; run documented integrated checks;
@@ -938,6 +940,23 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   Phase A delivered the static host (#65). Phase B integrates the six accepted
   inputs at `802f7fd` and uses the approved local workspace and async solver path.
 
+### P1-39 - Close Batch 2 known limitations, focus/font gaps, and verification doc drift
+
+- Depends on: P1-19, P1-20, P1-21, P1-22, P1-23, P1-24, P1-27, P1-34. Additive
+  Batch 2 follow-up closure (`stage:integration`); does NOT block Batch 1 or
+  `P1-25`/`P1-28`/`P1-32`.
+- Deliverable/scope: Primary `scope:ui`, secondary `scope:reporting`,
+  `scope:tests`, `scope:docs`. Fix initial-load skip-link focus in `Routes.razor`
+  and tighten `CarbonShellBrowserTests` (`requireFirstTabStop: true`), harden
+  `ProjectReferenceBoundaryTests.cs` stream-based `.csproj` loading for paths
+  containing `#`, record the `TA-029` Phase 1 PDF Unicode script-coverage
+  decision, close stale Linux CI wording in `docs/ticket-assumptions-register.md`
+  (`TA-004`, `TA-024`, `TA-029`), and align `docs/development.md` to 9
+  `ArchitectureTests` / 11 projects plus Batch 2 verification indexes.
+- Scoped decisions: explicit user confirmation on the `TA-029` vs `TA-006`
+  Phase 1 PDF Unicode script boundary (Extended Latin/Cyrillic/Greek IBM Plex
+  Sans vs multi-script fallback/HarfBuzz).
+
 ## Direct dependency graph
 
 The following JSON is the canonical direct-edge list for issue linking and
@@ -978,11 +997,12 @@ acyclic/readiness validation. The tracker itself is not a work package.
   "P1-30": ["P1-12", "P1-13", "P1-14", "P1-16", "P1-18"],
   "P1-31": ["P1-07", "P1-16", "P1-17", "P1-18", "P1-20", "P1-21", "P1-27", "P1-28"],
   "P1-32": ["P1-10", "P1-16", "P1-17", "P1-22", "P1-27"],
-  "P1-33": ["P1-29", "P1-30", "P1-31", "P1-32"],
+  "P1-33": ["P1-29", "P1-30", "P1-31", "P1-32", "P1-39"],
   "P1-34": ["P1-20", "P1-23"],
   "P1-35": ["P1-08"],
   "P1-36": ["P1-08", "P1-09", "P1-10"],
-  "P1-38": ["P1-07", "P1-20", "P1-21", "P1-22", "P1-24", "P1-34"]
+  "P1-38": ["P1-07", "P1-20", "P1-21", "P1-22", "P1-24", "P1-34"],
+  "P1-39": ["P1-19", "P1-20", "P1-21", "P1-22", "P1-23", "P1-24", "P1-27", "P1-34"]
 }
 ```
 
@@ -999,6 +1019,7 @@ numbers. Semicolons separate suggested waves, not extra blocking edges.
 | Settings, preview and rendering (8) | 19, 22, 21, 27; 20, 23; 24, 34 | Same accepted foundation revision as backend. |
 | Integration (7) | 25, 28, 32; 26, 31; 29; 33 | Both complete batches integrated and accepted. |
 | Additive post-integration (1) | 38 | Direct prerequisites (07, 20, 21, 22, 24, 34) accepted on `develop`; `TA-040` approved. Does not block Batch 1, Batch 2, or 33. |
+| Additive Batch 2 closure (1) | 39 | All Batch 2 packages (19, 20, 21, 22, 23, 24, 27, 34) merged on `develop`. Does not block Batch 1 or 25/28/32. |
 
 Record the common commit, approved interfaces, actual build/test evidence and
 known limitations before each handoff. Branch from `develop`, verify the
@@ -1021,30 +1042,31 @@ budget expiry (TA-017), and preview DTO conventions (TA-023).
 
 ## Visual roadmap by execution track
 
-The 8 Shared Foundation tickets (`#3, #8, #6, #9, #4, #12, #11, #38`),
-`#61` (`CuttingOptimizer.ArchitectureTests`), and `#63` Phase A (`Web.Wasm` /
-`Ui` scaffold) are integrated on `develop` (`1321625e7f2d23909f4aa33dcaaaa3d2b04cbf49`).
+Updated against `develop` (`0baa45b`):
 
-**Legend & ready now:**
-- **Green nodes (`ready`):** Unblocked Batch 1 / Batch 2 entry points (`#10`, `#14` once `#13` lands, `#21`, `#23`, `#27`, `#32`).
-- **Amber nodes (`active`):** Currently `In progress` (`#13` PostgreSQL fixtures, `#63` Phase A merged / Phase B waiting).
-- **Default / dotted:** Downstream batch/integration work (`solid` = blocking edge; `dotted` = additive non-blocking Phase B path for `#63`).
+- **Completed & merged:** All 8 Shared Foundation tickets (`#3, #8, #6, #9, #4, #12, #11, #38`), `#61` (`ArchitectureTests`), **all 8/8 Batch 2 tickets** (`#21, #23, #27, #32, #22, #26, #25, #36`), **8/13 Batch 1 tickets** (`#10, #5, #13, #14, #18, #17, #39, #20`), and additive `#63` (Phase A + Phase B WASM).
+- **Remaining open (13 tickets):** 5 Batch 1 backend tickets (`#16, #15, #19, #24, #35`), 7 core Final Integration tickets (`#31, #33, #30, #29, #34, #28, #37`), and 1 additive Batch 2 follow-up closure ticket (`#86 / P1-39`).
 
-### Track 1 — Batch 1: Solver, PostgreSQL, Jobs & APIs (13 tickets)
+**Legend:**
+- **Blue/gray nodes (`done`):** Merged & closed on `develop`.
+- **Green nodes (`ready`):** Unblocked next entry points (`#16` in Batch 1; `#86` additive Batch 2 follow-up closure).
+- **Default / dotted:** Downstream work waiting on prerequisites (`solid` = blocking edge; `dotted` = additive non-blocking path).
+
+### Track 1 — Batch 1: Solver, PostgreSQL, Jobs & APIs (8/13 Merged, 5 Open)
 
 ```mermaid
 flowchart LR
+    classDef done fill:#e8eaed,stroke:#5f6368,color:#3c4043
     classDef ready fill:#e6f4ea,stroke:#1e8e3e,color:#0d652d
-    classDef active fill:#fef7e0,stroke:#f9ab00,color:#b06000
 
-    I10["#10 / P1-06: Solver seeds"]:::ready --> I5["#5 / P1-07: Bounded heuristic"]
-    I13["#13 / P1-11: PG fixtures (In progress)"]:::active --> I14["#14 / P1-10: PG schema & migrations (blocked on #13)"]
-    I14 --> I18["#18 / P1-12: Durable submit"]
-    I14 --> I17["#17 / P1-13: Claims & leases"]
-    I14 --> I39["#39 / P1-36: Read queries"]
-    I14 --> I20["#20 / P1-14: Interruption & finalization"]
+    I10["#10 / P1-06: Solver seeds (Merged)"]:::done --> I5["#5 / P1-07: Bounded heuristic (Merged)"]:::done
+    I13["#13 / P1-11: PG fixtures (Merged)"]:::done --> I14["#14 / P1-10: PG schema & migrations (Merged)"]:::done
+    I14 --> I18["#18 / P1-12: Durable submit (Merged)"]:::done
+    I14 --> I17["#17 / P1-13: Claims & leases (Merged)"]:::done
+    I14 --> I39["#39 / P1-36: Read queries (Merged)"]:::done
+    I14 --> I20["#20 / P1-14: Interruption & finalization (Merged)"]:::done
     I17 --> I20
-    I5 --> I16["#16 / P1-15: Hosted worker"]
+    I5 --> I16["#16 / P1-15: Hosted worker (Ready)"]:::ready
     I18 --> I16
     I17 --> I16
     I20 --> I16
@@ -1059,29 +1081,30 @@ flowchart LR
     I24 --> I35
 ```
 
-### Track 2 — Batch 2: Settings, Carbon UI, Preview & PDF (8 tickets)
+### Track 2 — Batch 2: Settings, Carbon UI, Preview & PDF (8/8 Merged)
 
 ```mermaid
 flowchart LR
-    classDef ready fill:#e6f4ea,stroke:#1e8e3e,color:#0d652d
+    classDef done fill:#e8eaed,stroke:#5f6368,color:#3c4043
 
-    I21["#21 / P1-19: Portable JSON decision"]:::ready --> I22["#22 / P1-20: Settings file adapter"]
-    I23["#23 / P1-22: Carbon shell & CI"]:::ready --> I26["#26 / P1-23: Settings form"]
-    I22 --> I36["#36 / P1-34: Settings file UI actions"]
+    I21["#21 / P1-19: Portable JSON decision (PR #69)"]:::done --> I22["#22 / P1-20: Settings file adapter (PR #75)"]:::done
+    I23["#23 / P1-22: Carbon shell & CI (PR #70)"]:::done --> I26["#26 / P1-23: Settings form (PR #77)"]:::done
+    I22 --> I36["#36 / P1-34: Settings file UI actions (PR #81)"]:::done
     I26 --> I36
-    I27["#27 / P1-21: Preview evaluation"]:::ready --> I25["#25 / P1-24: Live preview UI"]
+    I27["#27 / P1-21: Preview evaluation (PR #72)"]:::done --> I25["#25 / P1-24: Live preview UI (PR #82)"]:::done
     I26 --> I25
-    I32["#32 / P1-27: SkiaSharp PDF renderer"]:::ready
+    I32["#32 / P1-27: SkiaSharp PDF renderer (PR #73)"]:::done
 ```
 
-### Track 3 — Final Integration (7 tickets) + Additive Phase B (`#63`)
+### Track 3 — Final Integration (7 Core + Additive `#86`) & Completed `#63`
 
 ```mermaid
 flowchart LR
-    classDef active fill:#fef7e0,stroke:#f9ab00,color:#b06000
+    classDef done fill:#e8eaed,stroke:#5f6368,color:#3c4043
+    classDef ready fill:#e6f4ea,stroke:#1e8e3e,color:#0d652d
 
-    B1["Batch 1 accepted (13 tickets)"]
-    B2["Batch 2 accepted (8 tickets)"]
+    B1["Batch 1 — incomplete (8/13 merged; 5 open)"]
+    B2["Batch 2 accepted (8/8 merged)"]:::done
 
     B1 --> I33["#33 / P1-28: Saved-result PDF API"]
     B2 --> I33
@@ -1090,7 +1113,7 @@ flowchart LR
     B1 --> I30["#30 / P1-32: Docker/Compose ops"]
     B2 --> I30
 
-    I33 --> I29
+    I33 --> I29["#29 / P1-26: Result/usage & PDF UI"]
     I33 --> I34["#34 / P1-31: Capacity & budgets"]
     I31 --> I28["#28 / P1-29: Playwright E2E & a11y"]
     I29 --> I28
@@ -1100,17 +1123,18 @@ flowchart LR
     I34 --> I37
     I30 --> I37
 
-    B1 -.->|"Phase B waits on #5"| I63["#63 / P1-38: GitHub Pages WASM (Phase A merged at 1321625)"]:::active
-    B2 -.->|"Phase B waits on #22,#23,#25,#27,#36"| I63
+    B2 --> I86["#86 / P1-39: Close Batch 2 limitations & doc drift (Ready)"]:::ready
+    I86 --> I37
+    B2 -.-> I63["#63 / P1-38: GitHub Pages WASM (Merged PR #65 & #83)"]:::done
 ```
 
 ## GitHub index
 
 Live tracker: [Phase 1 implementation tracker](https://github.com/AhmedAbdElbary/saveIt/issues/2).
 Milestone: [Phase 1: Internal foundation and workflow](https://github.com/AhmedAbdElbary/saveIt/milestone/1).
-All 38 work tickets (37 core server-hosted packages plus additive `P1-38`) and the tracker belong to this milestone; no due date is set.
+All 39 work tickets (37 core server-hosted packages plus additive `P1-38` and `P1-39`) and the tracker belong to this milestone; no due date is set.
 The repository also has the approved roadmap's Phase 2, Phase 3 and Phase 4 milestones.
-All 37 core Phase 1 work packages and the additive post-integration `P1-38` package are created. Scope labels organize ownership; actual blocking edges follow the direct graph. `P1-38` does not block Batch 1, Batch 2, or server-side final acceptance `P1-33 / #37`.
+All 37 core Phase 1 work packages and the additive `P1-38` and `P1-39` packages are created. Scope labels organize ownership; actual blocking edges follow the direct graph. `P1-38` and `P1-39` do not block Batch 1, Batch 2, or `#31`/`#33`/`#30`.
 
 | Plan ID | GitHub ticket | Primary scope | Direct prerequisite tickets |
 | --- | --- | --- | --- |
@@ -1147,11 +1171,12 @@ All 37 core Phase 1 work packages and the additive post-integration `P1-38` pack
 | P1-30 | [#35](https://github.com/AhmedAbdElbary/saveIt/issues/35) | tests | #18, #17, #20, #15, #24 |
 | P1-31 | [#34](https://github.com/AhmedAbdElbary/saveIt/issues/34) | tests | #5, #15, #19, #24, #22, #27, #32, #33 |
 | P1-32 | [#30](https://github.com/AhmedAbdElbary/saveIt/issues/30) | ops | #14, #15, #19, #23, #32 |
-| P1-33 | [#37](https://github.com/AhmedAbdElbary/saveIt/issues/37) | tests | #28, #35, #34, #30 |
+| P1-33 | [#37](https://github.com/AhmedAbdElbary/saveIt/issues/37) | tests | #28, #35, #34, #30, #86 |
 | P1-34 | [#36](https://github.com/AhmedAbdElbary/saveIt/issues/36) | ui | #22, #26 |
 | P1-35 | [#38](https://github.com/AhmedAbdElbary/saveIt/issues/38) | api | #11 |
 | P1-36 | [#39](https://github.com/AhmedAbdElbary/saveIt/issues/39) | db | #11, #12, #14 |
 | P1-38 | [#63](https://github.com/AhmedAbdElbary/saveIt/issues/63) | ui | #5, #22, #27, #23, #25, #36 |
+| P1-39 | [#86](https://github.com/AhmedAbdElbary/saveIt/issues/86) | ui | #21, #22, #23, #25, #26, #27, #32, #36 |
 
 P1-19 approval is required for the portable adapter (P1-20) and its file
 actions (P1-34), not for the in-memory form or preview. Manual job control
