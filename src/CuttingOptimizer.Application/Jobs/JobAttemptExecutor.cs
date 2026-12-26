@@ -162,6 +162,25 @@ public sealed class JobAttemptExecutor
                     GetUtcNow()),
                 shutdownCts.Token).ConfigureAwait(false);
 
+            if (result.Outcome == InfrastructureInterruptionOutcome.BlockedByPendingInterruption)
+            {
+                // A durable cancellation or timeout was recorded after claim; close the unstarted attempt atomically.
+                var honorCommand = new FinalizeJobCommand(
+                    lease.JobId,
+                    lease.AttemptId,
+                    lease.FenceToken,
+                    RawSolverTerminationReason: null,
+                    ValidatedPlan: null,
+                    ExecutionDuration: null,
+                    AlgorithmName: null,
+                    AlgorithmVersion: null,
+                    FailureReason: null,
+                    FailureDetail: "Worker host stopped before computation start committed after durable interruption was recorded.",
+                    GetUtcNow());
+
+                return await ExecuteFinalizationCommitAsync(lease, honorCommand, shutdownCts.Token, lastRenewalError: null).ConfigureAwait(false);
+            }
+
             return new JobExecutionCycleResult(
                 JobExecutionCycleOutcome.StoppedBeforeStart,
                 lease.JobId,
@@ -218,7 +237,7 @@ public sealed class JobAttemptExecutor
         catch (Exception ex)
         {
             return new JobExecutionCycleResult(
-                JobExecutionCycleOutcome.StartBlockedByInterruption,
+                JobExecutionCycleOutcome.FinalizationPersistenceFailed,
                 lease.JobId,
                 lease.AttemptId,
                 lease.FenceToken,
@@ -232,6 +251,68 @@ public sealed class JobAttemptExecutor
         CancellationToken workerStoppingToken)
     {
         var renewalState = new RenewalState();
+
+        // CommitComputationStartAsync does not extend the 30s claim lease; renew immediately before invoking Optimize.
+        LeaseRenewalResult? initialRenewal = null;
+        try
+        {
+            initialRenewal = await _leasePort.RenewLeaseAsync(
+                new RenewLeaseCommand(lease.JobId, lease.AttemptId, lease.FenceToken, GetUtcNow()),
+                workerStoppingToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (workerStoppingToken.IsCancellationRequested)
+        {
+            return await HandleInfrastructureInterruptionAsync(
+                lease,
+                SolverExecutionEvidence.Unknown,
+                executionDuration: null,
+                "Worker host stopped after start commit before optimizer invocation.",
+                lastRenewalError: null).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            renewalState.RecordRenewalError(ex);
+        }
+
+        if (initialRenewal is not null)
+        {
+            if (initialRenewal.Outcome is LeaseRenewalOutcome.FenceMismatchOrNotFound or LeaseRenewalOutcome.AlreadyTerminal)
+            {
+                return new JobExecutionCycleResult(
+                    JobExecutionCycleOutcome.LeaseOwnershipLost,
+                    lease.JobId,
+                    lease.AttemptId,
+                    lease.FenceToken,
+                    Detail: AppendRenewalWarning(
+                        $"Immediate post-start lease renewal returned '{initialRenewal.Outcome}'; optimizer invocation skipped.",
+                        renewalState.LastRenewalError),
+                    Error: renewalState.LastRenewalError);
+            }
+
+            if (initialRenewal.PendingInterruption is not null)
+            {
+                using var interruptionBudgetCts = new CancellationTokenSource(JobExecutionPolicy.ValidationFinalizationBudget, _timeProvider);
+                var honorCommand = new FinalizeJobCommand(
+                    lease.JobId,
+                    lease.AttemptId,
+                    lease.FenceToken,
+                    RawSolverTerminationReason: null,
+                    ValidatedPlan: null,
+                    ExecutionDuration: null,
+                    AlgorithmName: _optimizer.AlgorithmName,
+                    AlgorithmVersion: _optimizer.AlgorithmVersion,
+                    FailureReason: null,
+                    FailureDetail: $"Attempt interrupted after start commit before optimizer invocation ({initialRenewal.PendingInterruption.Kind}).",
+                    GetUtcNow());
+
+                return await ExecuteFinalizationCommitAsync(
+                    lease,
+                    honorCommand,
+                    interruptionBudgetCts.Token,
+                    renewalState.LastRenewalError).ConfigureAwait(false);
+            }
+        }
+
         using var leaseInterruptionCts = new CancellationTokenSource();
         using var renewalCts = new CancellationTokenSource();
         using var solverCts = CancellationTokenSource.CreateLinkedTokenSource(workerStoppingToken, leaseInterruptionCts.Token);
@@ -257,6 +338,8 @@ public sealed class JobAttemptExecutor
         }
 
         var executionDuration = ClampNonNegative(_timeProvider.GetElapsedTime(executionStartTimestamp));
+        // TA-017: capture the 5-second post-Optimize budget start immediately before renewal cleanup.
+        var finalizationStartTimestamp = _timeProvider.GetTimestamp();
 
         await StopRenewalLoopAsync(renewalCts, renewalTask).ConfigureAwait(false);
 
@@ -280,6 +363,7 @@ public sealed class JobAttemptExecutor
         {
             return await HandleInfrastructureInterruptionAsync(
                 lease,
+                SolverExecutionEvidence.Executed,
                 executionDuration,
                 "Worker host stopped during attempt execution.",
                 renewalState.LastRenewalError).ConfigureAwait(false);
@@ -300,6 +384,7 @@ public sealed class JobAttemptExecutor
         {
             return await HandleInfrastructureInterruptionAsync(
                 lease,
+                SolverExecutionEvidence.Executed,
                 executionDuration,
                 "Worker host stopped during cooperative solver execution.",
                 renewalState.LastRenewalError).ConfigureAwait(false);
@@ -309,6 +394,7 @@ public sealed class JobAttemptExecutor
             lease,
             optimizerResult!,
             executionDuration,
+            finalizationStartTimestamp,
             observedInterruption,
             renewalState.LastRenewalError).ConfigureAwait(false);
     }
@@ -370,34 +456,28 @@ public sealed class JobAttemptExecutor
         JobExecutionLease lease,
         CuttingOptimizationResult optimizerResult,
         TimeSpan executionDuration,
+        long finalizationStartTimestamp,
         JobInterruptionKind? observedInterruption,
         Exception? lastRenewalError)
     {
-        // TA-017: separate 5-second validation/finalization budget starts when Optimize returns.
-        var finalizationStartTimestamp = _timeProvider.GetTimestamp();
-        using var finalizationCts = new CancellationTokenSource(JobExecutionPolicy.ValidationFinalizationBudget, _timeProvider);
+        // TA-017: carry remaining 5-second budget from when Optimize returned through renewal cleanup, validation, and finalization.
+        var remainingBudget = JobExecutionPolicy.ValidationFinalizationBudget
+            - ClampNonNegative(_timeProvider.GetElapsedTime(finalizationStartTimestamp));
 
-        var validationOutcome = ValidateOptimizerResultWithinBudget(
-            lease.Problem,
-            optimizerResult,
-            finalizationStartTimestamp);
-
-        if (validationOutcome.IsBudgetExpired)
-        {
-            return await CommitValidationBudgetExhaustedAsync(
-                lease,
-                executionDuration,
-                lastRenewalError).ConfigureAwait(false);
-        }
-
+        // Record durable Timeout before plan validation so validation-budget expiry never loses TimedOut status.
         if (optimizerResult.SolverTerminationReason == SolverTerminationReason.TimedOut
             && !observedInterruption.HasValue)
         {
+            var timeoutTokenBudget = remainingBudget > TimeSpan.Zero
+                ? remainingBudget
+                : JobExecutionPolicy.ValidationFinalizationBudget;
+            using var timeoutCts = new CancellationTokenSource(timeoutTokenBudget, _timeProvider);
+
             try
             {
                 var timeoutRecord = await _finalizationPort.RecordTimeoutAsync(
                     new RecordTimeoutCommand(lease.JobId, lease.AttemptId, lease.FenceToken, GetUtcNow()),
-                    finalizationCts.Token).ConfigureAwait(false);
+                    timeoutCts.Token).ConfigureAwait(false);
 
                 if (timeoutRecord.Outcome is InterruptionRecordOutcome.FenceOrLeaseInvalid
                     or InterruptionRecordOutcome.AlreadyTerminal
@@ -414,6 +494,11 @@ public sealed class JobAttemptExecutor
                             lastRenewalError),
                         Error: lastRenewalError);
                 }
+
+                if (timeoutRecord.Snapshot?.PendingInterruption is not null)
+                {
+                    observedInterruption = timeoutRecord.Snapshot.PendingInterruption.Kind;
+                }
             }
             catch (Exception ex)
             {
@@ -427,6 +512,32 @@ public sealed class JobAttemptExecutor
                         lastRenewalError)),
                     Error: ex);
             }
+
+            remainingBudget = JobExecutionPolicy.ValidationFinalizationBudget
+                - ClampNonNegative(_timeProvider.GetElapsedTime(finalizationStartTimestamp));
+        }
+
+        if (remainingBudget <= TimeSpan.Zero)
+        {
+            return await CommitValidationBudgetExhaustedAsync(
+                lease,
+                executionDuration,
+                lastRenewalError).ConfigureAwait(false);
+        }
+
+        using var finalizationCts = new CancellationTokenSource(remainingBudget, _timeProvider);
+
+        var validationOutcome = ValidateOptimizerResultWithinBudget(
+            lease.Problem,
+            optimizerResult,
+            finalizationStartTimestamp);
+
+        if (validationOutcome.IsBudgetExpired)
+        {
+            return await CommitValidationBudgetExhaustedAsync(
+                lease,
+                executionDuration,
+                lastRenewalError).ConfigureAwait(false);
         }
 
         var command = BuildFinalizeCommand(lease, optimizerResult, validationOutcome, executionDuration);
@@ -530,7 +641,8 @@ public sealed class JobAttemptExecutor
 
     private async Task<JobExecutionCycleResult> HandleInfrastructureInterruptionAsync(
         JobExecutionLease lease,
-        TimeSpan executionDuration,
+        SolverExecutionEvidence executionEvidence,
+        TimeSpan? executionDuration,
         string failureDetail,
         Exception? lastRenewalError)
     {
@@ -544,7 +656,7 @@ public sealed class JobAttemptExecutor
                     lease.JobId,
                     lease.AttemptId,
                     lease.FenceToken,
-                    SolverExecutionEvidence.Executed,
+                    executionEvidence,
                     executionDuration,
                     failureDetail,
                     GetUtcNow()),

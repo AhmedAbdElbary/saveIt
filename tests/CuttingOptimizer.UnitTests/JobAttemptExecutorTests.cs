@@ -46,6 +46,14 @@ public sealed class JobAttemptExecutorTests
             {
                 events.Add($"start:{cmd.AlgorithmName}:{cmd.AlgorithmVersion}");
                 return Task.FromResult(new CommitStartResult(CommitStartOutcome.Started, cmd.UtcNow, null));
+            },
+            OnRenewLease = cmd =>
+            {
+                events.Add("renew:immediate");
+                return Task.FromResult(new LeaseRenewalResult(
+                    LeaseRenewalOutcome.Renewed,
+                    cmd.UtcNow.Add(JobExecutionPolicy.LeaseDuration),
+                    null));
             }
         };
         var finalizationPort = new FakeFinalizationPort
@@ -70,7 +78,7 @@ public sealed class JobAttemptExecutorTests
 
         Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, result.Outcome);
         Assert.Equal(
-            ["start:FakeOpt:1.0.0", "optimize:123:750", "finalize:Completed"],
+            ["start:FakeOpt:1.0.0", "renew:immediate", "optimize:123:750", "finalize:Completed"],
             events);
         Assert.Equal(1, optimizer.CallCount);
         Assert.NotNull(finalizationPort.LastFinalizeCommand);
@@ -181,7 +189,8 @@ public sealed class JobAttemptExecutorTests
             OnRenewLease = cmd =>
             {
                 var current = Interlocked.Increment(ref renewCount);
-                if (current == 1)
+                // Call 1: immediate post-start renewal; Call 2: first 5s periodic tick; Call 3: second 5s tick surfaces Cancellation.
+                if (current <= 2)
                 {
                     return Task.FromResult(new LeaseRenewalResult(
                         LeaseRenewalOutcome.Renewed,
@@ -218,7 +227,7 @@ public sealed class JobAttemptExecutorTests
 
         // First 5s tick renews without interruption.
         clock.Advance(JobExecutionPolicy.LeaseRenewalInterval);
-        await WaitUntilAsync(() => { return Volatile.Read(ref renewCount) >= 1; });
+        await WaitUntilAsync(() => { return Volatile.Read(ref renewCount) >= 2; });
 
         // Second 5s tick surfaces pending Cancellation and triggers cooperative stop.
         clock.Advance(JobExecutionPolicy.LeaseRenewalInterval);
@@ -226,7 +235,7 @@ public sealed class JobAttemptExecutorTests
         var result = await executionTask.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.True(cancelObservedInOptimizer);
-        Assert.Equal(2, renewCount);
+        Assert.Equal(3, renewCount);
         Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, result.Outcome);
         Assert.Equal(0, finalizationPort.InfraInterruptionCallCount);
         Assert.Equal(1, finalizationPort.FinalizeCallCount);
@@ -240,11 +249,20 @@ public sealed class JobAttemptExecutorTests
         var lease = CreateLease();
         var enteredOptimizer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        var renewCount = 0;
         var leasePort = new FakeLeasePort
         {
             ClaimResult = new ClaimAttemptResult(lease),
-            OnRenewLease = _ =>
+            OnRenewLease = cmd =>
             {
+                if (Interlocked.Increment(ref renewCount) == 1)
+                {
+                    return Task.FromResult(new LeaseRenewalResult(
+                        LeaseRenewalOutcome.Renewed,
+                        cmd.UtcNow.Add(JobExecutionPolicy.LeaseDuration),
+                        null));
+                }
+
                 return Task.FromResult(new LeaseRenewalResult(LeaseRenewalOutcome.FenceMismatchOrNotFound, null, null));
             }
         };
@@ -282,11 +300,20 @@ public sealed class JobAttemptExecutorTests
         var renewalAttempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finishOptimizer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        var renewCount = 0;
         var leasePort = new FakeLeasePort
         {
             ClaimResult = new ClaimAttemptResult(lease),
-            OnRenewLease = _ =>
+            OnRenewLease = cmd =>
             {
+                if (Interlocked.Increment(ref renewCount) == 1)
+                {
+                    return Task.FromResult(new LeaseRenewalResult(
+                        LeaseRenewalOutcome.Renewed,
+                        cmd.UtcNow.Add(JobExecutionPolicy.LeaseDuration),
+                        null));
+                }
+
                 renewalAttempted.TrySetResult();
                 return Task.FromException<LeaseRenewalResult>(new IOException("Transient network blip."));
             }
@@ -359,11 +386,20 @@ public sealed class JobAttemptExecutorTests
         var enteredOptimizer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var stoppingCts = new CancellationTokenSource();
 
+        var renewCount = 0;
         var leasePort = new FakeLeasePort
         {
             ClaimResult = new ClaimAttemptResult(lease),
             OnRenewLease = cmd =>
             {
+                if (Interlocked.Increment(ref renewCount) == 1)
+                {
+                    return Task.FromResult(new LeaseRenewalResult(
+                        LeaseRenewalOutcome.Renewed,
+                        cmd.UtcNow.Add(JobExecutionPolicy.LeaseDuration),
+                        null));
+                }
+
                 return Task.FromResult(new LeaseRenewalResult(
                     LeaseRenewalOutcome.Renewed,
                     cmd.UtcNow.Add(JobExecutionPolicy.LeaseDuration),
@@ -714,6 +750,312 @@ public sealed class JobAttemptExecutorTests
         Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, result.Outcome);
         Assert.Equal(1, finalizationPort.InfraInterruptionCallCount);
         Assert.Equal(1, finalizationPort.FinalizeCallCount);
+    }
+
+    [Fact]
+    public async Task Host_shutdown_before_start_blocked_by_pending_interruption_finalizes_unstarted_attempt()
+    {
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var lease = CreateLease();
+        using var stoppingCts = new CancellationTokenSource();
+
+        var leasePort = new FakeLeasePort
+        {
+            ClaimResult = new ClaimAttemptResult(lease),
+            OnClaim = () =>
+            {
+                stoppingCts.Cancel();
+            }
+        };
+        var finalizationPort = new FakeFinalizationPort
+        {
+            OnInfraInterruption = _ =>
+            {
+                return Task.FromResult(new InfrastructureInterruptionResult(
+                    InfrastructureInterruptionOutcome.BlockedByPendingInterruption,
+                    null,
+                    BuildSnapshot(lease, JobStatus.Queued)));
+            },
+            OnFinalize = _ =>
+            {
+                return Task.FromResult(new FinalizationResult(FinalizationOutcome.Finalized, BuildSnapshot(lease, JobStatus.Cancelled)));
+            }
+        };
+        var optimizer = new FakeOptimizer();
+
+        var executor = new JobAttemptExecutor(leasePort, finalizationPort, optimizer, clock);
+        var result = await executor.ExecuteNextAsync(stoppingCts.Token);
+
+        Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, result.Outcome);
+        Assert.Equal(0, leasePort.CommitStartCallCount);
+        Assert.Equal(0, optimizer.CallCount);
+        Assert.Equal(1, finalizationPort.InfraInterruptionCallCount);
+        Assert.Equal(SolverExecutionEvidence.NotStarted, finalizationPort.LastInfraCommand!.ExecutionEvidence);
+        Assert.Equal(1, finalizationPort.FinalizeCallCount);
+        Assert.Null(finalizationPort.LastFinalizeCommand!.RawSolverTerminationReason);
+        Assert.Null(finalizationPort.LastFinalizeCommand.ValidatedPlan);
+        Assert.Null(finalizationPort.LastFinalizeCommand.ExecutionDuration);
+    }
+
+    [Theory]
+    [InlineData(LeaseRenewalOutcome.FenceMismatchOrNotFound)]
+    [InlineData(LeaseRenewalOutcome.AlreadyTerminal)]
+    public async Task Immediate_post_start_renewal_runs_before_optimizer_and_aborts_on_lost_lease(LeaseRenewalOutcome outcome)
+    {
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var lease = CreateLease();
+        var leasePort = new FakeLeasePort
+        {
+            ClaimResult = new ClaimAttemptResult(lease),
+            OnRenewLease = _ =>
+            {
+                return Task.FromResult(new LeaseRenewalResult(outcome, null, null));
+            }
+        };
+        var finalizationPort = new FakeFinalizationPort();
+        var optimizer = new FakeOptimizer();
+
+        var executor = new JobAttemptExecutor(leasePort, finalizationPort, optimizer, clock);
+        var result = await executor.ExecuteNextAsync();
+
+        Assert.Equal(JobExecutionCycleOutcome.LeaseOwnershipLost, result.Outcome);
+        Assert.Equal(1, leasePort.CommitStartCallCount);
+        Assert.Equal(0, optimizer.CallCount);
+        Assert.Equal(0, finalizationPort.FinalizeCallCount);
+        Assert.Equal(0, finalizationPort.InfraInterruptionCallCount);
+    }
+
+    [Fact]
+    public async Task Immediate_post_start_renewal_honors_pending_interruption_with_zero_optimizer_invocations()
+    {
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var lease = CreateLease();
+        var leasePort = new FakeLeasePort
+        {
+            ClaimResult = new ClaimAttemptResult(lease),
+            OnRenewLease = cmd =>
+            {
+                return Task.FromResult(new LeaseRenewalResult(
+                    LeaseRenewalOutcome.Renewed,
+                    cmd.UtcNow.Add(JobExecutionPolicy.LeaseDuration),
+                    new JobInterruption(JobInterruptionKind.Cancellation, cmd.UtcNow)));
+            }
+        };
+        var finalizationPort = new FakeFinalizationPort
+        {
+            OnFinalize = _ =>
+            {
+                return Task.FromResult(new FinalizationResult(FinalizationOutcome.Finalized, BuildSnapshot(lease, JobStatus.Cancelled)));
+            }
+        };
+        var optimizer = new FakeOptimizer();
+
+        var executor = new JobAttemptExecutor(leasePort, finalizationPort, optimizer, clock);
+        var result = await executor.ExecuteNextAsync();
+
+        Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, result.Outcome);
+        Assert.Equal(1, leasePort.CommitStartCallCount);
+        Assert.Equal(0, optimizer.CallCount);
+        Assert.Equal(1, finalizationPort.FinalizeCallCount);
+        Assert.Null(finalizationPort.LastFinalizeCommand!.RawSolverTerminationReason);
+        Assert.Null(finalizationPort.LastFinalizeCommand.ValidatedPlan);
+        Assert.Null(finalizationPort.LastFinalizeCommand.ExecutionDuration);
+    }
+
+    [Fact]
+    public async Task Host_shutdown_during_immediate_post_start_renewal_records_unknown_infrastructure_interruption()
+    {
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var lease = CreateLease();
+        using var stoppingCts = new CancellationTokenSource();
+
+        var leasePort = new FakeLeasePort
+        {
+            ClaimResult = new ClaimAttemptResult(lease),
+            OnRenewLease = _ =>
+            {
+                stoppingCts.Cancel();
+                return Task.FromException<LeaseRenewalResult>(new OperationCanceledException(stoppingCts.Token));
+            }
+        };
+        var finalizationPort = new FakeFinalizationPort();
+        var optimizer = new FakeOptimizer();
+
+        var executor = new JobAttemptExecutor(leasePort, finalizationPort, optimizer, clock);
+        var result = await executor.ExecuteNextAsync(stoppingCts.Token);
+
+        Assert.Equal(JobExecutionCycleOutcome.InfrastructureInterrupted, result.Outcome);
+        Assert.Equal(1, leasePort.CommitStartCallCount);
+        Assert.Equal(0, optimizer.CallCount);
+        Assert.Equal(1, finalizationPort.InfraInterruptionCallCount);
+        Assert.Equal(SolverExecutionEvidence.Unknown, finalizationPort.LastInfraCommand!.ExecutionEvidence);
+        Assert.Null(finalizationPort.LastInfraCommand.ExecutionDuration);
+    }
+
+    [Fact]
+    public async Task Timed_out_solver_whose_validation_exhausts_budget_records_timeout_before_finalizing()
+    {
+        var events = new List<string>();
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var problem = CreateProblem();
+        var lease = CreateLease(problem);
+        var retainedPlan = BuildSimplePlan(problem, SolverTerminationReason.TimedOut);
+
+        var leasePort = new FakeLeasePort { ClaimResult = new ClaimAttemptResult(lease) };
+        var finalizationPort = new FakeFinalizationPort
+        {
+            OnRecordTimeout = _ =>
+            {
+                events.Add("record-timeout");
+                return Task.FromResult(new InterruptionRecordResult(
+                    InterruptionRecordOutcome.InterruptionRecordedPending,
+                    new JobStatusSnapshot(
+                        lease.JobId, "internal-owner", JobStatus.Running,
+                        new JobInterruption(JobInterruptionKind.Timeout, InitialUtc.UtcDateTime),
+                        null, null, null, true, 1, false, InitialUtc.UtcDateTime, InitialUtc.UtcDateTime, null)));
+            },
+            OnFinalize = cmd =>
+            {
+                events.Add($"finalize:{cmd.FailureReason}");
+                return Task.FromResult(new FinalizationResult(FinalizationOutcome.Finalized, BuildSnapshot(lease, JobStatus.TimedOut)));
+            }
+        };
+        var optimizer = new FakeOptimizer
+        {
+            OnOptimize = (_, limits, _) =>
+            {
+                return CreateResult(retainedPlan, SolverTerminationReason.TimedOut, limits.CandidateEvaluations);
+            }
+        };
+
+        var executor = new JobAttemptExecutor(
+            leasePort,
+            finalizationPort,
+            optimizer,
+            clock,
+            (p, c) =>
+            {
+                events.Add("validate");
+                clock.Advance(JobExecutionPolicy.ValidationFinalizationBudget);
+                return CuttingPlanValidator.Validate(p, c);
+            });
+
+        var result = await executor.ExecuteNextAsync();
+
+        Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, result.Outcome);
+        Assert.Equal(["record-timeout", "validate", "finalize:ValidationBudgetExhausted"], events);
+        Assert.Null(finalizationPort.LastFinalizeCommand!.ValidatedPlan);
+        Assert.Null(finalizationPort.LastFinalizeCommand.RawSolverTerminationReason);
+    }
+
+    [Fact]
+    public async Task Start_blocked_by_interruption_finalization_failure_returns_persistence_failed_outcome()
+    {
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var lease = CreateLease();
+        var leasePort = new FakeLeasePort
+        {
+            ClaimResult = new ClaimAttemptResult(lease),
+            OnCommitStart = _ =>
+            {
+                return Task.FromResult(new CommitStartResult(
+                    CommitStartOutcome.BlockedByInterruption,
+                    null,
+                    new JobInterruption(JobInterruptionKind.Cancellation, InitialUtc.UtcDateTime)));
+            }
+        };
+        var finalizationPort = new FakeFinalizationPort
+        {
+            OnFinalize = _ =>
+            {
+                return Task.FromException<FinalizationResult>(new TimeoutException("DB unavailable closing unstarted attempt."));
+            }
+        };
+        var optimizer = new FakeOptimizer();
+
+        var executor = new JobAttemptExecutor(leasePort, finalizationPort, optimizer, clock);
+        var result = await executor.ExecuteNextAsync();
+
+        Assert.Equal(JobExecutionCycleOutcome.FinalizationPersistenceFailed, result.Outcome);
+        Assert.Equal(0, optimizer.CallCount);
+        Assert.IsType<TimeoutException>(result.Error);
+        Assert.Contains("Cancellation", result.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Renewal_cleanup_elapsed_time_counts_against_five_second_post_optimize_budget()
+    {
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var problem = CreateProblem();
+        var lease = CreateLease(problem);
+        var validPlan = BuildSimplePlan(problem, SolverTerminationReason.Completed);
+        var enteredOptimizer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var renewalInFlight = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRenewal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var validatorCalled = false;
+        var renewCount = 0;
+
+        var leasePort = new FakeLeasePort
+        {
+            ClaimResult = new ClaimAttemptResult(lease),
+            OnRenewLease = async cmd =>
+            {
+                if (Interlocked.Increment(ref renewCount) == 1)
+                {
+                    return new LeaseRenewalResult(
+                        LeaseRenewalOutcome.Renewed,
+                        cmd.UtcNow.Add(JobExecutionPolicy.LeaseDuration),
+                        null);
+                }
+
+                // Simulate a slow in-flight renewal call that finishes only after the full 5s post-Optimize budget elapses.
+                renewalInFlight.TrySetResult();
+                await releaseRenewal.Task;
+                return new LeaseRenewalResult(
+                    LeaseRenewalOutcome.Renewed,
+                    cmd.UtcNow.Add(JobExecutionPolicy.LeaseDuration),
+                    null);
+            }
+        };
+        var finalizationPort = new FakeFinalizationPort();
+        var optimizer = new FakeOptimizer
+        {
+            OnOptimize = (_, limits, _) =>
+            {
+                enteredOptimizer.TrySetResult();
+                renewalInFlight.Task.GetAwaiter().GetResult();
+                return CreateResult(validPlan, SolverTerminationReason.Completed, limits.CandidateEvaluations);
+            }
+        };
+
+        var executor = new JobAttemptExecutor(
+            leasePort,
+            finalizationPort,
+            optimizer,
+            clock,
+            (p, c) =>
+            {
+                validatorCalled = true;
+                return CuttingPlanValidator.Validate(p, c);
+            });
+
+        var executionTask = executor.ExecuteNextAsync();
+        await enteredOptimizer.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Start the in-flight periodic renewal, let Optimize return, then spend the entire 5s budget during renewal cleanup.
+        clock.Advance(JobExecutionPolicy.LeaseRenewalInterval);
+        await renewalInFlight.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(25);
+        clock.Advance(JobExecutionPolicy.ValidationFinalizationBudget);
+        releaseRenewal.TrySetResult();
+
+        var result = await executionTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(JobExecutionCycleOutcome.CompletedTerminalCommit, result.Outcome);
+        Assert.False(validatorCalled);
+        Assert.Equal(1, finalizationPort.FinalizeCallCount);
+        Assert.Null(finalizationPort.LastFinalizeCommand!.ValidatedPlan);
+        Assert.Equal(JobFailureReason.ValidationBudgetExhausted, finalizationPort.LastFinalizeCommand.FailureReason);
     }
 
     private static CuttingProblem CreateProblem()
