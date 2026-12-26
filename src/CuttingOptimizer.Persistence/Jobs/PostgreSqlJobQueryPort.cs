@@ -17,6 +17,64 @@ public sealed class PostgreSqlJobQueryPort : IJobQueryPort
         _dbContext = dbContext;
     }
 
+    public async Task<JobIdempotencyLookupResult?> GetByIdempotencyKeyAsync(
+        string idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrEmpty(idempotencyKey))
+        {
+            throw new ArgumentException("Idempotency key must not be null or empty.", nameof(idempotencyKey));
+        }
+
+        var row = await _dbContext.Jobs
+            .AsNoTracking()
+            .Where(job => job.IdempotencyKey == idempotencyKey)
+            .Select(static job => new
+            {
+                job.RequestFingerprint,
+                job.JobId,
+                job.TrustedOwner,
+                job.Status,
+                job.PendingInterruptionKind,
+                job.PendingInterruptionAtUtc,
+                job.CommittedTerminationReason,
+                job.RawSolverTerminationReason,
+                job.FailureReason,
+                job.InitialStartCommittedAtUtc,
+                job.AttemptCount,
+                job.HasRetainedPlan,
+                job.CreatedAtUtc,
+                job.UpdatedAtUtc,
+                job.CompletedAtUtc
+            })
+            .SingleOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (row is null)
+        {
+            return null;
+        }
+
+        var pendingInterruption = BuildPendingInterruption(row.PendingInterruptionKind, row.PendingInterruptionAtUtc, row.JobId);
+
+        var snapshot = new JobStatusSnapshot(
+            row.JobId,
+            row.TrustedOwner,
+            row.Status,
+            pendingInterruption,
+            row.CommittedTerminationReason,
+            row.RawSolverTerminationReason,
+            row.FailureReason,
+            row.InitialStartCommittedAtUtc.HasValue,
+            row.AttemptCount,
+            row.HasRetainedPlan,
+            row.CreatedAtUtc,
+            row.UpdatedAtUtc,
+            row.CompletedAtUtc);
+
+        return new JobIdempotencyLookupResult(row.RequestFingerprint, snapshot);
+    }
+
     public async Task<JobStatusSnapshot?> GetStatusAsync(Guid jobId, CancellationToken cancellationToken = default)
     {
         var row = await _dbContext.Jobs

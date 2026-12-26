@@ -505,7 +505,7 @@ public class JobLifecycleTests
         Assert.Equal(["RequestCancellationAsync"], GetMethodNames(typeof(IJobCancellationPort)));
         Assert.Equal(["FinalizeTerminalOutcomeAsync", "RecordInfrastructureInterruptionAsync", "RecordTimeoutAsync"], GetMethodNames(typeof(IJobFinalizationPort)));
         Assert.Equal(["FindJobsRequiringRecoveryAsync", "FindJobsRequiringRecoveryPageAsync", "ReconcileExpiredLeaseAsync", "TryFinalizeLeaseFreeInterruptionAsync"], GetMethodNames(typeof(IJobRecoveryPort)));
-        Assert.Equal(["GetCommittedResultAsync", "GetStatusAsync", "GetUsageAuditAsync", "ListJobsAsync"], GetMethodNames(typeof(IJobQueryPort)));
+        Assert.Equal(["GetByIdempotencyKeyAsync", "GetCommittedResultAsync", "GetStatusAsync", "GetUsageAuditAsync", "ListJobsAsync"], GetMethodNames(typeof(IJobQueryPort)));
 
         Assert.Null(typeof(JobSummarySnapshot).GetProperty("Plan"));
         Assert.Null(typeof(JobSummarySnapshot).GetProperty("Bars"));

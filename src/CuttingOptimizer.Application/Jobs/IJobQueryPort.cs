@@ -18,9 +18,17 @@ public sealed class CommittedJobResultReadOutcome(
         : result;
 }
 
+/// <summary>Persisted job identity and status view returned by idempotency-key lookup.</summary>
+public sealed class JobIdempotencyLookupResult(string requestFingerprint, JobStatusSnapshot snapshot)
+{
+    public string RequestFingerprint { get; } = JobContractGuards.RequireNonBlank(requestFingerprint, nameof(requestFingerprint));
+    public JobStatusSnapshot Snapshot { get; } = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
+}
+
 /// <summary>Segregated bounded read port for status polling, cursor listing, committed results, and usage audits.</summary>
 public interface IJobQueryPort
 {
+    Task<JobIdempotencyLookupResult?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default);
     Task<JobStatusSnapshot?> GetStatusAsync(Guid jobId, CancellationToken cancellationToken = default);
     Task<JobListPage> ListJobsAsync(JobListQuery query, CancellationToken cancellationToken = default);
     Task<CommittedJobResultReadOutcome> GetCommittedResultAsync(Guid jobId, CancellationToken cancellationToken = default);

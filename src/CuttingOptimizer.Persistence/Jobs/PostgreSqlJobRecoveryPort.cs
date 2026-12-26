@@ -26,14 +26,41 @@ public sealed class PostgreSqlJobRecoveryPort : IJobRecoveryPort
                pending_interruption_at_utc,
                active_attempt_id,
                lease_expires_at_utc,
-               COALESCE(lease_expires_at_utc, updated_at_utc) AS ordering_timestamp_utc
-        FROM public.jobs
-        WHERE status IN ('Queued', 'Running')
-          AND (
-                (pending_interruption_kind IS NOT NULL AND (active_attempt_id IS NULL OR lease_expires_at_utc <= @utcNow))
-                OR (active_attempt_id IS NOT NULL AND lease_expires_at_utc <= @utcNow)
-              )
-        ORDER BY COALESCE(lease_expires_at_utc, updated_at_utc) ASC, job_id ASC
+               ordering_timestamp_utc
+        FROM (
+            (
+                SELECT job_id,
+                       status,
+                       pending_interruption_kind,
+                       pending_interruption_at_utc,
+                       active_attempt_id,
+                       lease_expires_at_utc,
+                       lease_expires_at_utc AS ordering_timestamp_utc
+                FROM public.jobs
+                WHERE active_attempt_id IS NOT NULL
+                  AND status IN ('Queued', 'Running')
+                  AND lease_expires_at_utc <= @utcNow
+                ORDER BY lease_expires_at_utc ASC, job_id ASC
+                LIMIT @maxCount
+            )
+            UNION ALL
+            (
+                SELECT job_id,
+                       status,
+                       pending_interruption_kind,
+                       pending_interruption_at_utc,
+                       active_attempt_id,
+                       lease_expires_at_utc,
+                       updated_at_utc AS ordering_timestamp_utc
+                FROM public.jobs
+                WHERE pending_interruption_kind IS NOT NULL
+                  AND status IN ('Queued', 'Running')
+                  AND active_attempt_id IS NULL
+                ORDER BY updated_at_utc ASC, job_id ASC
+                LIMIT @maxCount
+            )
+        ) AS recovery_candidates
+        ORDER BY ordering_timestamp_utc ASC, job_id ASC
         LIMIT @maxCount;
         """;
 
@@ -44,15 +71,43 @@ public sealed class PostgreSqlJobRecoveryPort : IJobRecoveryPort
                pending_interruption_at_utc,
                active_attempt_id,
                lease_expires_at_utc,
-               COALESCE(lease_expires_at_utc, updated_at_utc) AS ordering_timestamp_utc
-        FROM public.jobs
-        WHERE status IN ('Queued', 'Running')
-          AND (
-                (pending_interruption_kind IS NOT NULL AND (active_attempt_id IS NULL OR lease_expires_at_utc <= @utcNow))
-                OR (active_attempt_id IS NOT NULL AND lease_expires_at_utc <= @utcNow)
-              )
-          AND (COALESCE(lease_expires_at_utc, updated_at_utc), job_id) > (@afterOrderingTimestampUtc, @afterJobId)
-        ORDER BY COALESCE(lease_expires_at_utc, updated_at_utc) ASC, job_id ASC
+               ordering_timestamp_utc
+        FROM (
+            (
+                SELECT job_id,
+                       status,
+                       pending_interruption_kind,
+                       pending_interruption_at_utc,
+                       active_attempt_id,
+                       lease_expires_at_utc,
+                       lease_expires_at_utc AS ordering_timestamp_utc
+                FROM public.jobs
+                WHERE active_attempt_id IS NOT NULL
+                  AND status IN ('Queued', 'Running')
+                  AND lease_expires_at_utc <= @utcNow
+                  AND (lease_expires_at_utc, job_id) > (@afterOrderingTimestampUtc, @afterJobId)
+                ORDER BY lease_expires_at_utc ASC, job_id ASC
+                LIMIT @maxCount
+            )
+            UNION ALL
+            (
+                SELECT job_id,
+                       status,
+                       pending_interruption_kind,
+                       pending_interruption_at_utc,
+                       active_attempt_id,
+                       lease_expires_at_utc,
+                       updated_at_utc AS ordering_timestamp_utc
+                FROM public.jobs
+                WHERE pending_interruption_kind IS NOT NULL
+                  AND status IN ('Queued', 'Running')
+                  AND active_attempt_id IS NULL
+                  AND (updated_at_utc, job_id) > (@afterOrderingTimestampUtc, @afterJobId)
+                ORDER BY updated_at_utc ASC, job_id ASC
+                LIMIT @maxCount
+            )
+        ) AS recovery_candidates
+        ORDER BY ordering_timestamp_utc ASC, job_id ASC
         LIMIT @maxCount;
         """;
 

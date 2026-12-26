@@ -157,6 +157,72 @@ public sealed class PostgreSqlJobRecoveryTests
     }
 
     [Fact]
+    public async Task FindJobsRequiringRecoveryPageAsync_merges_expired_leases_and_lease_free_interruptions_without_duplicates()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var sharedCreatedAt = BaseUtc.AddMinutes(-3);
+        var expiredA = PersistedJobSeedBuilder.CreateRunningJob(sharedCreatedAt);
+        var expiredB = PersistedJobSeedBuilder.CreateRunningJob(sharedCreatedAt.AddSeconds(10));
+        var expiredWithCancel = PersistedJobSeedBuilder.CreateRunningJob(sharedCreatedAt.AddSeconds(20));
+        expiredWithCancel.Job.PendingInterruptionKind = JobInterruptionKind.Cancellation;
+        expiredWithCancel.Job.PendingInterruptionAtUtc = BaseUtc.AddMinutes(-1);
+
+        var leaseFreeCancel = PersistedJobSeedBuilder.CreateRetryPendingJob(sharedCreatedAt, priorAttemptStarted: true);
+        leaseFreeCancel.Job.PendingInterruptionKind = JobInterruptionKind.Cancellation;
+        leaseFreeCancel.Job.PendingInterruptionAtUtc = sharedCreatedAt.AddSeconds(5);
+        leaseFreeCancel.Job.UpdatedAtUtc = expiredA.Job.LeaseExpiresAtUtc!.Value;
+
+        var leaseFreeTimeout = PersistedJobSeedBuilder.CreateRetryPendingJob(sharedCreatedAt, priorAttemptStarted: false);
+        leaseFreeTimeout.Job.PendingInterruptionKind = JobInterruptionKind.Timeout;
+        leaseFreeTimeout.Job.PendingInterruptionAtUtc = sharedCreatedAt.AddSeconds(15);
+        leaseFreeTimeout.Job.UpdatedAtUtc = expiredB.Job.LeaseExpiresAtUtc!.Value.AddSeconds(5);
+
+        await using (var dbContext = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await expiredA.SaveAsync(dbContext);
+            await expiredB.SaveAsync(dbContext);
+            await expiredWithCancel.SaveAsync(dbContext);
+            await leaseFreeCancel.SaveAsync(dbContext);
+            await leaseFreeTimeout.SaveAsync(dbContext);
+        }
+
+        var expectedOrder = new (DateTime OrderTs, Guid JobId)[]
+        {
+            (expiredA.Job.LeaseExpiresAtUtc!.Value, expiredA.Job.JobId),
+            (leaseFreeCancel.Job.UpdatedAtUtc, leaseFreeCancel.Job.JobId),
+            (expiredB.Job.LeaseExpiresAtUtc!.Value, expiredB.Job.JobId),
+            (leaseFreeTimeout.Job.UpdatedAtUtc, leaseFreeTimeout.Job.JobId),
+            (expiredWithCancel.Job.LeaseExpiresAtUtc!.Value, expiredWithCancel.Job.JobId)
+        }
+        .OrderBy(static entry => entry.OrderTs)
+        .ThenBy(static entry => entry.JobId)
+        .Select(static entry => entry.JobId)
+        .ToArray();
+
+        await using var dataSource = NpgsqlDataSource.Create(db.ConnectionString);
+        var recoveryPort = new PostgreSqlJobRecoveryPort(dataSource, new ControlledTimeProvider(BaseUtc));
+
+        var seen = new List<Guid>();
+        JobRecoveryCursor? cursor = null;
+        do
+        {
+            var page = await recoveryPort.FindJobsRequiringRecoveryPageAsync(BaseUtc, maxCount: 2, afterCursor: cursor);
+            for (var i = 0; i < page.Candidates.Count; i++)
+            {
+                seen.Add(page.Candidates[i].JobId);
+            }
+
+            cursor = page.NextCursor;
+        }
+        while (cursor is not null);
+
+        Assert.Equal(expectedOrder, seen);
+        Assert.Equal(expectedOrder.Length, seen.Distinct().Count());
+    }
+
+    [Fact]
     public async Task Restart_after_start_before_solver_invocation_preserves_single_eligibility_and_unknown_duration()
     {
         await using var db = await _fixture.CreateDatabaseAsync();
