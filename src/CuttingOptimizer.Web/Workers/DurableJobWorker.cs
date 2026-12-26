@@ -31,8 +31,50 @@ public sealed class DurableJobWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var hasRunStartupRecovery = false;
+        long lastRecoveryTimestamp = 0;
+
         while (!stoppingToken.IsCancellationRequested)
         {
+            if (ShouldRunRecovery(hasRunStartupRecovery, lastRecoveryTimestamp))
+            {
+                var recoverySucceeded = false;
+                try
+                {
+                    var recoveryResult = await ExecuteRecoveryPassAsync(stoppingToken).ConfigureAwait(false);
+                    LogRecoveryResult(recoveryResult);
+                    hasRunStartupRecovery = true;
+                    recoverySucceeded = true;
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Unhandled error while reconciling expired or interrupted durable cutting optimization jobs.");
+                }
+                finally
+                {
+                    lastRecoveryTimestamp = _timeProvider.GetTimestamp();
+                }
+
+                if (stoppingToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (!recoverySucceeded)
+                {
+                    if (!await DelayForNextPollAsync(stoppingToken).ConfigureAwait(false))
+                    {
+                        return;
+                    }
+
+                    continue;
+                }
+            }
+
             JobExecutionCycleResult? result = null;
             try
             {
@@ -50,16 +92,66 @@ public sealed class DurableJobWorker : BackgroundService
 
             if (ShouldWaitBeforeNextPoll(result))
             {
-                try
-                {
-                    // Use a fresh delay per idle/failed cycle so slow failures still get a full cooldown.
-                    await Task.Delay(JobExecutionPolicy.WorkerPollInterval, _timeProvider, stoppingToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                if (!await DelayForNextPollAsync(stoppingToken).ConfigureAwait(false))
                 {
                     return;
                 }
             }
+        }
+    }
+
+    private bool ShouldRunRecovery(bool hasRunStartupRecovery, long lastRecoveryTimestamp)
+    {
+        if (!hasRunStartupRecovery)
+        {
+            return true;
+        }
+
+        return _timeProvider.GetElapsedTime(lastRecoveryTimestamp) >= JobRecoveryCoordinator.PeriodicRecoveryInterval;
+    }
+
+    private async Task<JobRecoveryPassResult> ExecuteRecoveryPassAsync(CancellationToken stoppingToken)
+    {
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var coordinator = scope.ServiceProvider.GetRequiredService<JobRecoveryCoordinator>();
+        return await coordinator.RecoverPendingAsync(stoppingToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> DelayForNextPollAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            // Use a fresh delay per idle/failed cycle so slow failures still get a full cooldown.
+            await Task.Delay(JobExecutionPolicy.WorkerPollInterval, _timeProvider, stoppingToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    private void LogRecoveryResult(JobRecoveryPassResult result)
+    {
+        if (result.HasRecoveredAny)
+        {
+            _logger.LogInformation(
+                "Durable worker recovery pass found {CandidatesFound} job(s): finalized {FinalizedCount}, scheduled retry for {RetryCount}, exhausted {ExhaustedCount}, skipped {SkippedCount}, failed {FailureCount}.",
+                result.CandidatesFound,
+                result.FinalizedInterruptionCount,
+                result.RetryScheduledCount,
+                result.ExhaustedAndFailedCount,
+                result.SkippedCount,
+                result.Failures.Count);
+        }
+
+        for (var i = 0; i < result.Failures.Count; i++)
+        {
+            var failure = result.Failures[i];
+            _logger.LogError(
+                failure.Error,
+                "Durable worker recovery failed for job {JobId}; skipping candidate for this pass.",
+                failure.JobId);
         }
     }
 
