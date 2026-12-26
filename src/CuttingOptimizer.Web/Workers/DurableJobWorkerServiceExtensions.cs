@@ -9,7 +9,8 @@ public static class DurableJobWorkerServiceExtensions
 {
     /// <summary>
     /// Registers <see cref="TimeProvider"/>, <see cref="ICuttingOptimizer"/>, scoped
-    /// <see cref="JobAttemptExecutor"/>, and the hosted <see cref="DurableJobWorker"/>.
+    /// <see cref="JobAttemptExecutor"/>, scoped <see cref="JobRecoveryCoordinator"/>, and the
+    /// hosted <see cref="DurableJobWorker"/>.
     /// </summary>
     public static IServiceCollection AddDurableJobWorker(this IServiceCollection services)
     {
@@ -27,6 +28,13 @@ public static class DurableJobWorkerServiceExtensions
                 sp.GetRequiredService<IJobExecutionLeasePort>(),
                 sp.GetRequiredService<IJobFinalizationPort>(),
                 sp.GetRequiredService<ICuttingOptimizer>(),
+                sp.GetRequiredService<TimeProvider>());
+        });
+
+        services.AddScoped(static sp =>
+        {
+            return new JobRecoveryCoordinator(
+                sp.GetRequiredService<IJobRecoveryPort>(),
                 sp.GetRequiredService<TimeProvider>());
         });
 

@@ -45,6 +45,7 @@ public static class PersistenceServiceCollectionExtensions
         services.AddScoped<IJobExecutionLeasePort, PostgreSqlJobExecutionLeasePort>();
         services.AddScoped<IJobCancellationPort, PostgreSqlJobCancellationPort>();
         services.AddScoped<IJobFinalizationPort, PostgreSqlJobFinalizationPort>();
+        services.AddScoped<IJobRecoveryPort, PostgreSqlJobRecoveryPort>();
 
         return services;
     }

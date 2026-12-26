@@ -345,6 +345,10 @@ public sealed class DurableJobWorkerIntegrationTests
         {
             return new UnusedFinalizationPort();
         });
+        services.AddScoped<IJobRecoveryPort>(_ =>
+        {
+            return new UnusedRecoveryPort();
+        });
         services.AddDurableJobWorker();
 
         using var provider = services.BuildServiceProvider();
@@ -525,6 +529,34 @@ public sealed class DurableJobWorkerIntegrationTests
 
         public Task<InfrastructureInterruptionResult> RecordInfrastructureInterruptionAsync(
             InfrastructureInterruptionCommand command,
+            CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+    }
+
+    private sealed class UnusedRecoveryPort : IJobRecoveryPort
+    {
+        public Task<IReadOnlyList<RecoveryCandidate>> FindJobsRequiringRecoveryAsync(
+            DateTime utcNow,
+            int maxCount,
+            CancellationToken cancellationToken = default)
+        {
+            IReadOnlyList<RecoveryCandidate> empty = Array.Empty<RecoveryCandidate>();
+            return Task.FromResult(empty);
+        }
+
+        public Task<LeaseFreeFinalizationResult> TryFinalizeLeaseFreeInterruptionAsync(
+            Guid jobId,
+            DateTime utcNow,
+            CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<ExpiredLeaseReconciliationResult> ReconcileExpiredLeaseAsync(
+            Guid jobId,
+            DateTime utcNow,
             CancellationToken cancellationToken = default)
         {
             throw new NotSupportedException();
