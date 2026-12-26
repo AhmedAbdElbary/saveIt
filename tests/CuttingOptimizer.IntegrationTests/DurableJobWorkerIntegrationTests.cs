@@ -311,6 +311,63 @@ public sealed class DurableJobWorkerIntegrationTests
         Assert.Equal(1, peak);
     }
 
+    [Fact]
+    public async Task Slow_failing_poll_cycle_still_waits_full_poll_interval_before_retrying()
+    {
+        var clock = new ControlledTimeProvider(DateTimeOffset.UtcNow);
+        var claimCalls = 0;
+        var firstFailureReturned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondClaimStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(clock);
+        services.AddScoped<IJobExecutionLeasePort>(_ =>
+        {
+            return new SlowFailingLeasePort(
+                clock,
+                () =>
+                {
+                    var current = Interlocked.Increment(ref claimCalls);
+                    if (current == 2)
+                    {
+                        secondClaimStarted.TrySetResult();
+                    }
+
+                    return current;
+                },
+                () =>
+                {
+                    firstFailureReturned.TrySetResult();
+                });
+        });
+        services.AddScoped<IJobFinalizationPort>(_ =>
+        {
+            return new UnusedFinalizationPort();
+        });
+        services.AddDurableJobWorker();
+
+        using var provider = services.BuildServiceProvider();
+        var worker = provider.GetServices<IHostedService>().OfType<DurableJobWorker>().Single();
+        await worker.StartAsync(CancellationToken.None);
+
+        // First cycle takes longer than 1s (advances clock by 2s) and then throws.
+        await firstFailureReturned.Task.WaitAsync(TestTimeout);
+        await Task.Delay(50);
+
+        // Advancing by 999ms must NOT trigger the next poll yet; full 1s cooldown is required.
+        clock.Advance(TimeSpan.FromMilliseconds(999));
+        await Task.Delay(50);
+        Assert.Equal(1, Volatile.Read(ref claimCalls));
+
+        // Completing the full 1s cooldown triggers the second poll cycle.
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        await secondClaimStarted.Task.WaitAsync(TestTimeout);
+
+        await worker.StopAsync(CancellationToken.None);
+        Assert.Equal(2, Volatile.Read(ref claimCalls));
+    }
+
     private static WebApplicationFactory<Program> CreateWebFactory(string connectionString)
     {
         return new WebApplicationFactory<Program>()
@@ -411,6 +468,66 @@ public sealed class DurableJobWorkerIntegrationTests
             CancellationToken cancellationToken = default)
         {
             return _onOptimize(problem, effectiveLimits, cancellationToken);
+        }
+    }
+
+    private sealed class SlowFailingLeasePort : IJobExecutionLeasePort
+    {
+        private readonly ControlledTimeProvider _clock;
+        private readonly Func<int> _onClaimAttempt;
+        private readonly Action _onFirstFailureReturned;
+
+        public SlowFailingLeasePort(
+            ControlledTimeProvider clock,
+            Func<int> onClaimAttempt,
+            Action onFirstFailureReturned)
+        {
+            _clock = clock;
+            _onClaimAttempt = onClaimAttempt;
+            _onFirstFailureReturned = onFirstFailureReturned;
+        }
+
+        public Task<ClaimAttemptResult> TryClaimNextAsync(ClaimAttemptCommand command, CancellationToken cancellationToken = default)
+        {
+            var attempt = _onClaimAttempt();
+            if (attempt == 1)
+            {
+                _clock.Advance(TimeSpan.FromSeconds(2));
+                _onFirstFailureReturned();
+                return Task.FromException<ClaimAttemptResult>(new InvalidOperationException("Simulated slow DB outage."));
+            }
+
+            return Task.FromResult(new ClaimAttemptResult(null));
+        }
+
+        public Task<LeaseRenewalResult> RenewLeaseAsync(RenewLeaseCommand command, CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<CommitStartResult> CommitComputationStartAsync(CommitStartCommand command, CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+    }
+
+    private sealed class UnusedFinalizationPort : IJobFinalizationPort
+    {
+        public Task<InterruptionRecordResult> RecordTimeoutAsync(RecordTimeoutCommand command, CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<FinalizationResult> FinalizeTerminalOutcomeAsync(FinalizeJobCommand command, CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
+        }
+
+        public Task<InfrastructureInterruptionResult> RecordInfrastructureInterruptionAsync(
+            InfrastructureInterruptionCommand command,
+            CancellationToken cancellationToken = default)
+        {
+            throw new NotSupportedException();
         }
     }
 }

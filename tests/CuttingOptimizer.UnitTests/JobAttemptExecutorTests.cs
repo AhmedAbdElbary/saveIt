@@ -1058,6 +1058,181 @@ public sealed class JobAttemptExecutorTests
         Assert.Equal(JobFailureReason.ValidationBudgetExhausted, finalizationPort.LastFinalizeCommand.FailureReason);
     }
 
+    [Fact]
+    public async Task Immediate_post_start_renewal_exception_skips_optimizer_and_records_unknown_infrastructure_interruption()
+    {
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var lease = CreateLease();
+        var leasePort = new FakeLeasePort
+        {
+            ClaimResult = new ClaimAttemptResult(lease),
+            OnRenewLease = _ =>
+            {
+                return Task.FromException<LeaseRenewalResult>(new IOException("PostgreSQL unavailable during post-start renewal."));
+            }
+        };
+        var finalizationPort = new FakeFinalizationPort();
+        var optimizer = new FakeOptimizer();
+
+        var executor = new JobAttemptExecutor(leasePort, finalizationPort, optimizer, clock);
+        var result = await executor.ExecuteNextAsync();
+
+        Assert.Equal(JobExecutionCycleOutcome.InfrastructureInterrupted, result.Outcome);
+        Assert.Equal(1, leasePort.CommitStartCallCount);
+        Assert.Equal(0, optimizer.CallCount);
+        Assert.Equal(1, finalizationPort.InfraInterruptionCallCount);
+        Assert.Equal(SolverExecutionEvidence.Unknown, finalizationPort.LastInfraCommand!.ExecutionEvidence);
+        Assert.Null(finalizationPort.LastInfraCommand.ExecutionDuration);
+        Assert.IsType<IOException>(result.Error);
+    }
+
+    [Fact]
+    public async Task Transient_renewal_failures_past_confirmed_lease_expiry_cancel_optimizer_and_return_lease_lost()
+    {
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var lease = CreateLease();
+        var enteredOptimizer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var renewCount = 0;
+        var cancelObserved = false;
+
+        var leasePort = new FakeLeasePort
+        {
+            ClaimResult = new ClaimAttemptResult(lease),
+            OnRenewLease = cmd =>
+            {
+                var current = Interlocked.Increment(ref renewCount);
+                if (current == 1)
+                {
+                    return Task.FromResult(new LeaseRenewalResult(
+                        LeaseRenewalOutcome.Renewed,
+                        cmd.UtcNow.Add(JobExecutionPolicy.LeaseDuration),
+                        null));
+                }
+
+                return Task.FromException<LeaseRenewalResult>(new IOException($"Transient error #{current}"));
+            }
+        };
+        var finalizationPort = new FakeFinalizationPort();
+        var optimizer = new FakeOptimizer
+        {
+            OnOptimize = (_, limits, token) =>
+            {
+                enteredOptimizer.TrySetResult();
+                cancelObserved = token.WaitHandle.WaitOne(TimeSpan.FromSeconds(5));
+                return CreateResult(null, SolverTerminationReason.Cancelled, limits.CandidateEvaluations);
+            }
+        };
+
+        var executor = new JobAttemptExecutor(leasePort, finalizationPort, optimizer, clock);
+        var executionTask = executor.ExecuteNextAsync();
+        await enteredOptimizer.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // 5s..25s transient errors are tolerated while confirmedLeaseExpiresAtUtc (30s) has not elapsed.
+        for (var i = 2; i <= 6; i++)
+        {
+            clock.Advance(JobExecutionPolicy.LeaseRenewalInterval);
+            var expected = i;
+            await WaitUntilAsync(() => { return Volatile.Read(ref renewCount) >= expected; });
+            Assert.False(executionTask.IsCompleted);
+        }
+
+        // At 30s confirmed lease expiry elapses -> marks LeaseOwnershipLost and cancels optimizer cooperatively.
+        clock.Advance(JobExecutionPolicy.LeaseRenewalInterval);
+        var result = await executionTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(cancelObserved);
+        Assert.Equal(JobExecutionCycleOutcome.LeaseOwnershipLost, result.Outcome);
+        Assert.Equal(0, finalizationPort.FinalizeCallCount);
+        Assert.Equal(0, finalizationPort.InfraInterruptionCallCount);
+        Assert.IsType<IOException>(result.Error);
+    }
+
+    [Fact]
+    public async Task Blocked_renewal_call_past_confirmed_lease_expiry_cancels_optimizer_and_return_lease_lost()
+    {
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var lease = CreateLease();
+        var enteredOptimizer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var renewalStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var neverEndingRenewal = new TaskCompletionSource<LeaseRenewalResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var renewCount = 0;
+        var cancelObserved = false;
+
+        var leasePort = new FakeLeasePort
+        {
+            ClaimResult = new ClaimAttemptResult(lease),
+            OnRenewLease = cmd =>
+            {
+                if (Interlocked.Increment(ref renewCount) == 1)
+                {
+                    return Task.FromResult(new LeaseRenewalResult(
+                        LeaseRenewalOutcome.Renewed,
+                        cmd.UtcNow.Add(JobExecutionPolicy.LeaseDuration),
+                        null));
+                }
+
+                renewalStarted.TrySetResult();
+                return neverEndingRenewal.Task;
+            }
+        };
+        var finalizationPort = new FakeFinalizationPort();
+        var optimizer = new FakeOptimizer
+        {
+            OnOptimize = (_, limits, token) =>
+            {
+                enteredOptimizer.TrySetResult();
+                cancelObserved = token.WaitHandle.WaitOne(TimeSpan.FromSeconds(5));
+                return CreateResult(null, SolverTerminationReason.Cancelled, limits.CandidateEvaluations);
+            }
+        };
+
+        var executor = new JobAttemptExecutor(leasePort, finalizationPort, optimizer, clock);
+        var executionTask = executor.ExecuteNextAsync();
+        await enteredOptimizer.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Start a blocked renewal call at T+5s, then advance past confirmed expiry (T+30s).
+        clock.Advance(JobExecutionPolicy.LeaseRenewalInterval);
+        await renewalStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Advance(TimeSpan.FromSeconds(25));
+
+        var result = await executionTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(cancelObserved);
+        Assert.Equal(JobExecutionCycleOutcome.LeaseOwnershipLost, result.Outcome);
+        Assert.Equal(0, finalizationPort.FinalizeCallCount);
+        Assert.Equal(0, finalizationPort.InfraInterruptionCallCount);
+    }
+
+    [Fact]
+    public async Task Host_shutdown_during_ambiguous_start_commit_leaves_lease_recoverable_without_guessing_evidence()
+    {
+        var clock = new FakeTimerTimeProvider(InitialUtc);
+        var lease = CreateLease();
+        using var stoppingCts = new CancellationTokenSource();
+
+        var leasePort = new FakeLeasePort
+        {
+            ClaimResult = new ClaimAttemptResult(lease),
+            OnCommitStart = _ =>
+            {
+                stoppingCts.Cancel();
+                return Task.FromException<CommitStartResult>(new OperationCanceledException(stoppingCts.Token));
+            }
+        };
+        var finalizationPort = new FakeFinalizationPort();
+        var optimizer = new FakeOptimizer();
+
+        var executor = new JobAttemptExecutor(leasePort, finalizationPort, optimizer, clock);
+        var result = await executor.ExecuteNextAsync(stoppingCts.Token);
+
+        Assert.Equal(JobExecutionCycleOutcome.StoppedBeforeStart, result.Outcome);
+        Assert.Equal(1, leasePort.CommitStartCallCount);
+        Assert.Equal(0, optimizer.CallCount);
+        Assert.Equal(0, finalizationPort.InfraInterruptionCallCount);
+        Assert.Equal(0, finalizationPort.FinalizeCallCount);
+        Assert.IsType<OperationCanceledException>(result.Error);
+    }
+
     private static CuttingProblem CreateProblem()
     {
         var settings = new CuttingSettings(

@@ -112,10 +112,17 @@ public sealed class JobAttemptExecutor
                 .CommitComputationStartAsync(startCommand, workerStoppingToken)
                 .ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (workerStoppingToken.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (workerStoppingToken.IsCancellationRequested)
         {
-            // Host shutdown occurred during start commit; zero optimizer invocations happen.
-            return await HandleStopBeforeStartAsync(lease).ConfigureAwait(false);
+            // Commit outcome is ambiguous (PostgreSQL rejects NotStarted if committed and Unknown if rolled back).
+            // Leave the lease recoverable for P1-16 without invoking the optimizer or guessing execution evidence.
+            return new JobExecutionCycleResult(
+                JobExecutionCycleOutcome.StoppedBeforeStart,
+                lease.JobId,
+                lease.AttemptId,
+                lease.FenceToken,
+                Detail: "Host stopped during ambiguous computation start commit; leaving lease recoverable without invoking optimizer or guessing execution evidence.",
+                Error: ex);
         }
         catch (Exception ex)
         {
@@ -250,10 +257,10 @@ public sealed class JobAttemptExecutor
         JobExecutionLease lease,
         CancellationToken workerStoppingToken)
     {
-        var renewalState = new RenewalState();
+        var renewalState = new RenewalState(lease.LeaseExpiresAtUtc);
 
         // CommitComputationStartAsync does not extend the 30s claim lease; renew immediately before invoking Optimize.
-        LeaseRenewalResult? initialRenewal = null;
+        LeaseRenewalResult initialRenewal;
         try
         {
             initialRenewal = await _leasePort.RenewLeaseAsync(
@@ -271,46 +278,51 @@ public sealed class JobAttemptExecutor
         }
         catch (Exception ex)
         {
-            renewalState.RecordRenewalError(ex);
+            // Never invoke Optimize without a confirmed live lease renewal.
+            return await HandleInfrastructureInterruptionAsync(
+                lease,
+                SolverExecutionEvidence.Unknown,
+                executionDuration: null,
+                TruncateDetail($"Immediate post-start lease renewal failed before optimizer invocation: {ex.Message}"),
+                lastRenewalError: ex).ConfigureAwait(false);
         }
 
-        if (initialRenewal is not null)
+        if (initialRenewal.Outcome is LeaseRenewalOutcome.FenceMismatchOrNotFound or LeaseRenewalOutcome.AlreadyTerminal)
         {
-            if (initialRenewal.Outcome is LeaseRenewalOutcome.FenceMismatchOrNotFound or LeaseRenewalOutcome.AlreadyTerminal)
-            {
-                return new JobExecutionCycleResult(
-                    JobExecutionCycleOutcome.LeaseOwnershipLost,
-                    lease.JobId,
-                    lease.AttemptId,
-                    lease.FenceToken,
-                    Detail: AppendRenewalWarning(
-                        $"Immediate post-start lease renewal returned '{initialRenewal.Outcome}'; optimizer invocation skipped.",
-                        renewalState.LastRenewalError),
-                    Error: renewalState.LastRenewalError);
-            }
+            return new JobExecutionCycleResult(
+                JobExecutionCycleOutcome.LeaseOwnershipLost,
+                lease.JobId,
+                lease.AttemptId,
+                lease.FenceToken,
+                Detail: $"Immediate post-start lease renewal returned '{initialRenewal.Outcome}'; optimizer invocation skipped.");
+        }
 
-            if (initialRenewal.PendingInterruption is not null)
-            {
-                using var interruptionBudgetCts = new CancellationTokenSource(JobExecutionPolicy.ValidationFinalizationBudget, _timeProvider);
-                var honorCommand = new FinalizeJobCommand(
-                    lease.JobId,
-                    lease.AttemptId,
-                    lease.FenceToken,
-                    RawSolverTerminationReason: null,
-                    ValidatedPlan: null,
-                    ExecutionDuration: null,
-                    AlgorithmName: _optimizer.AlgorithmName,
-                    AlgorithmVersion: _optimizer.AlgorithmVersion,
-                    FailureReason: null,
-                    FailureDetail: $"Attempt interrupted after start commit before optimizer invocation ({initialRenewal.PendingInterruption.Kind}).",
-                    GetUtcNow());
+        if (initialRenewal.PendingInterruption is not null)
+        {
+            using var interruptionBudgetCts = new CancellationTokenSource(JobExecutionPolicy.ValidationFinalizationBudget, _timeProvider);
+            var honorCommand = new FinalizeJobCommand(
+                lease.JobId,
+                lease.AttemptId,
+                lease.FenceToken,
+                RawSolverTerminationReason: null,
+                ValidatedPlan: null,
+                ExecutionDuration: null,
+                AlgorithmName: _optimizer.AlgorithmName,
+                AlgorithmVersion: _optimizer.AlgorithmVersion,
+                FailureReason: null,
+                FailureDetail: $"Attempt interrupted after start commit before optimizer invocation ({initialRenewal.PendingInterruption.Kind}).",
+                GetUtcNow());
 
-                return await ExecuteFinalizationCommitAsync(
-                    lease,
-                    honorCommand,
-                    interruptionBudgetCts.Token,
-                    renewalState.LastRenewalError).ConfigureAwait(false);
-            }
+            return await ExecuteFinalizationCommitAsync(
+                lease,
+                honorCommand,
+                interruptionBudgetCts.Token,
+                lastRenewalError: null).ConfigureAwait(false);
+        }
+
+        if (initialRenewal.LeaseExpiresAtUtc.HasValue)
+        {
+            renewalState.UpdateLeaseExpiry(initialRenewal.LeaseExpiresAtUtc.Value);
         }
 
         using var leaseInterruptionCts = new CancellationTokenSource();
@@ -405,27 +417,77 @@ public sealed class JobAttemptExecutor
         CancellationTokenSource leaseInterruptionCts,
         CancellationToken renewalToken)
     {
-        using var timer = new PeriodicTimer(JobExecutionPolicy.LeaseRenewalInterval, _timeProvider);
-
         try
         {
-            while (await timer.WaitForNextTickAsync(renewalToken).ConfigureAwait(false))
+            while (!renewalToken.IsCancellationRequested)
             {
+                var remainingLease = renewalState.ConfirmedLeaseExpiresAtUtc - GetUtcNow();
+                if (remainingLease <= TimeSpan.Zero)
+                {
+                    renewalState.MarkLeaseLost();
+                    await CancelQuietlyAsync(leaseInterruptionCts).ConfigureAwait(false);
+                    return;
+                }
+
+                var nextWait = remainingLease < JobExecutionPolicy.LeaseRenewalInterval
+                    ? remainingLease
+                    : JobExecutionPolicy.LeaseRenewalInterval;
+
+                using (var timer = new PeriodicTimer(nextWait, _timeProvider))
+                {
+                    if (!await timer.WaitForNextTickAsync(renewalToken).ConfigureAwait(false))
+                    {
+                        return;
+                    }
+                }
+
+                remainingLease = renewalState.ConfirmedLeaseExpiresAtUtc - GetUtcNow();
+                if (remainingLease <= TimeSpan.Zero)
+                {
+                    renewalState.MarkLeaseLost();
+                    await CancelQuietlyAsync(leaseInterruptionCts).ConfigureAwait(false);
+                    return;
+                }
+
+                using var leaseDeadlineCts = new CancellationTokenSource(remainingLease, _timeProvider);
+                using var renewCallCts = CancellationTokenSource.CreateLinkedTokenSource(renewalToken, leaseDeadlineCts.Token);
+
                 LeaseRenewalResult renewalResult;
                 try
                 {
                     renewalResult = await _leasePort.RenewLeaseAsync(
                         new RenewLeaseCommand(lease.JobId, lease.AttemptId, lease.FenceToken, GetUtcNow()),
-                        renewalToken).ConfigureAwait(false);
+                        renewCallCts.Token)
+                        .WaitAsync(leaseDeadlineCts.Token)
+                        .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (renewalToken.IsCancellationRequested)
                 {
                     return;
                 }
+                catch (OperationCanceledException ex) when (leaseDeadlineCts.IsCancellationRequested)
+                {
+                    renewalState.RecordRenewalError(ex);
+                    renewalState.MarkLeaseLost();
+                    await CancelQuietlyAsync(leaseInterruptionCts).ConfigureAwait(false);
+                    return;
+                }
                 catch (Exception ex)
                 {
                     renewalState.RecordRenewalError(ex);
+                    if (renewalState.ConfirmedLeaseExpiresAtUtc <= GetUtcNow())
+                    {
+                        renewalState.MarkLeaseLost();
+                        await CancelQuietlyAsync(leaseInterruptionCts).ConfigureAwait(false);
+                        return;
+                    }
+
                     continue;
+                }
+
+                if (renewalResult.Outcome == LeaseRenewalOutcome.Renewed && renewalResult.LeaseExpiresAtUtc.HasValue)
+                {
+                    renewalState.UpdateLeaseExpiry(renewalResult.LeaseExpiresAtUtc.Value);
                 }
 
                 if (renewalResult.PendingInterruption is not null)
@@ -949,9 +1011,26 @@ public sealed class JobAttemptExecutor
     private sealed class RenewalState
     {
         private readonly Lock _gate = new();
+        private DateTime _confirmedLeaseExpiresAtUtc;
         private JobInterruptionKind? _observedPendingInterruption;
         private bool _lostLeaseOwnership;
         private Exception? _lastRenewalError;
+
+        public RenewalState(DateTime initialLeaseExpiresAtUtc)
+        {
+            _confirmedLeaseExpiresAtUtc = initialLeaseExpiresAtUtc;
+        }
+
+        public DateTime ConfirmedLeaseExpiresAtUtc
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _confirmedLeaseExpiresAtUtc;
+                }
+            }
+        }
 
         public JobInterruptionKind? ObservedPendingInterruption
         {
@@ -983,6 +1062,14 @@ public sealed class JobAttemptExecutor
                 {
                     return _lastRenewalError;
                 }
+            }
+        }
+
+        public void UpdateLeaseExpiry(DateTime leaseExpiresAtUtc)
+        {
+            lock (_gate)
+            {
+                _confirmedLeaseExpiresAtUtc = leaseExpiresAtUtc;
             }
         }
 

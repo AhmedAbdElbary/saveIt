@@ -31,8 +31,6 @@ public sealed class DurableJobWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var pollTimer = new PeriodicTimer(JobExecutionPolicy.WorkerPollInterval, _timeProvider);
-
         while (!stoppingToken.IsCancellationRequested)
         {
             JobExecutionCycleResult? result = null;
@@ -54,10 +52,8 @@ public sealed class DurableJobWorker : BackgroundService
             {
                 try
                 {
-                    if (!await pollTimer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
-                    {
-                        return;
-                    }
+                    // Use a fresh delay per idle/failed cycle so slow failures still get a full cooldown.
+                    await Task.Delay(JobExecutionPolicy.WorkerPollInterval, _timeProvider, stoppingToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
