@@ -570,7 +570,7 @@ package compatibility shared with [P1-01 / #3](https://github.com/AhmedAbdElbary
 
 ## Current ticket reference state
 
-All 37 core Phase 1 work issues and the additive post-integration GitHub Pages issue ([P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63)) have been created and are indexed in the
+All 37 core Phase 1 work issues, the additive post-integration GitHub Pages issue ([P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63)), and the additive Batch 2 follow-up closure issue ([P1-39 / #86](https://github.com/AhmedAbdElbary/saveIt/issues/86)) have been created and are indexed in the
 [implementation plan](phase-1-implementation-plan.md) and its live GitHub tracker.
 The links in each row below are actual issue numbers verified from GitHub;
 planning IDs remain visible so they cannot be confused with issue numbers.

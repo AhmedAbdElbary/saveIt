@@ -297,17 +297,19 @@ scoped approvals together determine readiness.
 | Jobs | `scope:jobs` | P1-09, P1-12, P1-15, P1-16 |
 | Database | `scope:db` | P1-10, P1-13, P1-14, P1-36 |
 | Configuration | `scope:configuration` | P1-19, P1-20 |
-| UI | `scope:ui` | P1-22, P1-23, P1-24, P1-25, P1-26, P1-34, P1-38 |
+| UI | `scope:ui` | P1-22, P1-23, P1-24, P1-25, P1-26, P1-34, P1-38, P1-39 |
 | Reporting | `scope:reporting` | P1-27, P1-28 |
 | Tests/verification | `scope:tests` | P1-11, P1-29, P1-30, P1-31, P1-33 |
 | Operations | `scope:ops` | P1-32 |
 | Usage/audit (secondary) | `scope:usage` | P1-09, P1-10, P1-13, P1-14, P1-16, P1-17, P1-26, P1-30, P1-36 |
 | Build/CI (secondary) | `scope:build` | P1-38 |
 | Operations (secondary) | `scope:ops` | P1-38 |
+| Reporting/Tests/Docs (secondary) | `scope:reporting`, `scope:tests`, `scope:docs` | P1-39 |
 
-Use the grouping guide and assumption register for all 38 work packages,
-including the three bounded integration tickets added after review (P1-34/35/36)
-and the additive post-integration GitHub Pages deliverable (P1-38).
+Use the grouping guide and assumption register for all 39 work packages,
+including the three bounded integration tickets added after review (P1-34/35/36),
+the additive post-integration GitHub Pages deliverable (P1-38), and the additive
+Batch 2 follow-up closure package (P1-39).
 Each live issue carries its primary/secondary scope, assumptions and direct
 prerequisites. Package numbers are stable identifiers, not an execution sequence.
 
@@ -938,6 +940,23 @@ prerequisites. Package numbers are stable identifiers, not an execution sequence
   Phase A delivered the static host (#65). Phase B integrates the six accepted
   inputs at `802f7fd` and uses the approved local workspace and async solver path.
 
+### P1-39 - Close Batch 2 known limitations, focus/font gaps, and verification doc drift
+
+- Depends on: P1-19, P1-20, P1-21, P1-22, P1-23, P1-24, P1-27, P1-34. Additive
+  Batch 2 follow-up closure (`stage:integration`); does NOT block Batch 1 or
+  `P1-25`/`P1-28`/`P1-32`.
+- Deliverable/scope: Primary `scope:ui`, secondary `scope:reporting`,
+  `scope:tests`, `scope:docs`. Fix initial-load skip-link focus in `Routes.razor`
+  and tighten `CarbonShellBrowserTests` (`requireFirstTabStop: true`), harden
+  `ProjectReferenceBoundaryTests.cs` stream-based `.csproj` loading for paths
+  containing `#`, record the `TA-029` Phase 1 PDF Unicode script-coverage
+  decision, close stale Linux CI wording in `docs/ticket-assumptions-register.md`
+  (`TA-004`, `TA-024`, `TA-029`), and align `docs/development.md` to 9
+  `ArchitectureTests` / 11 projects plus Batch 2 verification indexes.
+- Scoped decisions: explicit user confirmation on the `TA-029` vs `TA-006`
+  Phase 1 PDF Unicode script boundary (Extended Latin/Cyrillic/Greek IBM Plex
+  Sans vs multi-script fallback/HarfBuzz).
+
 ## Direct dependency graph
 
 The following JSON is the canonical direct-edge list for issue linking and
@@ -982,7 +1001,8 @@ acyclic/readiness validation. The tracker itself is not a work package.
   "P1-34": ["P1-20", "P1-23"],
   "P1-35": ["P1-08"],
   "P1-36": ["P1-08", "P1-09", "P1-10"],
-  "P1-38": ["P1-07", "P1-20", "P1-21", "P1-22", "P1-24", "P1-34"]
+  "P1-38": ["P1-07", "P1-20", "P1-21", "P1-22", "P1-24", "P1-34"],
+  "P1-39": ["P1-19", "P1-20", "P1-21", "P1-22", "P1-23", "P1-24", "P1-27", "P1-34"]
 }
 ```
 
@@ -999,6 +1019,7 @@ numbers. Semicolons separate suggested waves, not extra blocking edges.
 | Settings, preview and rendering (8) | 19, 22, 21, 27; 20, 23; 24, 34 | Same accepted foundation revision as backend. |
 | Integration (7) | 25, 28, 32; 26, 31; 29; 33 | Both complete batches integrated and accepted. |
 | Additive post-integration (1) | 38 | Direct prerequisites (07, 20, 21, 22, 24, 34) accepted on `develop`; `TA-040` approved. Does not block Batch 1, Batch 2, or 33. |
+| Additive Batch 2 closure (1) | 39 | All Batch 2 packages (19, 20, 21, 22, 23, 24, 27, 34) merged on `develop`. Does not block Batch 1 or 25/28/32. |
 
 Record the common commit, approved interfaces, actual build/test evidence and
 known limitations before each handoff. Branch from `develop`, verify the
@@ -1082,7 +1103,7 @@ flowchart LR
     classDef done fill:#e8eaed,stroke:#5f6368,color:#3c4043
     classDef ready fill:#e6f4ea,stroke:#1e8e3e,color:#0d652d
 
-    B1["Batch 1 accepted (8/13 merged; 5 open)"]
+    B1["Batch 1 — incomplete (8/13 merged; 5 open)"]
     B2["Batch 2 accepted (8/8 merged)"]:::done
 
     B1 --> I33["#33 / P1-28: Saved-result PDF API"]
