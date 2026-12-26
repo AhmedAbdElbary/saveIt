@@ -36,6 +36,7 @@ app.UseApiV1Boundary();
 app.UseAntiforgery();
 
 app.MapPreviewEndpoints();
+app.MapJobEndpoints();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
