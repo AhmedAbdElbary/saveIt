@@ -19,8 +19,8 @@ jobs:
         run: dotnet restore CuttingOptimizer.sln --locked-mode
       - name: Build
         run: dotnet build CuttingOptimizer.sln --configuration Release --no-restore
-      - name: Test (non-browser)
-        run: dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --filter "Category!=Browser" --verbosity minimal
+      - name: Test (non-browser, non-capacity)
+        run: dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --filter "Category!=Browser&Category!=Capacity" --verbosity minimal
 
   browser-and-a11y:
     runs-on: ubuntu-24.04

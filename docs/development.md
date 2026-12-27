@@ -675,8 +675,14 @@ executed locally and awaits pull-request publication.
 Heavy full-cap measurement tests (`1,000` rows, `10,000` expanded pieces,
 `1,000,000` evaluation budget, `1 MiB` portable settings round-trip, and
 multi-bar SkiaSharp PDF rendering) are tagged with
-`[Trait("Category", "Capacity")]` so default CI runs remain fast while
-measurements stay reproducibly runnable:
+`[Trait("Category", "Capacity")]`. Default CI (`build-and-test` in
+`.github/workflows/ci.yml`) excludes both browser and capacity runs via:
+
+```powershell
+dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --filter "Category!=Browser&Category!=Capacity" --verbosity minimal
+```
+
+Run the heavy capacity and stopping-budget tests reproducibly with:
 
 ```powershell
 dotnet test tests/CuttingOptimizer.UnitTests/CuttingOptimizer.UnitTests.csproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~CapacityAndStoppingBudgetTests" --logger "console;verbosity=detailed"

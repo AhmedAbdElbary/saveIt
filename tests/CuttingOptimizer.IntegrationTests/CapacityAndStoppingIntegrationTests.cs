@@ -528,35 +528,85 @@ public sealed class CapacityAndStoppingIntegrationTests
             Assert.Contains(jobId.ToString("D"), firstPageText, StringComparison.Ordinal);
         }
 
-        // Also measure end-to-end GET /api/v1/jobs/{id}/report.pdf through PostgreSQL 18.
+        // Also measure end-to-end GET /api/v1/jobs/{id}/report.pdf through PostgreSQL 18
+        // for both a small saved job and the persisted 50-bar/500-piece multi-bar job.
+        var (largeProblem, largeLimits, largePlan) = CapacityWorkloadFixtures.BuildMultiBarPlan(barCount: 50, piecesPerBar: 10);
+        var largeState = OptimizationJobState.CreateAccepted(
+            jobId,
+            $"idem-cap-large-pdf-{Guid.NewGuid():N}",
+            RequestFingerprintCalculator.Compute(largeProblem).Value,
+            PersistedJobSeedBuilder.DefaultOwner,
+            largeProblem,
+            largeLimits,
+            committedAtUtc.AddSeconds(-3));
+        var largeAttemptId = Guid.NewGuid();
+        var claimed = largeState.TryClaimAttempt(largeAttemptId, committedAtUtc.AddSeconds(-2));
+        Assert.True(claimed.IsSuccess);
+        var started = claimed.Value!.TryCommitStart(largeAttemptId, claimed.Value.FenceToken, largePlan.AlgorithmName, largePlan.AlgorithmVersion, committedAtUtc.AddSeconds(-1));
+        Assert.True(started.IsSuccess);
+        var finalized = started.Value!.FinalizeTerminalOutcome(
+            largeAttemptId,
+            started.Value.FenceToken,
+            SolverTerminationReason.Completed,
+            largePlan,
+            TimeSpan.FromMilliseconds(50),
+            largePlan.AlgorithmName,
+            largePlan.AlgorithmVersion,
+            explicitFailureReason: null,
+            failureDetail: null,
+            utcNow: committedAtUtc);
+        Assert.True(finalized.IsSuccess);
+        var largeSeed = PersistedJobSeedBuilder.FromJobState(finalized.Value!);
+
         await using var db = await _fixture.CreateDatabaseAsync();
         await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
-        var seed = PersistedJobSeedBuilder.CreateSucceededJob(committedAtUtc);
+        var smallSeed = PersistedJobSeedBuilder.CreateSucceededJob(committedAtUtc);
         await using (var setupDb = PersistedJobSeedBuilder.CreateDbContext(db))
         {
-            await seed.SaveAsync(setupDb);
+            await smallSeed.SaveAsync(setupDb);
+            await largeSeed.SaveAsync(setupDb);
         }
 
         await using var factory = CreateWebFactory(db.ConnectionString, enableWorker: false);
         using var client = factory.CreateClient();
-        var swHttp = Stopwatch.StartNew();
-        using var httpResp = await client.GetAsync($"/api/v1/jobs/{seed.Job.JobId:D}/report.pdf");
-        var httpBytes = await httpResp.Content.ReadAsByteArrayAsync();
-        swHttp.Stop();
-        Assert.Equal(HttpStatusCode.OK, httpResp.StatusCode);
-        Assert.Equal("no-store", Assert.Single(httpResp.Headers.GetValues("Cache-Control")));
 
-        int httpPages;
-        using (var httpPdf = PdfDocument.Open(httpBytes))
+        var swHttpSmall = Stopwatch.StartNew();
+        using var httpSmallResp = await client.GetAsync($"/api/v1/jobs/{smallSeed.Job.JobId:D}/report.pdf");
+        var httpSmallBytes = await httpSmallResp.Content.ReadAsByteArrayAsync();
+        swHttpSmall.Stop();
+        Assert.Equal(HttpStatusCode.OK, httpSmallResp.StatusCode);
+        Assert.Equal("no-store", Assert.Single(httpSmallResp.Headers.GetValues("Cache-Control")));
+
+        int httpSmallPages;
+        using (var httpSmallPdf = PdfDocument.Open(httpSmallBytes))
         {
-            httpPages = httpPdf.NumberOfPages;
+            httpSmallPages = httpSmallPdf.NumberOfPages;
+        }
+
+        var swHttpLarge = Stopwatch.StartNew();
+        using var httpLargeResp = await client.GetAsync($"/api/v1/jobs/{largeSeed.Job.JobId:D}/report.pdf");
+        var httpLargeBytes = await httpLargeResp.Content.ReadAsByteArrayAsync();
+        swHttpLarge.Stop();
+        Assert.Equal(HttpStatusCode.OK, httpLargeResp.StatusCode);
+        Assert.Equal("no-store", Assert.Single(httpLargeResp.Headers.GetValues("Cache-Control")));
+        Assert.True(httpLargeBytes.Length <= 26_214_400); // TA-030 DefaultMaxPdfBytes (25 MiB)
+        Assert.StartsWith("%PDF-", Encoding.ASCII.GetString(httpLargeBytes, 0, 5), StringComparison.Ordinal);
+
+        int httpLargePages;
+        using (var httpLargePdf = PdfDocument.Open(httpLargeBytes))
+        {
+            httpLargePages = httpLargePdf.NumberOfPages;
+            Assert.Equal(pdfPigPages, httpLargePages);
+            Assert.Contains(jobId.ToString("D"), httpLargePdf.GetPage(1).Text, StringComparison.Ordinal);
         }
 
         _output.WriteLine(
             $"CAPACITY_PDF_MULTI_BAR | bars=50 | piecesPerBar=10 | totalPieces=500 | " +
             $"renderMs={swRender.ElapsedMilliseconds} | pdfBytes={pdfBytes.Length} | pages={pdfPigPages} | " +
-            $"allocatedBytes={renderAlloc} | httpSmallPdfMs={swHttp.ElapsedMilliseconds} | " +
-            $"httpSmallPdfBytes={httpBytes.Length} | httpSmallPdfPages={httpPages}");
+            $"allocatedBytes={renderAlloc} | httpSmallPdfMs={swHttpSmall.ElapsedMilliseconds} | " +
+            $"httpSmallPdfBytes={httpSmallBytes.Length} | httpSmallPdfPages={httpSmallPages} | " +
+            $"httpLargePdfMs={swHttpLarge.ElapsedMilliseconds} | httpLargePdfBytes={httpLargeBytes.Length} | " +
+            $"httpLargePdfPages={httpLargePages}");
     }
 
     [Fact]

@@ -168,6 +168,24 @@ internal static class CapacityWorkloadFixtures
 
     public static CutSheetReportModel BuildMultiBarReportModel(int barCount, int piecesPerBar, DateTime committedAtUtc, Guid jobId)
     {
+        var (_, limits, plan) = BuildMultiBarPlan(barCount, piecesPerBar);
+
+        var committed = new CommittedJobResult(
+            jobId,
+            JobStatus.Succeeded,
+            JobTerminationReason.Completed,
+            SolverTerminationReason.Completed,
+            limits,
+            plan,
+            committedAtUtc);
+
+        return CutSheetReportModel.FromCommittedResult(committed);
+    }
+
+    public static (CuttingProblem Problem, EffectiveExecutionLimits Limits, CuttingPlan Plan) BuildMultiBarPlan(
+        int barCount,
+        int piecesPerBar)
+    {
         var settings = new CuttingSettings(
             LengthUnit.Millimeter,
             LengthOperations.FromInternalUnits(6_000L * 1_600L, LengthUnit.Millimeter, allowZero: false),
@@ -224,16 +242,7 @@ internal static class CapacityWorkloadFixtures
                 1_000_000,
                 TimeSpan.FromSeconds(10))).Value!;
 
-        var committed = new CommittedJobResult(
-            jobId,
-            JobStatus.Succeeded,
-            JobTerminationReason.Completed,
-            SolverTerminationReason.Completed,
-            limits,
-            validated.Value,
-            committedAtUtc);
-
-        return CutSheetReportModel.FromCommittedResult(committed);
+        return (problem, limits, validated.Value);
     }
 
     public static byte[] PadJsonWhitespaceToExactBytes(string json, int targetByteLength)
