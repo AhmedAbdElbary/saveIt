@@ -439,6 +439,8 @@ public sealed class JobPdfDownloadBrowserTests : IAsyncLifetime
         var scenarios = new[]
         {
             (Name: "503 persistence_unavailable", ExpectedCode: ApiContractConstants.ErrorCodes.PersistenceUnavailable, ExpectedStatus: "503", ExpectedTitle: "503 Persistence unavailable"),
+            (Name: "503 malformed float status", ExpectedCode: ApiContractConstants.ErrorCodes.PersistenceUnavailable, ExpectedStatus: "503", ExpectedTitle: "503 Persistence unavailable"),
+            (Name: "503 malformed overflow status", ExpectedCode: ApiContractConstants.ErrorCodes.PersistenceUnavailable, ExpectedStatus: "503", ExpectedTitle: "503 Persistence unavailable"),
             (Name: "network abort", ExpectedCode: "network_error", ExpectedStatus: null, ExpectedTitle: "Network error"),
             (Name: "200 text/html", ExpectedCode: "invalid_content_type", ExpectedStatus: "200", ExpectedTitle: "200 Unexpected response type"),
             (Name: "200 empty pdf", ExpectedCode: "empty_pdf", ExpectedStatus: "200", ExpectedTitle: "200 Empty PDF response"),
@@ -457,6 +459,22 @@ public sealed class JobPdfDownloadBrowserTests : IAsyncLifetime
                         Status = 503,
                         ContentType = "application/problem+json",
                         Body = JsonSerializer.Serialize(problem, ApiJsonSerialization.StrictOptions)
+                    });
+                    break;
+                case "503 malformed float status":
+                    await route.FulfillAsync(new RouteFulfillOptions
+                    {
+                        Status = 503,
+                        ContentType = "application/problem+json",
+                        Body = "{\"title\":\"Persistence unavailable\",\"status\":503.5,\"detail\":\"Malformed floating status.\",\"errorCode\":\"persistence_unavailable\"}"
+                    });
+                    break;
+                case "503 malformed overflow status":
+                    await route.FulfillAsync(new RouteFulfillOptions
+                    {
+                        Status = 503,
+                        ContentType = "application/problem+json",
+                        Body = "{\"title\":\"Persistence unavailable\",\"status\":2147483648,\"detail\":\"Overflowing status.\",\"errorCode\":\"persistence_unavailable\"}"
                     });
                     break;
                 case "network abort":
@@ -510,14 +528,128 @@ public sealed class JobPdfDownloadBrowserTests : IAsyncLifetime
             await Assertions.Expect(alert.Locator("[role='alert']")).ToContainTextAsync(scenario.ExpectedTitle);
             Assert.Equal(0, await page.Locator("[data-pdf-download-status='downloaded']").CountAsync());
 
-            // Dismiss alert and confirm page remains intact.
-            await alert.Locator(".cds--inline-notification__close-button").ClickAsync();
+            // Dismiss alert via keyboard and confirm focus returns to the PDF download button.
+            var dismissButton = alert.Locator(".cds--inline-notification__close-button");
+            await dismissButton.FocusAsync();
+            await page.Keyboard.PressAsync("Enter");
             await Assertions.Expect(alert).ToHaveCountAsync(0);
+            await Assertions.Expect(page.Locator("[data-pdf-download-button='true']")).ToBeFocusedAsync();
         }
 
         var htmlInjected = await page.EvaluateAsync<bool>("() => Boolean(window.__htmlErrorInjected)");
         Assert.False(htmlInjected, "HTML error response must never be injected into the DOM.");
         Assert.Equal(0, Volatile.Read(ref downloadEvents));
+        tracker.AssertClean();
+    }
+
+    [Fact]
+    public async Task Stalled_pdf_fetch_and_body_reads_time_out_cleanly_via_abort_controller()
+    {
+        await using var db = await _pgFixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var seed = PersistedJobSeedBuilder.CreateSucceededJob(BaseTimeUtc);
+        await using (var setupDb = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await seed.SaveAsync(setupDb);
+        }
+
+        await using var host = StartKestrelHost(db.ConnectionString);
+        await using var context = await _browser!.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 900 }
+        });
+        var page = await context.NewPageAsync();
+        var tracker = AttachTracking(page, host.BaseUrl, allowReportFailures: true);
+
+        await OpenJobDetailAsync(page, host.BaseUrl, seed.Job.JobId.ToString("D"));
+
+        var jobIdText = seed.Job.JobId.ToString("D");
+
+        // 1) Stalled headers/fetch times out at bounded deadline.
+        var fetchResult = await page.EvaluateAsync<JsonElement>(
+            """
+            async (jobId) => {
+                const originalFetch = window.fetch;
+                window.fetch = (input, init) => new Promise((resolve, reject) => {
+                    init?.signal?.addEventListener("abort", () => {
+                        reject(new DOMException("Aborted", "AbortError"));
+                    });
+                });
+                try {
+                    const mod = await import("/Components/Jobs/JobPdfDownloadButton.razor.js");
+                    return await mod.downloadJobReportPdf(jobId, 120);
+                } finally {
+                    window.fetch = originalFetch;
+                }
+            }
+            """,
+            jobIdText);
+
+        Assert.False(fetchResult.GetProperty("ok").GetBoolean());
+        Assert.Equal(504, fetchResult.GetProperty("status").GetInt32());
+        Assert.Equal("download_timeout", fetchResult.GetProperty("errorCode").GetString());
+
+        // 2) Headers received (200 application/pdf) but response.blob() stalls -> times out at bounded deadline.
+        var blobResult = await page.EvaluateAsync<JsonElement>(
+            """
+            async (jobId) => {
+                const originalFetch = window.fetch;
+                window.fetch = (input, init) => Promise.resolve({
+                    ok: true,
+                    status: 200,
+                    statusText: "OK",
+                    headers: new Headers({ "content-type": "application/pdf" }),
+                    blob: () => new Promise((resolve, reject) => {
+                        init?.signal?.addEventListener("abort", () => {
+                            reject(new DOMException("Aborted", "AbortError"));
+                        });
+                    })
+                });
+                try {
+                    const mod = await import("/Components/Jobs/JobPdfDownloadButton.razor.js");
+                    return await mod.downloadJobReportPdf(jobId, 120);
+                } finally {
+                    window.fetch = originalFetch;
+                }
+            }
+            """,
+            jobIdText);
+
+        Assert.False(blobResult.GetProperty("ok").GetBoolean());
+        Assert.Equal(504, blobResult.GetProperty("status").GetInt32());
+        Assert.Equal("download_timeout", blobResult.GetProperty("errorCode").GetString());
+
+        // 3) Non-OK headers received but response.text() stalls -> times out at bounded deadline.
+        var textResult = await page.EvaluateAsync<JsonElement>(
+            """
+            async (jobId) => {
+                const originalFetch = window.fetch;
+                window.fetch = (input, init) => Promise.resolve({
+                    ok: false,
+                    status: 500,
+                    statusText: "Internal Server Error",
+                    headers: new Headers({ "content-type": "application/problem+json" }),
+                    text: () => new Promise((resolve, reject) => {
+                        init?.signal?.addEventListener("abort", () => {
+                            reject(new DOMException("Aborted", "AbortError"));
+                        });
+                    })
+                });
+                try {
+                    const mod = await import("/Components/Jobs/JobPdfDownloadButton.razor.js");
+                    return await mod.downloadJobReportPdf(jobId, 120);
+                } finally {
+                    window.fetch = originalFetch;
+                }
+            }
+            """,
+            jobIdText);
+
+        Assert.False(textResult.GetProperty("ok").GetBoolean());
+        Assert.Equal(504, textResult.GetProperty("status").GetInt32());
+        Assert.Equal("download_timeout", textResult.GetProperty("errorCode").GetString());
+
         tracker.AssertClean();
     }
 

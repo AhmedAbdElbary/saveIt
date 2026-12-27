@@ -1,4 +1,6 @@
-export async function downloadJobReportPdf(jobId) {
+const DEFAULT_DOWNLOAD_TIMEOUT_MS = 30_000;
+
+export async function downloadJobReportPdf(jobId, timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS) {
     if (typeof jobId !== "string" || jobId.trim().length === 0) {
         return {
             ok: false,
@@ -13,84 +15,111 @@ export async function downloadJobReportPdf(jobId) {
 
     const normalizedJobId = jobId.trim();
     const url = `/api/v1/jobs/${encodeURIComponent(normalizedJobId)}/report.pdf`;
+    const effectiveTimeoutMs = typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? timeoutMs
+        : DEFAULT_DOWNLOAD_TIMEOUT_MS;
+    const abortController = new AbortController();
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+        timedOut = true;
+        abortController.abort();
+    }, effectiveTimeoutMs);
+
     let response;
-
-    try {
-        response = await fetch(url, {
-            method: "GET",
-            credentials: "same-origin",
-            cache: "no-store",
-            headers: {
-                Accept: "application/pdf, application/problem+json"
-            }
-        });
-    } catch {
-        return {
-            ok: false,
-            status: 0,
-            title: "Network error",
-            detail: "A network error prevented downloading the PDF cut sheet. No file download was confirmed.",
-            errorCode: "network_error",
-            fileName: null,
-            sizeBytes: 0
-        };
-    }
-
-    if (!response.ok) {
-        return await readProblemFailure(response);
-    }
-
-    const rawContentType = response.headers.get("content-type") ?? "";
-    const mediaType = rawContentType.split(";")[0].trim().toLowerCase();
-    if (mediaType !== "application/pdf") {
-        return {
-            ok: false,
-            status: response.status,
-            title: "Unexpected response type",
-            detail: "The server did not return a PDF document (expected application/pdf). No file download was started.",
-            errorCode: "invalid_content_type",
-            fileName: null,
-            sizeBytes: 0
-        };
-    }
-
     let blob;
+
     try {
-        blob = await response.blob();
-    } catch {
-        return {
-            ok: false,
-            status: response.status,
-            title: "Download interrupted",
-            detail: "Could not read the PDF response body. No file download was confirmed.",
-            errorCode: "body_read_error",
-            fileName: null,
-            sizeBytes: 0
-        };
-    }
+        try {
+            response = await fetch(url, {
+                method: "GET",
+                credentials: "same-origin",
+                cache: "no-store",
+                signal: abortController.signal,
+                headers: {
+                    Accept: "application/pdf, application/problem+json"
+                }
+            });
+        } catch {
+            if (timedOut) {
+                return createTimeoutFailure();
+            }
 
-    if (!blob || blob.size === 0) {
-        return {
-            ok: false,
-            status: response.status,
-            title: "Empty PDF response",
-            detail: "The server returned an empty PDF response. No file download was started.",
-            errorCode: "empty_pdf",
-            fileName: null,
-            sizeBytes: 0
-        };
-    }
+            return {
+                ok: false,
+                status: 0,
+                title: "Network error",
+                detail: "A network error prevented downloading the PDF cut sheet. No file download was confirmed.",
+                errorCode: "network_error",
+                fileName: null,
+                sizeBytes: 0
+            };
+        }
 
-    if (!(await hasPdfSignature(blob))) {
-        return {
-            ok: false,
-            status: response.status,
-            title: "Invalid PDF document",
-            detail: "The server response did not start with a valid PDF header. No file download was started.",
-            errorCode: "invalid_pdf_signature",
-            fileName: null,
-            sizeBytes: 0
-        };
+        if (!response.ok) {
+            return await readProblemFailure(response, () => timedOut);
+        }
+
+        const rawContentType = response.headers.get("content-type") ?? "";
+        const mediaType = rawContentType.split(";")[0].trim().toLowerCase();
+        if (mediaType !== "application/pdf") {
+            return {
+                ok: false,
+                status: response.status,
+                title: "Unexpected response type",
+                detail: "The server did not return a PDF document (expected application/pdf). No file download was started.",
+                errorCode: "invalid_content_type",
+                fileName: null,
+                sizeBytes: 0
+            };
+        }
+
+        try {
+            blob = await response.blob();
+        } catch {
+            if (timedOut) {
+                return createTimeoutFailure();
+            }
+
+            return {
+                ok: false,
+                status: response.status,
+                title: "Download interrupted",
+                detail: "Could not read the PDF response body. No file download was confirmed.",
+                errorCode: "body_read_error",
+                fileName: null,
+                sizeBytes: 0
+            };
+        }
+
+        if (timedOut) {
+            return createTimeoutFailure();
+        }
+
+        if (!blob || blob.size === 0) {
+            return {
+                ok: false,
+                status: response.status,
+                title: "Empty PDF response",
+                detail: "The server returned an empty PDF response. No file download was started.",
+                errorCode: "empty_pdf",
+                fileName: null,
+                sizeBytes: 0
+            };
+        }
+
+        if (!(await hasPdfSignature(blob))) {
+            return {
+                ok: false,
+                status: response.status,
+                title: "Invalid PDF document",
+                detail: "The server response did not start with a valid PDF header. No file download was started.",
+                errorCode: "invalid_pdf_signature",
+                fileName: null,
+                sizeBytes: 0
+            };
+        }
+    } finally {
+        window.clearTimeout(timeoutId);
     }
 
     const fallbackFileName = `cut-sheet-${normalizedJobId}.pdf`;
@@ -132,7 +161,19 @@ export function restoreFocusIfLost(elementId) {
     }
 }
 
-async function readProblemFailure(response) {
+function createTimeoutFailure() {
+    return {
+        ok: false,
+        status: 504,
+        title: "Download timed out",
+        detail: "Downloading the PDF cut sheet timed out before completing. No file download was confirmed.",
+        errorCode: "download_timeout",
+        fileName: null,
+        sizeBytes: 0
+    };
+}
+
+async function readProblemFailure(response, isTimedOut) {
     const fallbackTitle = response.statusText && response.statusText.trim().length > 0
         ? response.statusText.trim()
         : "PDF download failed";
@@ -142,6 +183,10 @@ async function readProblemFailure(response) {
     try {
         text = await response.text();
     } catch {
+        if (isTimedOut()) {
+            return createTimeoutFailure();
+        }
+
         return {
             ok: false,
             status: response.status,
@@ -153,13 +198,14 @@ async function readProblemFailure(response) {
         };
     }
 
+    if (isTimedOut()) {
+        return createTimeoutFailure();
+    }
+
     if (text.trim().length > 0) {
         try {
             const parsed = JSON.parse(text);
             if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-                const status = typeof parsed.status === "number" && Number.isFinite(parsed.status)
-                    ? parsed.status
-                    : response.status;
                 const title = typeof parsed.title === "string" && parsed.title.trim().length > 0
                     ? parsed.title.trim()
                     : fallbackTitle;
@@ -172,7 +218,7 @@ async function readProblemFailure(response) {
 
                 return {
                     ok: false,
-                    status,
+                    status: response.status,
                     title,
                     detail,
                     errorCode,
