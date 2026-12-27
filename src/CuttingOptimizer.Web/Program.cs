@@ -10,6 +10,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddOptimizationLimits();
 builder.Services.AddApiV1Boundary();
 builder.Services.AddPreviewEvaluation();
+builder.Services.AddCutSheetReporting();
 builder.Services.AddSingleton<IPortableSettingsSerializer, PortableSettingsJsonSerializer>();
 
 var connectionString = builder.Configuration.GetConnectionString("CuttingOptimizer");
@@ -38,6 +39,7 @@ app.UseAntiforgery();
 app.MapPreviewEndpoints();
 app.MapJobEndpoints();
 app.MapJobCancellationEndpoints();
+app.MapReportEndpoints();
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
