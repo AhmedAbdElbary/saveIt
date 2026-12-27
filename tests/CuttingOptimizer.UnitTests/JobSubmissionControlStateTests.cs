@@ -1,0 +1,390 @@
+using CuttingOptimizer.Application.Jobs;
+
+namespace CuttingOptimizer.UnitTests;
+
+public sealed class JobSubmissionControlStateTests
+{
+    private static readonly DateTimeOffset BaseTimeUtc = new(2026, 12, 27, 0, 30, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void First_submit_generates_valid_ascii_key_lazily_and_rejects_invalid_generator()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+
+        Assert.Null(state.Current.CurrentIdempotencyKey);
+        Assert.Equal(SubmissionPhase.Idle, state.Current.SubmissionPhase);
+        Assert.False(state.IsEditingLocked);
+
+        var key = state.BeginSubmit();
+        Assert.Equal(IdempotencyKeyValidationStatus.Valid, IdempotencyKeyRules.Validate(key, out _));
+        Assert.Equal(SubmissionPhase.Submitting, state.Current.SubmissionPhase);
+        Assert.True(state.IsEditingLocked);
+        Assert.Equal(1, state.Current.SubmitAttemptCount);
+
+        using var badGenerator = new JobSubmissionControlState(clock, static () => "bad key with space");
+        Assert.Throws<InvalidOperationException>(delegate
+        {
+            _ = badGenerator.BeginSubmit();
+        });
+    }
+
+    [Theory]
+    [InlineData(null, "Network unreachable")]
+    [InlineData(null, "Request timed out")]
+    [InlineData(503, "Service unavailable")]
+    public void Uncertain_submission_retains_same_key_locks_edits_and_blocks_silent_rotation(int? statusCode, string error)
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        var keys = new Queue<string>(["key-1", "key-2"]);
+        using var state = new JobSubmissionControlState(clock, keys.Dequeue);
+
+        var firstKey = state.BeginSubmit();
+        state.RecordSubmitUncertain(error, statusCode);
+
+        Assert.Equal(SubmissionPhase.SubmissionOutcomeUncertain, state.Current.SubmissionPhase);
+        Assert.Equal(firstKey, state.Current.CurrentIdempotencyKey);
+        Assert.True(state.IsEditingLocked);
+        Assert.False(state.NotifyInputEdited());
+        Assert.Equal(firstKey, state.Current.CurrentIdempotencyKey);
+        Assert.Throws<InvalidOperationException>(delegate
+        {
+            _ = state.StartNewSubmission();
+        });
+
+        var retryKey = state.BeginSubmit();
+        Assert.Equal(firstKey, retryKey);
+        Assert.Equal(2, state.Current.SubmitAttemptCount);
+
+        var replaySnapshot = CreateSnapshot(Guid.NewGuid(), JobStatus.Queued, clock.GetUtcNow().UtcDateTime);
+        state.RecordSubmitAccepted(replaySnapshot, isReplay: true);
+        Assert.Equal(SubmissionPhase.Accepted, state.Current.SubmissionPhase);
+        Assert.True(state.Current.LastSubmissionWasReplay);
+        Assert.Equal(firstKey, state.Current.CurrentIdempotencyKey);
+        Assert.Equal(PollingStatus.Active, state.Current.PollingStatus);
+    }
+
+    [Fact]
+    public void Explicit_abandon_rotates_key_only_from_uncertain_phase()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        var keys = new Queue<string>(["key-1", "key-2"]);
+        using var state = new JobSubmissionControlState(clock, keys.Dequeue);
+
+        Assert.Throws<InvalidOperationException>(delegate
+        {
+            _ = state.AbandonUncertainAttemptAndResetKey();
+        });
+
+        var firstKey = state.BeginSubmit();
+        state.RecordSubmitUncertain("Timeout", 503);
+
+        var resetKey = state.AbandonUncertainAttemptAndResetKey();
+        Assert.NotEqual(firstKey, resetKey);
+        Assert.Equal("key-2", resetKey);
+        Assert.Equal(SubmissionPhase.Idle, state.Current.SubmissionPhase);
+        Assert.False(state.IsEditingLocked);
+    }
+
+    [Fact]
+    public void Validation_400_keeps_key_until_edited_then_rotates_and_returns_to_idle()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        var keys = new Queue<string>(["key-1", "key-2"]);
+        using var state = new JobSubmissionControlState(clock, keys.Dequeue);
+
+        var firstKey = state.BeginSubmit();
+        state.RecordSubmitValidationRejected("Invalid demand");
+
+        Assert.Equal(SubmissionPhase.ValidationRejected, state.Current.SubmissionPhase);
+        Assert.False(state.IsEditingLocked);
+        Assert.Equal(firstKey, state.Current.CurrentIdempotencyKey);
+
+        Assert.Equal(firstKey, state.BeginSubmit());
+        state.RecordSubmitValidationRejected("Still invalid");
+        Assert.Equal(firstKey, state.Current.CurrentIdempotencyKey);
+
+        Assert.True(state.NotifyInputEdited());
+        Assert.Equal(SubmissionPhase.Idle, state.Current.SubmissionPhase);
+        Assert.Equal("key-2", state.Current.CurrentIdempotencyKey);
+    }
+
+    [Fact]
+    public void Conflict_409_and_accepted_202_rotate_key_only_on_explicit_start_new_submission()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        var keys = new Queue<string>(["key-1", "key-2", "key-3"]);
+        using var state = new JobSubmissionControlState(clock, keys.Dequeue);
+
+        var key1 = state.BeginSubmit();
+        state.RecordSubmitConflict("Key already used with a different request.");
+        Assert.Equal(SubmissionPhase.Conflict, state.Current.SubmissionPhase);
+        Assert.True(state.IsEditingLocked);
+        Assert.False(state.NotifyInputEdited());
+        Assert.Equal(key1, state.Current.CurrentIdempotencyKey);
+
+        var key2 = state.StartNewSubmission();
+        Assert.Equal("key-2", key2);
+        Assert.Equal(SubmissionPhase.Idle, state.Current.SubmissionPhase);
+
+        Assert.Equal(key2, state.BeginSubmit());
+        var terminalReplay = CreateSnapshot(
+            Guid.NewGuid(),
+            JobStatus.Succeeded,
+            clock.GetUtcNow().UtcDateTime,
+            JobTerminationReason.Completed);
+        state.RecordSubmitAccepted(terminalReplay, isReplay: true);
+        Assert.Equal(PollingStatus.Stopped, state.Current.PollingStatus);
+        Assert.Equal(PollingStopReason.TerminalState, state.Current.PollingStopReason);
+        Assert.Equal(CancellationControlState.CompletedWithOtherTerminalState, state.Current.CancellationState);
+        Assert.False(state.NotifyInputEdited());
+
+        var key3 = state.StartNewSubmission();
+        Assert.Equal("key-3", key3);
+        Assert.Null(state.Current.ActiveJobId);
+        Assert.Equal(PollingStatus.Idle, state.Current.PollingStatus);
+    }
+
+    [Fact]
+    public void Stepped_polling_backoff_follows_1s_x10_2s_x15_5s_and_caps_at_60_polls()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+        var jobId = Guid.NewGuid();
+
+        state.BeginSubmit();
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime));
+        Assert.Equal(TimeSpan.FromSeconds(1), state.Current.NextPollDelay);
+
+        for (var completedPolls = 1; completedPolls < 60; completedPolls++)
+        {
+            var delay = state.Current.NextPollDelay!.Value;
+            clock.Advance(delay);
+            state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+
+            var expectedNext = completedPolls < 10
+                ? TimeSpan.FromSeconds(1)
+                : completedPolls < 25
+                    ? TimeSpan.FromSeconds(2)
+                    : TimeSpan.FromSeconds(5);
+
+            Assert.Equal(PollingStatus.Active, state.Current.PollingStatus);
+            Assert.Equal(completedPolls, state.Current.PollCount);
+            Assert.Equal(expectedNext, state.Current.NextPollDelay);
+        }
+
+        clock.Advance(state.Current.NextPollDelay!.Value);
+        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+
+        Assert.Equal(60, state.Current.PollCount);
+        Assert.Equal(PollingStatus.PausedByCap, state.Current.PollingStatus);
+        Assert.Equal(PollingStopReason.PollCountLimitReached, state.Current.PollingStopReason);
+        Assert.Null(state.Current.NextPollDelay);
+
+        Assert.True(state.TriggerManualRefresh());
+        Assert.True(state.Current.IsManualRefreshPending);
+        Assert.Equal(TimeSpan.Zero, state.Current.NextPollDelay);
+
+        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        Assert.Equal(PollingStatus.PausedByCap, state.Current.PollingStatus);
+        Assert.Equal(PollingStopReason.PollCountLimitReached, state.Current.PollingStopReason);
+        Assert.Null(state.Current.NextPollDelay);
+    }
+
+    [Fact]
+    public void Polling_pauses_at_five_minutes_elapsed_even_before_60_polls()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+        var jobId = Guid.NewGuid();
+
+        state.BeginSubmit();
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+
+        Assert.Equal(1, state.Current.PollCount);
+        Assert.Equal(PollingStatus.PausedByCap, state.Current.PollingStatus);
+        Assert.Equal(PollingStopReason.ElapsedTimeLimitReached, state.Current.PollingStopReason);
+        Assert.Null(state.Current.NextPollDelay);
+    }
+
+    [Fact]
+    public void Polling_pauses_after_three_consecutive_transient_failures_and_manual_refresh_resets_counter()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+        var jobId = Guid.NewGuid();
+
+        state.BeginSubmit();
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+
+        state.RecordPollTransientFailure("503", 503);
+        state.RecordPollTransientFailure("Timeout", null);
+        Assert.Equal(PollingStatus.Active, state.Current.PollingStatus);
+        Assert.Equal(2, state.Current.ConsecutiveTransientFailures);
+
+        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        Assert.Equal(0, state.Current.ConsecutiveTransientFailures);
+
+        state.RecordPollTransientFailure("502", 502);
+        state.RecordPollTransientFailure("503", 503);
+        state.RecordPollTransientFailure("504", 504);
+        Assert.Equal(PollingStatus.PausedByCap, state.Current.PollingStatus);
+        Assert.Equal(PollingStopReason.ConsecutiveTransientFailuresReached, state.Current.PollingStopReason);
+        Assert.Null(state.Current.NextPollDelay);
+
+        Assert.True(state.TriggerManualRefresh());
+        Assert.Equal(0, state.Current.ConsecutiveTransientFailures);
+        Assert.Equal(PollingStatus.Active, state.Current.PollingStatus);
+        Assert.Equal(TimeSpan.Zero, state.Current.NextPollDelay);
+        Assert.True(state.Current.IsManualRefreshPending);
+    }
+
+    [Theory]
+    [InlineData(400)]
+    [InlineData(404)]
+    public void Non_retryable_client_errors_and_disposal_stop_polling_permanently(int statusCode)
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+        var jobId = Guid.NewGuid();
+
+        state.BeginSubmit();
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime));
+        state.RecordPollNonRetryableError(statusCode, "Client error");
+
+        Assert.Equal(PollingStatus.Stopped, state.Current.PollingStatus);
+        Assert.Equal(PollingStopReason.NonRetryableClientError, state.Current.PollingStopReason);
+        Assert.Null(state.Current.NextPollDelay);
+        Assert.False(state.TriggerManualRefresh());
+
+        using var disposedState = new JobSubmissionControlState(clock);
+        disposedState.BeginSubmit();
+        disposedState.RecordSubmitAccepted(CreateSnapshot(Guid.NewGuid(), JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        disposedState.Dispose();
+
+        Assert.True(disposedState.Current.IsDisposed);
+        Assert.Equal(PollingStatus.Stopped, disposedState.Current.PollingStatus);
+        Assert.Equal(PollingStopReason.Disposed, disposedState.Current.PollingStopReason);
+        Assert.False(disposedState.TriggerManualRefresh());
+    }
+
+    [Fact]
+    public void Pending_cancellation_persists_until_terminal_and_never_overwrites_committed_outcome()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+        var jobId = Guid.NewGuid();
+
+        state.BeginSubmit();
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+
+        Assert.True(state.BeginCancelRequest());
+        Assert.Equal(CancellationControlState.RequestInFlight, state.Current.CancellationState);
+        Assert.False(state.BeginCancelRequest());
+
+        state.RecordCancelFailed("Temporary error");
+        Assert.Equal(CancellationControlState.Idle, state.Current.CancellationState);
+
+        Assert.True(state.BeginCancelRequest());
+        state.RecordCancelAccepted();
+        Assert.Equal(CancellationControlState.PendingCancellation, state.Current.CancellationState);
+
+        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        Assert.Equal(CancellationControlState.PendingCancellation, state.Current.CancellationState);
+
+        state.RecordPollSucceeded(CreateSnapshot(
+            jobId,
+            JobStatus.Succeeded,
+            clock.GetUtcNow().UtcDateTime,
+            JobTerminationReason.Completed));
+        Assert.Equal(JobStatus.Succeeded, state.Current.CurrentJobStatus);
+        Assert.Equal(JobTerminationReason.Completed, state.Current.CommittedTerminationReason);
+        Assert.Equal(CancellationControlState.CompletedWithOtherTerminalState, state.Current.CancellationState);
+        Assert.Equal(PollingStatus.Stopped, state.Current.PollingStatus);
+
+        state.RecordCancelAccepted(CreateSnapshot(
+            jobId,
+            JobStatus.Cancelled,
+            clock.GetUtcNow().UtcDateTime,
+            JobTerminationReason.Cancelled));
+        Assert.Equal(JobStatus.Succeeded, state.Current.CurrentJobStatus);
+        Assert.Equal(CancellationControlState.CompletedWithOtherTerminalState, state.Current.CancellationState);
+        Assert.False(state.BeginCancelRequest());
+    }
+
+    [Fact]
+    public void Cancellation_winning_race_transitions_to_completed_as_cancelled_and_rejects_mismatched_job()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+        var jobId = Guid.NewGuid();
+
+        state.BeginSubmit();
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime));
+        Assert.True(state.BeginCancelRequest());
+        state.RecordCancelAccepted(CreateSnapshot(
+            jobId,
+            JobStatus.Cancelled,
+            clock.GetUtcNow().UtcDateTime,
+            JobTerminationReason.Cancelled));
+
+        Assert.Equal(JobStatus.Cancelled, state.Current.CurrentJobStatus);
+        Assert.Equal(CancellationControlState.CompletedAsCancelled, state.Current.CancellationState);
+        Assert.Equal(PollingStatus.Stopped, state.Current.PollingStatus);
+
+        var otherJobId = Guid.NewGuid();
+        state.StartNewSubmission();
+        state.BeginSubmit();
+        state.RecordSubmitAccepted(CreateSnapshot(otherJobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime));
+        Assert.Throws<InvalidOperationException>(delegate
+        {
+            _ = state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        });
+    }
+
+    private static JobStatusSnapshot CreateSnapshot(
+        Guid jobId,
+        JobStatus status,
+        DateTime utcNow,
+        JobTerminationReason? terminationReason = null,
+        JobInterruption? pendingInterruption = null)
+    {
+        return new JobStatusSnapshot(
+            jobId,
+            "internal-owner",
+            status,
+            pendingInterruption,
+            terminationReason,
+            null,
+            null,
+            IsUsageEligible: status != JobStatus.Queued,
+            AttemptCount: status == JobStatus.Queued ? 0 : 1,
+            HasRetainedPlan: status == JobStatus.Succeeded,
+            utcNow,
+            utcNow,
+            terminationReason.HasValue ? utcNow : null);
+    }
+
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        private DateTimeOffset _utcNow;
+
+        public ManualTimeProvider(DateTimeOffset initialUtcNow)
+        {
+            _utcNow = initialUtcNow.ToUniversalTime();
+        }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            return _utcNow;
+        }
+
+        public void Advance(TimeSpan delta)
+        {
+            _utcNow = _utcNow.Add(delta);
+        }
+    }
+}

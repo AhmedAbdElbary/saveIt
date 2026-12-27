@@ -1,0 +1,755 @@
+namespace CuttingOptimizer.Application.Jobs;
+
+/// <summary>Submission lifecycle phase controlling idempotency-key retention and edit locking (TA-027).</summary>
+public enum SubmissionPhase
+{
+    Idle,
+    Submitting,
+    SubmissionOutcomeUncertain,
+    Accepted,
+    ValidationRejected,
+    Conflict
+}
+
+/// <summary>Bounded polling loop status for an accepted non-terminal job (TA-027).</summary>
+public enum PollingStatus
+{
+    Idle,
+    Active,
+    PausedByCap,
+    Stopped
+}
+
+/// <summary>Reason automatic polling paused or stopped.</summary>
+public enum PollingStopReason
+{
+    None,
+    TerminalState,
+    ElapsedTimeLimitReached,
+    PollCountLimitReached,
+    ConsecutiveTransientFailuresReached,
+    NonRetryableClientError,
+    Disposed
+}
+
+/// <summary>Cancellation control status that never overwrites a committed terminal outcome.</summary>
+public enum CancellationControlState
+{
+    Idle,
+    RequestInFlight,
+    PendingCancellation,
+    CompletedAsCancelled,
+    CompletedWithOtherTerminalState
+}
+
+/// <summary>Approved bounded browser polling schedule and caps for TA-027.</summary>
+public static class JobPollingPolicy
+{
+    public const int FirstTierMaxPolls = 10;
+    public const int SecondTierMaxPolls = 15;
+    public const int MaxPolls = 60;
+    public const int MaxConsecutiveTransientFailures = 3;
+
+    public static TimeSpan FirstTierInterval { get; } = TimeSpan.FromSeconds(1);
+    public static TimeSpan SecondTierInterval { get; } = TimeSpan.FromSeconds(2);
+    public static TimeSpan ThirdTierInterval { get; } = TimeSpan.FromSeconds(5);
+    public static TimeSpan MaxTotalElapsed { get; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Returns the stepped backoff delay before the next poll after <paramref name="completedPollCount"/>
+    /// polls: <c>1s</c> x 10 polls, <c>2s</c> x 15 polls, then <c>5s</c> thereafter.
+    /// </summary>
+    public static TimeSpan GetDelay(int completedPollCount)
+    {
+        if (completedPollCount < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(completedPollCount), "Poll count cannot be negative.");
+        }
+
+        if (completedPollCount < FirstTierMaxPolls)
+        {
+            return FirstTierInterval;
+        }
+
+        if (completedPollCount < FirstTierMaxPolls + SecondTierMaxPolls)
+        {
+            return SecondTierInterval;
+        }
+
+        return ThirdTierInterval;
+    }
+}
+
+/// <summary>Immutable snapshot of <see cref="JobSubmissionControlState"/>.</summary>
+public sealed record JobSubmissionControlSnapshot(
+    SubmissionPhase SubmissionPhase,
+    string? CurrentIdempotencyKey,
+    bool IsEditingLocked,
+    int SubmitAttemptCount,
+    bool LastSubmissionWasReplay,
+    int? LastSubmitStatusCode,
+    Guid? ActiveJobId,
+    JobStatus? CurrentJobStatus,
+    JobTerminationReason? CommittedTerminationReason,
+    bool HasPendingInterruption,
+    PollingStatus PollingStatus,
+    PollingStopReason PollingStopReason,
+    int PollCount,
+    int ConsecutiveTransientFailures,
+    TimeSpan? NextPollDelay,
+    TimeSpan PollingElapsed,
+    bool IsManualRefreshPending,
+    int? LastPollStatusCode,
+    CancellationControlState CancellationState,
+    string? LastErrorMessage,
+    string? LastCancelErrorMessage,
+    bool IsDisposed);
+
+/// <summary>
+/// Pure, <see cref="TimeProvider"/>-driven state machine managing idempotency-key retention/rotation,
+/// bounded stepped-backoff polling, manual refresh, and cancellation precedence for manual job submission (TA-027).
+/// </summary>
+public sealed class JobSubmissionControlState : IDisposable
+{
+    private readonly TimeProvider _timeProvider;
+    private readonly Func<string> _keyGenerator;
+
+    private SubmissionPhase _submissionPhase = SubmissionPhase.Idle;
+    private string? _currentIdempotencyKey;
+    private int _submitAttemptCount;
+    private bool _lastSubmissionWasReplay;
+    private int? _lastSubmitStatusCode;
+
+    private Guid? _activeJobId;
+    private JobStatus? _currentJobStatus;
+    private JobTerminationReason? _committedTerminationReason;
+    private bool _hasPendingInterruption;
+
+    private PollingStatus _pollingStatus = PollingStatus.Idle;
+    private PollingStopReason _pollingStopReason = PollingStopReason.None;
+    private DateTimeOffset? _pollingStartedAt;
+    private int _pollCount;
+    private int _consecutiveTransientFailures;
+    private TimeSpan? _nextPollDelay;
+    private bool _isManualRefreshPending;
+    private int? _lastPollStatusCode;
+
+    private CancellationControlState _cancellationState = CancellationControlState.Idle;
+    private string? _lastErrorMessage;
+    private string? _lastCancelErrorMessage;
+    private bool _disposed;
+    private JobSubmissionControlSnapshot _current;
+
+    /// <summary>Initializes a new state machine using the supplied clock and optional ASCII key generator.</summary>
+    public JobSubmissionControlState(
+        TimeProvider? timeProvider = null,
+        Func<string>? keyGenerator = null)
+    {
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _keyGenerator = keyGenerator ?? GenerateDefaultIdempotencyKey;
+        _current = BuildSnapshot();
+    }
+
+    /// <summary>Raised whenever submission, polling, or cancellation state changes.</summary>
+    public event Action<JobSubmissionControlSnapshot>? StateChanged;
+
+    /// <summary>Latest immutable control-state snapshot.</summary>
+    public JobSubmissionControlSnapshot Current
+    {
+        get
+        {
+            return _current;
+        }
+    }
+
+    /// <summary>Whether edits must remain locked to prevent silent idempotency-key mismatch.</summary>
+    public bool IsEditingLocked
+    {
+        get
+        {
+            return _submissionPhase is SubmissionPhase.Submitting
+                or SubmissionPhase.SubmissionOutcomeUncertain
+                or SubmissionPhase.Accepted
+                or SubmissionPhase.Conflict;
+        }
+    }
+
+    /// <summary>
+    /// Begins a submission attempt, generating a validated ASCII key lazily on the first attempt and
+    /// retaining the exact same key across uncertain retries and unedited <c>400</c> retries.
+    /// </summary>
+    public string BeginSubmit()
+    {
+        ThrowIfDisposed();
+
+        if (_submissionPhase is not (SubmissionPhase.Idle
+            or SubmissionPhase.SubmissionOutcomeUncertain
+            or SubmissionPhase.ValidationRejected))
+        {
+            throw new InvalidOperationException(
+                $"Cannot begin submission while in phase '{_submissionPhase}'.");
+        }
+
+        if (_currentIdempotencyKey is null)
+        {
+            _currentIdempotencyKey = GenerateValidatedKey();
+        }
+
+        _submissionPhase = SubmissionPhase.Submitting;
+        _submitAttemptCount++;
+        _lastSubmissionWasReplay = false;
+        _lastSubmitStatusCode = null;
+        _lastErrorMessage = null;
+        Commit();
+        return _currentIdempotencyKey;
+    }
+
+    /// <summary>Records an HTTP <c>202</c> acceptance or idempotent replay and starts bounded polling if non-terminal.</summary>
+    public JobSubmissionControlSnapshot RecordSubmitAccepted(JobStatusSnapshot snapshot, bool isReplay = false)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(snapshot);
+        EnsurePhase(SubmissionPhase.Submitting, nameof(RecordSubmitAccepted));
+
+        _submissionPhase = SubmissionPhase.Accepted;
+        _lastSubmissionWasReplay = isReplay;
+        _lastSubmitStatusCode = 202;
+        _lastErrorMessage = null;
+        _lastCancelErrorMessage = null;
+        _activeJobId = snapshot.JobId;
+        _currentJobStatus = snapshot.Status;
+        _committedTerminationReason = snapshot.CommittedTerminationReason;
+        _hasPendingInterruption = snapshot.PendingInterruption is not null;
+        _pollCount = 0;
+        _consecutiveTransientFailures = 0;
+        _lastPollStatusCode = null;
+        _isManualRefreshPending = false;
+
+        if (IsTerminalStatus(snapshot.Status))
+        {
+            _pollingStatus = PollingStatus.Stopped;
+            _pollingStopReason = PollingStopReason.TerminalState;
+            _pollingStartedAt = null;
+            _nextPollDelay = null;
+            _cancellationState = MapTerminalCancellationState(snapshot.Status);
+        }
+        else
+        {
+            _pollingStatus = PollingStatus.Active;
+            _pollingStopReason = PollingStopReason.None;
+            _pollingStartedAt = _timeProvider.GetUtcNow();
+            _nextPollDelay = JobPollingPolicy.GetDelay(0);
+            _cancellationState = IsCancellationInterruption(snapshot.PendingInterruption)
+                ? CancellationControlState.PendingCancellation
+                : CancellationControlState.Idle;
+        }
+
+        return Commit();
+    }
+
+    /// <summary>Records a known HTTP <c>400</c> validation rejection (no job created); retains key until input is edited.</summary>
+    public JobSubmissionControlSnapshot RecordSubmitValidationRejected(string? errorMessage = null)
+    {
+        ThrowIfDisposed();
+        EnsurePhase(SubmissionPhase.Submitting, nameof(RecordSubmitValidationRejected));
+
+        _submissionPhase = SubmissionPhase.ValidationRejected;
+        _lastSubmissionWasReplay = false;
+        _lastSubmitStatusCode = 400;
+        _lastErrorMessage = errorMessage;
+        return Commit();
+    }
+
+    /// <summary>Records an HTTP <c>409</c> idempotency conflict; keeps key and edit lock until <see cref="StartNewSubmission"/>.</summary>
+    public JobSubmissionControlSnapshot RecordSubmitConflict(string? errorMessage = null)
+    {
+        ThrowIfDisposed();
+        EnsurePhase(SubmissionPhase.Submitting, nameof(RecordSubmitConflict));
+
+        _submissionPhase = SubmissionPhase.Conflict;
+        _lastSubmissionWasReplay = false;
+        _lastSubmitStatusCode = 409;
+        _lastErrorMessage = errorMessage;
+        return Commit();
+    }
+
+    /// <summary>
+    /// Records an uncertain outcome (network failure, timeout, or HTTP <c>503</c>); retains the exact same
+    /// idempotency key and locks edits until settled or explicitly abandoned.
+    /// </summary>
+    public JobSubmissionControlSnapshot RecordSubmitUncertain(string? errorMessage = null, int? statusCode = null)
+    {
+        ThrowIfDisposed();
+        EnsurePhase(SubmissionPhase.Submitting, nameof(RecordSubmitUncertain));
+
+        _submissionPhase = SubmissionPhase.SubmissionOutcomeUncertain;
+        _lastSubmissionWasReplay = false;
+        _lastSubmitStatusCode = statusCode;
+        _lastErrorMessage = errorMessage;
+        return Commit();
+    }
+
+    /// <summary>
+    /// Rotates the idempotency key and returns to <see cref="SubmissionPhase.Idle"/> solely after a
+    /// settled <c>202</c> (<see cref="SubmissionPhase.Accepted"/>) or <c>409</c> (<see cref="SubmissionPhase.Conflict"/>).
+    /// </summary>
+    public string StartNewSubmission()
+    {
+        ThrowIfDisposed();
+        if (_submissionPhase is not (SubmissionPhase.Accepted or SubmissionPhase.Conflict))
+        {
+            throw new InvalidOperationException(
+                $"Cannot start a new submission from phase '{_submissionPhase}'. "
+                + "Only Accepted (202) and Conflict (409) permit key rotation via StartNewSubmission.");
+        }
+
+        _currentIdempotencyKey = GenerateValidatedKey();
+        ResetTrackingState();
+        _submissionPhase = SubmissionPhase.Idle;
+        Commit();
+        return _currentIdempotencyKey;
+    }
+
+    /// <summary>
+    /// Notifies the state machine that draft input changed. Rotates the key and returns to
+    /// <see cref="SubmissionPhase.Idle"/> only after a known <c>400</c> rejection.
+    /// Returns <c>false</c> without rotating when editing is locked.
+    /// </summary>
+    public bool NotifyInputEdited()
+    {
+        ThrowIfDisposed();
+        if (_submissionPhase == SubmissionPhase.ValidationRejected)
+        {
+            _currentIdempotencyKey = GenerateValidatedKey();
+            _submissionPhase = SubmissionPhase.Idle;
+            _submitAttemptCount = 0;
+            _lastSubmitStatusCode = null;
+            _lastErrorMessage = null;
+            Commit();
+            return true;
+        }
+
+        return _submissionPhase == SubmissionPhase.Idle;
+    }
+
+    /// <summary>Explicitly abandons an uncertain submission attempt and rotates to a fresh idempotency key.</summary>
+    public string AbandonUncertainAttemptAndResetKey()
+    {
+        ThrowIfDisposed();
+        EnsurePhase(SubmissionPhase.SubmissionOutcomeUncertain, nameof(AbandonUncertainAttemptAndResetKey));
+
+        _currentIdempotencyKey = GenerateValidatedKey();
+        ResetTrackingState();
+        _submissionPhase = SubmissionPhase.Idle;
+        Commit();
+        return _currentIdempotencyKey;
+    }
+
+    /// <summary>Records a successful poll response and updates terminal state, cancellation precedence, or next backoff delay.</summary>
+    public JobSubmissionControlSnapshot RecordPollSucceeded(JobStatusSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (_disposed || _pollingStatus == PollingStatus.Stopped || !_activeJobId.HasValue)
+        {
+            return _current;
+        }
+
+        EnsureMatchingActiveJob(snapshot.JobId);
+
+        _pollCount++;
+        _consecutiveTransientFailures = 0;
+        _lastPollStatusCode = 200;
+        _lastErrorMessage = null;
+        _isManualRefreshPending = false;
+
+        ApplyJobSnapshot(snapshot);
+        if (IsTerminalStatus(snapshot.Status))
+        {
+            _pollingStatus = PollingStatus.Stopped;
+            _pollingStopReason = PollingStopReason.TerminalState;
+            _nextPollDelay = null;
+            return Commit();
+        }
+
+        EvaluatePollingCaps();
+        return Commit();
+    }
+
+    /// <summary>Records a transient poll failure (network error, timeout, or transient 5xx) and applies failure/poll/time caps.</summary>
+    public JobSubmissionControlSnapshot RecordPollTransientFailure(string? errorMessage = null, int? statusCode = null)
+    {
+        if (_disposed || _pollingStatus == PollingStatus.Stopped || !_activeJobId.HasValue)
+        {
+            return _current;
+        }
+
+        _pollCount++;
+        _consecutiveTransientFailures++;
+        _lastPollStatusCode = statusCode;
+        _lastErrorMessage = errorMessage;
+        _isManualRefreshPending = false;
+
+        EvaluatePollingCaps();
+        return Commit();
+    }
+
+    /// <summary>Stops polling permanently on a non-retryable HTTP <c>400</c> or <c>404</c> poll response.</summary>
+    public JobSubmissionControlSnapshot RecordPollNonRetryableError(int statusCode, string? errorMessage = null)
+    {
+        if (statusCode is not (400 or 404))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(statusCode),
+                statusCode,
+                "Only HTTP 400 and 404 are treated as non-retryable poll client errors.");
+        }
+
+        if (_disposed || _pollingStatus == PollingStatus.Stopped || !_activeJobId.HasValue)
+        {
+            return _current;
+        }
+
+        _pollCount++;
+        _lastPollStatusCode = statusCode;
+        _lastErrorMessage = errorMessage;
+        _isManualRefreshPending = false;
+        _pollingStatus = PollingStatus.Stopped;
+        _pollingStopReason = PollingStopReason.NonRetryableClientError;
+        _nextPollDelay = null;
+        return Commit();
+    }
+
+    /// <summary>
+    /// Resets the consecutive transient failure counter and schedules an immediate manual refresh.
+    /// Does not restart permanently stopped polling (terminal state, <c>400</c>/<c>404</c>, or disposed),
+    /// and does not silently bypass elapsed-time or total-poll caps.
+    /// </summary>
+    public bool TriggerManualRefresh()
+    {
+        if (_disposed || _pollingStatus == PollingStatus.Stopped || !_activeJobId.HasValue)
+        {
+            return false;
+        }
+
+        _consecutiveTransientFailures = 0;
+        _lastErrorMessage = null;
+        _isManualRefreshPending = true;
+        _nextPollDelay = TimeSpan.Zero;
+
+        if (_pollingStatus == PollingStatus.PausedByCap
+            && _pollingStopReason == PollingStopReason.ConsecutiveTransientFailuresReached
+            && _pollCount < JobPollingPolicy.MaxPolls
+            && GetPollingElapsed() < JobPollingPolicy.MaxTotalElapsed)
+        {
+            _pollingStatus = PollingStatus.Active;
+            _pollingStopReason = PollingStopReason.None;
+        }
+
+        Commit();
+        return true;
+    }
+
+    /// <summary>Begins a cancellation request for the active non-terminal job.</summary>
+    public bool BeginCancelRequest()
+    {
+        ThrowIfDisposed();
+        if (!_activeJobId.HasValue)
+        {
+            throw new InvalidOperationException("Cannot request cancellation without an active job.");
+        }
+
+        if (_currentJobStatus.HasValue && IsTerminalStatus(_currentJobStatus.Value))
+        {
+            return false;
+        }
+
+        if (_cancellationState is CancellationControlState.RequestInFlight
+            or CancellationControlState.PendingCancellation)
+        {
+            return false;
+        }
+
+        _cancellationState = CancellationControlState.RequestInFlight;
+        _lastCancelErrorMessage = null;
+        Commit();
+        return true;
+    }
+
+    /// <summary>
+    /// Records cancellation acceptance without overwriting any already-committed terminal outcome.
+    /// </summary>
+    public JobSubmissionControlSnapshot RecordCancelAccepted(JobStatusSnapshot? snapshot = null)
+    {
+        if (_disposed || !_activeJobId.HasValue)
+        {
+            return _current;
+        }
+
+        if (snapshot is not null)
+        {
+            EnsureMatchingActiveJob(snapshot.JobId);
+            ApplyJobSnapshot(snapshot);
+            if (IsTerminalStatus(snapshot.Status))
+            {
+                _pollingStatus = PollingStatus.Stopped;
+                _pollingStopReason = PollingStopReason.TerminalState;
+                _nextPollDelay = null;
+                return Commit();
+            }
+        }
+
+        if (_currentJobStatus.HasValue && IsTerminalStatus(_currentJobStatus.Value))
+        {
+            return Commit();
+        }
+
+        _hasPendingInterruption = true;
+        _cancellationState = CancellationControlState.PendingCancellation;
+        _lastCancelErrorMessage = null;
+        return Commit();
+    }
+
+    /// <summary>
+    /// Records a failed cancellation request without overwriting any committed terminal outcome or
+    /// downgrading an already-observed pending cancellation.
+    /// </summary>
+    public JobSubmissionControlSnapshot RecordCancelFailed(
+        string? errorMessage = null,
+        JobStatusSnapshot? authoritativeSnapshot = null)
+    {
+        if (_disposed || !_activeJobId.HasValue)
+        {
+            return _current;
+        }
+
+        if (authoritativeSnapshot is not null)
+        {
+            EnsureMatchingActiveJob(authoritativeSnapshot.JobId);
+            ApplyJobSnapshot(authoritativeSnapshot);
+            if (IsTerminalStatus(authoritativeSnapshot.Status))
+            {
+                _pollingStatus = PollingStatus.Stopped;
+                _pollingStopReason = PollingStopReason.TerminalState;
+                _nextPollDelay = null;
+                return Commit();
+            }
+        }
+
+        if (_currentJobStatus.HasValue && IsTerminalStatus(_currentJobStatus.Value))
+        {
+            return Commit();
+        }
+
+        _lastCancelErrorMessage = errorMessage;
+        if (_cancellationState == CancellationControlState.RequestInFlight)
+        {
+            _cancellationState = _hasPendingInterruption
+                ? CancellationControlState.PendingCancellation
+                : CancellationControlState.Idle;
+        }
+
+        return Commit();
+    }
+
+    /// <summary>Marks this control state disposed and stops polling immediately.</summary>
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _isManualRefreshPending = false;
+        _nextPollDelay = null;
+        if (_pollingStatus != PollingStatus.Stopped)
+        {
+            _pollingStatus = PollingStatus.Stopped;
+            _pollingStopReason = PollingStopReason.Disposed;
+        }
+
+        Commit();
+    }
+
+    private void EvaluatePollingCaps()
+    {
+        if (_consecutiveTransientFailures >= JobPollingPolicy.MaxConsecutiveTransientFailures)
+        {
+            _pollingStatus = PollingStatus.PausedByCap;
+            _pollingStopReason = PollingStopReason.ConsecutiveTransientFailuresReached;
+            _nextPollDelay = null;
+            return;
+        }
+
+        if (_pollCount >= JobPollingPolicy.MaxPolls)
+        {
+            _pollingStatus = PollingStatus.PausedByCap;
+            _pollingStopReason = PollingStopReason.PollCountLimitReached;
+            _nextPollDelay = null;
+            return;
+        }
+
+        if (GetPollingElapsed() >= JobPollingPolicy.MaxTotalElapsed)
+        {
+            _pollingStatus = PollingStatus.PausedByCap;
+            _pollingStopReason = PollingStopReason.ElapsedTimeLimitReached;
+            _nextPollDelay = null;
+            return;
+        }
+
+        _pollingStatus = PollingStatus.Active;
+        _pollingStopReason = PollingStopReason.None;
+        _nextPollDelay = JobPollingPolicy.GetDelay(_pollCount);
+    }
+
+    private void ApplyJobSnapshot(JobStatusSnapshot snapshot)
+    {
+        if (_currentJobStatus.HasValue && IsTerminalStatus(_currentJobStatus.Value))
+        {
+            return;
+        }
+
+        _currentJobStatus = snapshot.Status;
+        _committedTerminationReason = snapshot.CommittedTerminationReason;
+
+        if (snapshot.PendingInterruption is not null)
+        {
+            _hasPendingInterruption = true;
+        }
+
+        if (IsTerminalStatus(snapshot.Status))
+        {
+            _cancellationState = MapTerminalCancellationState(snapshot.Status);
+        }
+        else if (IsCancellationInterruption(snapshot.PendingInterruption))
+        {
+            _cancellationState = CancellationControlState.PendingCancellation;
+        }
+    }
+
+    private void ResetTrackingState()
+    {
+        _submitAttemptCount = 0;
+        _lastSubmissionWasReplay = false;
+        _lastSubmitStatusCode = null;
+        _activeJobId = null;
+        _currentJobStatus = null;
+        _committedTerminationReason = null;
+        _hasPendingInterruption = false;
+        _pollingStatus = PollingStatus.Idle;
+        _pollingStopReason = PollingStopReason.None;
+        _pollingStartedAt = null;
+        _pollCount = 0;
+        _consecutiveTransientFailures = 0;
+        _nextPollDelay = null;
+        _isManualRefreshPending = false;
+        _lastPollStatusCode = null;
+        _cancellationState = CancellationControlState.Idle;
+        _lastErrorMessage = null;
+        _lastCancelErrorMessage = null;
+    }
+
+    private string GenerateValidatedKey()
+    {
+        var key = _keyGenerator();
+        if (IdempotencyKeyRules.Validate(key, out var message) != IdempotencyKeyValidationStatus.Valid)
+        {
+            throw new InvalidOperationException($"Generated idempotency key is invalid: {message}");
+        }
+
+        return key;
+    }
+
+    private TimeSpan GetPollingElapsed()
+    {
+        if (!_pollingStartedAt.HasValue)
+        {
+            return TimeSpan.Zero;
+        }
+
+        var elapsed = _timeProvider.GetUtcNow() - _pollingStartedAt.Value;
+        return elapsed < TimeSpan.Zero ? TimeSpan.Zero : elapsed;
+    }
+
+    private void ThrowIfDisposed()
+    {
+        if (_disposed)
+        {
+            throw new ObjectDisposedException(nameof(JobSubmissionControlState));
+        }
+    }
+
+    private void EnsurePhase(SubmissionPhase expected, string operationName)
+    {
+        if (_submissionPhase != expected)
+        {
+            throw new InvalidOperationException(
+                $"Operation '{operationName}' requires phase '{expected}', but current phase is '{_submissionPhase}'.");
+        }
+    }
+
+    private void EnsureMatchingActiveJob(Guid jobId)
+    {
+        if (_activeJobId != jobId)
+        {
+            throw new InvalidOperationException(
+                $"Snapshot job identifier '{jobId}' does not match active job '{_activeJobId}'.");
+        }
+    }
+
+    private JobSubmissionControlSnapshot Commit()
+    {
+        _current = BuildSnapshot();
+        StateChanged?.Invoke(_current);
+        return _current;
+    }
+
+    private JobSubmissionControlSnapshot BuildSnapshot()
+    {
+        return new JobSubmissionControlSnapshot(
+            _submissionPhase,
+            _currentIdempotencyKey,
+            IsEditingLocked,
+            _submitAttemptCount,
+            _lastSubmissionWasReplay,
+            _lastSubmitStatusCode,
+            _activeJobId,
+            _currentJobStatus,
+            _committedTerminationReason,
+            _hasPendingInterruption,
+            _pollingStatus,
+            _pollingStopReason,
+            _pollCount,
+            _consecutiveTransientFailures,
+            _nextPollDelay,
+            GetPollingElapsed(),
+            _isManualRefreshPending,
+            _lastPollStatusCode,
+            _cancellationState,
+            _lastErrorMessage,
+            _lastCancelErrorMessage,
+            _disposed);
+    }
+
+    private static string GenerateDefaultIdempotencyKey()
+    {
+        return Guid.NewGuid().ToString("D");
+    }
+
+    private static bool IsTerminalStatus(JobStatus status)
+    {
+        return status is JobStatus.Succeeded or JobStatus.Failed or JobStatus.Cancelled or JobStatus.TimedOut;
+    }
+
+    private static bool IsCancellationInterruption(JobInterruption? interruption)
+    {
+        return interruption is not null && interruption.Kind == JobInterruptionKind.Cancellation;
+    }
+
+    private static CancellationControlState MapTerminalCancellationState(JobStatus status)
+    {
+        return status == JobStatus.Cancelled
+            ? CancellationControlState.CompletedAsCancelled
+            : CancellationControlState.CompletedWithOtherTerminalState;
+    }
+}
