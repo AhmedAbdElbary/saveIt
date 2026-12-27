@@ -1,0 +1,108 @@
+# Restricted single-host deployment for saveIt CuttingOptimizer (TA-034 / P1-32 / #30).
+# - Single app replica bound strictly to host loopback (127.0.0.1:${APP_PORT:-8080}).
+# - PostgreSQL 18 on an internal-only network with zero published host ports.
+# - Secrets mounted read-only under /run/secrets/; non-secret values live in .env.
+# - Schema migrations are explicit via: docker compose --profile ops run --rm migrate
+
+services:
+  postgres:
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-cutting_optimizer}
+      POSTGRES_USER: ${POSTGRES_USER:-cutting_optimizer}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  migrate:
+    profiles: ["ops"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: saveit-cutting-optimizer:local
+    command: ["--migrate"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      CO_CONNECTION_STRING_FILE: /run/secrets/co_connection_string
+    secrets:
+      - co_connection_string
+    networks:
+      - internal
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: saveit-cutting-optimizer:local
+    restart: unless-stopped
+    deploy:
+      replicas: 1
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ASPNETCORE_HTTP_PORTS: "8080"
+      # Map .env ALLOWED_HOSTS to ASP.NET Core's AllowedHosts key (no underscore).
+      AllowedHosts: ${ALLOWED_HOSTS:-localhost;127.0.0.1}
+      CO_CONNECTION_STRING_FILE: /run/secrets/co_connection_string
+      TrustedOwnership__OwnerId: ${TRUSTED_OWNER_ID:-internal-owner}
+      OptimizationLimits__MaximumDemandRows: ${OptimizationLimits__MaximumDemandRows:-1000}
+      OptimizationLimits__MaximumExpandedPieces: ${OptimizationLimits__MaximumExpandedPieces:-10000}
+      OptimizationLimits__MaximumCandidateEvaluations: ${OptimizationLimits__MaximumCandidateEvaluations:-1000000}
+      OptimizationLimits__MaximumExecutionTime: ${OptimizationLimits__MaximumExecutionTime:-00:00:10}
+    secrets:
+      - co_connection_string
+    volumes:
+      - dataprotection-keys:/home/app/.aspnet/DataProtection-Keys
+    networks:
+      - internal
+      - ingress
+    healthcheck:
+      test:
+        - CMD
+        - /usr/bin/bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8080
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          read -r status_line <&3
+          exec 3<&- 3>&-
+          case "$$status_line" in *" 200 "*) exit 0 ;; *) exit 1 ;; esac
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+secrets:
+  postgres_password:
+    file: ${POSTGRES_PASSWORD_FILE:-./secrets/postgres_password}
+  co_connection_string:
+    file: ${CO_CONNECTION_STRING_FILE:-./secrets/co_connection_string}
+
+volumes:
+  postgres-data:
+  dataprotection-keys:
+
+networks:
+  internal:
+    internal: true
+  ingress:
+    driver: bridge

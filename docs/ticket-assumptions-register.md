@@ -568,6 +568,53 @@ package compatibility shared with [P1-01 / #3](https://github.com/AhmedAbdElbary
   273 unit, 80 integration tests passed; 0 warnings/errors). The `#23` package
   pins under `TA-004` are recorded in the index below.
 
+## TA-034 contract and approval evidence
+
+Owner: [P1-32 / #30](https://github.com/AhmedAbdElbary/saveIt/issues/30).
+
+- Approval evidence: User approved all six operational decisions on `2026-12-27`
+  for [P1-32 / #30](https://github.com/AhmedAbdElbary/saveIt/issues/30) (base
+  `develop` SHA `472db06`), refining `QD-032` without authorizing live host
+  provisioning or public ingress:
+  1. **Secret injection:** Docker Compose `secrets:` mounted read-only at
+     `/run/secrets/` (`POSTGRES_PASSWORD_FILE` for PostgreSQL;
+     `CO_CONNECTION_STRING_FILE` for `CuttingOptimizer.Web` with fail-fast
+     startup validation if configured, blank, missing, or empty). `.env`
+     (gitignored; `.env.example` committed) holds non-secret settings only.
+  2. **Health and readiness:** `src/CuttingOptimizer.Web/Http/HealthEndpoints.cs`
+     outside `/api/v1` exposes `GET /health/live` (`200` `{"status":"Healthy"}`)
+     and `GET /health/ready` (`NpgsqlDataSource` + `SELECT 1` with 2s timeout;
+     redacted `200` `{"status":"Healthy"}` or `503` `{"status":"Unhealthy"}`,
+     zero SQL/connection/stack leaks).
+  3. **Explicit migration:** One-shot `--migrate` CLI flag in `Program.cs`
+     runs `Database.MigrateAsync()` without starting Kestrel or
+     `DurableJobWorker`, invoked via `docker compose --profile ops run --rm migrate`.
+     Web startup never auto-migrates.
+  4. **Backup and restore:** `pg_dump -Fc -Z 6 --no-owner --no-privileges` and
+     `pg_restore --single-transaction --no-owner --no-privileges` verified
+     against a fresh isolated database with SHA-256 and `jobs`/`job_attempts`/
+     `job_results`/`job_usage_records` row-count parity checks.
+  5. **Private-access topology and runtime:** Multi-stage Linux `Dockerfile`
+     (`mcr.microsoft.com/dotnet/sdk:10.0.403` -> glibc
+     `mcr.microsoft.com/dotnet/aspnet:10.0`, non-root `app`, `--locked-mode`
+     restore, zero Node/npm stage, zero host fonts); `compose.yaml` pins
+     `postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5`
+     on an internal-only network with zero published host ports and volume at
+     `/var/lib/postgresql`; single-replica `app` bound strictly to
+     `127.0.0.1:${APP_PORT:-8080}:8080` with `ALLOWED_HOSTS=localhost;127.0.0.1`,
+     named volume for `/home/app/.aspnet/DataProtection-Keys`, and
+     `UseHttpsRedirection()` guarded on `ASPNETCORE_HTTPS_PORTS`/`HTTPS_PORT`.
+  6. **Documentation and tests:** `.dockerignore`, `.env.example`, `.gitignore`
+     updates, `HealthEndpointsTests`, [deployment-and-recovery.md](deployment-and-recovery.md),
+     and `development.md` connection-string correction
+     (`ConnectionStrings:CuttingOptimizer`). Full-UI acceptance remains with
+     [P1-33 / #37](https://github.com/AhmedAbdElbary/saveIt/issues/37).
+- Follow-through: Implemented and verified via locked restore, Release build,
+  `ArchitectureTests`, `HealthEndpointsTests`, and isolated Docker Compose
+  smoke (`-p saveit-smoke-p132`) covering build, port isolation, idempotent
+  migrations, health probes, job submission, restart recovery, cancellation,
+  and backup/restore parity.
+
 ## Current ticket reference state
 
 All 37 core Phase 1 work issues, the additive post-integration GitHub Pages issue ([P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63)), and the additive Batch 2 follow-up closure issue ([P1-39 / #86](https://github.com/AhmedAbdElbary/saveIt/issues/86)) have been created and are indexed in the
@@ -613,7 +660,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-031 | [P1-29 / #28](https://github.com/AhmedAbdElbary/saveIt/issues/28); [P1-22 / #23](https://github.com/AhmedAbdElbary/saveIt/issues/23) | Automated accessibility thresholds, fixtures/selectors, and test readiness are completely specified. | Approved | User approved on 2026-12-22 07:45–07:50 UTC for `#23` baseline: zero axe-core violations across `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` (all impacts) via `Deque.AxeCore.Playwright` in `CuttingOptimizer.IntegrationTests`, plus keyboard, skip-link, focus-visible, `aria-invalid`/`aria-describedby`, non-color cue, and zero-CDN/external-request checks. Full-journey fixtures/selectors for `P1-29 / #28` remain pending that ticket's scope. |
 | TA-032 | [P1-30 / #35](https://github.com/AhmedAbdElbary/saveIt/issues/35) | Fault hooks and process/transaction barriers can be inferred from happy-path tests. | Pending approval | Define deterministic safe fault points and real rollback/restart scenarios; no broad process termination or production-data tests. |
 | TA-033 | [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34) | Approved starting ceilings are already proven throughput or memory guarantees. | Invalid assumption | Measure and report actual workloads/outcomes; additional resource/pass thresholds need approval, not silent escalation. |
-| TA-034 | [P1-32 / #30](https://github.com/AhmedAbdElbary/saveIt/issues/30) | Host, secret injection, health, backup/restore, and private-access procedures are already selected and verified. | Pending approval | Resolve operational details in scope, verify isolated commands and private topology, and do not infer permission to provision a host. |
+| TA-034 | [P1-32 / #30](https://github.com/AhmedAbdElbary/saveIt/issues/30) | Host, secret injection, health, backup/restore, and private-access procedures are already selected and verified. | Approved | User approved all six operational decisions on `2026-12-27` (base `472db06`). See [TA-034 contract and approval evidence](#ta-034-contract-and-approval-evidence) and [deployment-and-recovery.md](deployment-and-recovery.md). No host provisioning or public ingress authorized; full-UI acceptance remains with [P1-33 / #37](https://github.com/AhmedAbdElbary/saveIt/issues/37). |
 | TA-035 | [P1-33 / #37](https://github.com/AhmedAbdElbary/saveIt/issues/37) | Closed tickets or a written acceptance matrix prove all Phase 1 behavior works. | Invalid assumption | Require actual requirement-to-artifact/test evidence and explicit acceptance of residual limitations; approval is not implementation completion. |
 | TA-036 | [P1-35 / #38](https://github.com/AhmedAbdElbary/saveIt/issues/38); [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22), [P1-21 / #27](https://github.com/AhmedAbdElbary/saveIt/issues/27) | Shared HTTP binding, error, size-limit and registration infrastructure already has an implementation owner. | Invalid assumption | P1-35 now explicitly owns this plumbing and dependent endpoint tickets consume it (`CuttingOptimizer.Web.Http` `/api/v1` boundary, 1 MiB cap, redacted Problem Details, `TrustedOwnership:OwnerId` defaulting to `"internal-owner"` approved 2026-12-16 at 15:27 UTC, and reusable non-HTTP `ApiBoundaryValidation`); verified by `HttpBoundaryTests`. `POST /api/v1/preview` (#27) consumes `ApiV1EndpointBinding.ReadJsonBodyAsync`, `MapApiV1Group()`, and `ApiProblemDetailsMapper`. |
 | TA-037 | [P1-36 / #39](https://github.com/AhmedAbdElbary/saveIt/issues/39); [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-28 / #33](https://github.com/AhmedAbdElbary/saveIt/issues/33) | Read/query services exist merely because schema and mutation adapters were implemented. | Invalid assumption | P1-09 defines the query ports and P1-36 implements them; HTTP mapping consumes accepted adapters rather than inventing missing services. |
