@@ -267,11 +267,13 @@ public sealed class CapacityAndStoppingIntegrationTests
         Assert.False(overResult.IsSuccess);
         Assert.Contains(overResult.Errors, static e => e.Code == PortableSettingsErrorCodes.PayloadTooLarge);
 
-        // MaxJsonDepth = 32 rejected for unknown property (parses depth cleanly), 33 rejected as invalid_json/depth.
+        // MaxJsonDepth = 32 parses cleanly and fails on the unknown property "extra"; 33 fails as invalid_json (depth exceeded).
         var depth32 = CapacityWorkloadFixtures.BuildNestedJsonAtDepth(PortableSettingsConstants.MaxJsonDepth);
         var res32 = serializer.Import(depth32);
         Assert.False(res32.IsSuccess);
-        Assert.DoesNotContain(res32.Errors, static e => e.Message.Contains("depth", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(
+            res32.Errors,
+            static e => e.Code == PortableSettingsErrorCodes.UnknownProperty && string.Equals(e.Field, "extra", StringComparison.Ordinal));
 
         var depth33 = CapacityWorkloadFixtures.BuildNestedJsonAtDepth(PortableSettingsConstants.MaxJsonDepth + 1);
         var res33 = serializer.Import(depth33);
@@ -505,7 +507,14 @@ public sealed class CapacityAndStoppingIntegrationTests
         else
         {
             Assert.False(terminal.HasRetainedPlan);
-            Assert.Equal(JobTerminationReason.Failed, terminal.CommittedTerminationReason);
+            if (terminal.FailureReason == JobFailureReason.WorkBudgetExhaustedWithoutPlan)
+            {
+                Assert.Equal(JobTerminationReason.WorkBudgetExhausted, terminal.CommittedTerminationReason);
+            }
+            else
+            {
+                Assert.Equal(JobTerminationReason.Failed, terminal.CommittedTerminationReason);
+            }
         }
 
         if (terminal.HasRetainedPlan)

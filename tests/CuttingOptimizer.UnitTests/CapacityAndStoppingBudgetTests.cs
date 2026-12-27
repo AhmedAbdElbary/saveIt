@@ -379,7 +379,7 @@ public sealed class CapacityAndStoppingBudgetTests
         var gc2Before = GC.CollectionCount(2);
 
         var sw = Stopwatch.StartNew();
-        var result = new BoundedLocalSearchOptimizer(timeProvider: TimeProvider.System).Optimize(problem, limits);
+        var result = new BoundedLocalSearchOptimizer(timeProvider: new ManualTimeProvider(BaseUtc)).Optimize(problem, limits);
         sw.Stop();
 
         var allocatedBytes = GC.GetTotalAllocatedBytes(precise: true) - beforeAlloc;
@@ -387,7 +387,8 @@ public sealed class CapacityAndStoppingBudgetTests
         var gc1 = GC.CollectionCount(1) - gc1Before;
         var gc2 = GC.CollectionCount(2) - gc2Before;
 
-        Assert.True(result.EvaluationsUsed <= result.WorkBudget);
+        Assert.Equal(ServerLimits.DefaultMaximumCandidateEvaluations, result.EvaluationsUsed);
+        Assert.Equal(SolverTerminationReason.WorkBudgetExhausted, result.SolverTerminationReason);
         Assert.False(result.OptimalityProven);
         Assert.True(result.HasSelectedPlan);
         AssertMaterialBalance(result.SelectedPlan!);
