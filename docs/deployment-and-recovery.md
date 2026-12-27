@@ -214,7 +214,7 @@ Verify every backup by restoring into a **fresh isolated database** (never overw
 ```bash
 (
   set -euo pipefail
-  RESTORE_DB="co_restore_$(date -u +%Y%m%dT%H%M%SZ)_$$"
+  RESTORE_DB="co_restore_$(date -u +%Y%m%d_%H%M%S)_$$"
 
   # Verify checksum first
   sha256sum -c "${DUMP_FILE}.sha256"
