@@ -176,49 +176,63 @@ Persisted jobs, attempts, committed results, and usage records survive container
 
 ## 7. Backup and isolated restore verification
 
-Always back up using PostgreSQL custom format (`-Fc`) with compression and without role/privilege bindings:
+Always back up using PostgreSQL custom format (`-Fc`) with compression and without role/privilege bindings. Quiesce `app` while capturing both the dump and the baseline row counts so live worker writes cannot cause false mismatches during restore verification:
 
 ```bash
 BACKUP_DIR=/var/backups/saveit
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 DUMP_FILE="${BACKUP_DIR}/cutting_optimizer_${TIMESTAMP}.dump"
-mkdir -p "$BACKUP_DIR"
 
-docker compose exec -T postgres sh -ec \
-  'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -Z 6 --no-owner --no-privileges' \
-  > "$DUMP_FILE"
+(
+  set -euo pipefail
+  mkdir -p "$BACKUP_DIR"
 
-sha256sum "$DUMP_FILE" > "${DUMP_FILE}.sha256"
+  docker compose stop app
+  trap 'docker compose start app' EXIT
+
+  docker compose exec -T postgres sh -ec \
+    'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -Z 6 --no-owner --no-privileges' \
+    > "$DUMP_FILE"
+
+  sha256sum "$DUMP_FILE" > "${DUMP_FILE}.sha256"
+
+  : > "${DUMP_FILE}.counts"
+  for tbl in jobs job_attempts job_results job_usage_records; do
+    COUNT=$(docker compose exec -T postgres sh -ec "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -Atc \"SELECT count(*) FROM ${tbl};\"")
+    echo "${tbl}=${COUNT}" >> "${DUMP_FILE}.counts"
+  done
+)
 ```
 
-Verify every backup by restoring into a **fresh isolated database** (never overwrite the live database during verification):
+Verify every backup by restoring into a **fresh isolated database** (never overwrite the live database during verification) and comparing against the quiesced baseline counts in `"${DUMP_FILE}.counts"`:
 
 ```bash
-RESTORE_DB="cutting_optimizer_restore_check"
+(
+  set -euo pipefail
+  RESTORE_DB="cutting_optimizer_restore_check"
 
-# Verify checksum first
-sha256sum -c "${DUMP_FILE}.sha256"
+  # Verify checksum first
+  sha256sum -c "${DUMP_FILE}.sha256"
 
-# Create a fresh empty database inside the container
-docker compose exec -T postgres sh -ec \
-  "psql -U \"\$POSTGRES_USER\" -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS ${RESTORE_DB}; CREATE DATABASE ${RESTORE_DB};'"
+  # Create a fresh empty database inside the container (separate -c flags avoid a single transaction block)
+  docker compose exec -T postgres sh -ec \
+    "psql -U \"\$POSTGRES_USER\" -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS ${RESTORE_DB};' -c 'CREATE DATABASE ${RESTORE_DB};'"
 
-# Restore transactionally
-docker compose exec -T postgres sh -ec \
-  "pg_restore -U \"\$POSTGRES_USER\" -d '${RESTORE_DB}' --single-transaction --no-owner --no-privileges" \
-  < "$DUMP_FILE"
+  trap 'docker compose exec -T postgres sh -ec "psql -U \"\$POSTGRES_USER\" -d postgres -v ON_ERROR_STOP=1 -c '\''DROP DATABASE IF EXISTS ${RESTORE_DB};'\''" >/dev/null 2>&1 || true' EXIT
 
-# Compare table row counts between live and restored databases
-for tbl in jobs job_attempts job_results job_usage_records; do
-  LIVE=$(docker compose exec -T postgres sh -ec "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -Atc \"SELECT count(*) FROM ${tbl};\"")
-  RESTORED=$(docker compose exec -T postgres sh -ec "psql -U \"\$POSTGRES_USER\" -d '${RESTORE_DB}' -Atc \"SELECT count(*) FROM ${tbl};\"")
-  echo "${tbl}: live=${LIVE} restored=${RESTORED}"
-  test "$LIVE" = "$RESTORED"
-done
+  # Restore transactionally
+  docker compose exec -T postgres sh -ec \
+    "pg_restore -U \"\$POSTGRES_USER\" -d '${RESTORE_DB}' --single-transaction --no-owner --no-privileges" \
+    < "$DUMP_FILE"
 
-# Drop the temporary verification database
-docker compose exec -T postgres sh -ec \
-  "psql -U \"\$POSTGRES_USER\" -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS ${RESTORE_DB};'"
+  # Compare restored row counts against the quiesced baseline captured with the dump
+  for tbl in jobs job_attempts job_results job_usage_records; do
+    EXPECTED=$(awk -F= -v t="$tbl" '$1 == t { print $2 }' "${DUMP_FILE}.counts")
+    RESTORED=$(docker compose exec -T postgres sh -ec "psql -U \"\$POSTGRES_USER\" -d '${RESTORE_DB}' -Atc \"SELECT count(*) FROM ${tbl};\"")
+    echo "${tbl}: expected=${EXPECTED} restored=${RESTORED}"
+    test "$EXPECTED" = "$RESTORED"
+  done
+)
 ```
 
 When performing a **real disaster recovery**, stop `app` first (`docker compose stop app`), verify the backup SHA-256 and isolated restore counts, point `postgres` at a fresh database/volume, restore with `pg_restore --single-transaction --no-owner --no-privileges`, run `docker compose --profile ops run --rm migrate` if deploying a newer revision, and restart `app`.

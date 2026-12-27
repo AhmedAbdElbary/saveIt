@@ -95,6 +95,29 @@ public sealed class HealthEndpointsTests
     }
 
     [Fact]
+    public async Task Health_ready_returns_redacted_503_when_connection_string_is_malformed()
+    {
+        const string secretSentinel = "SuperSecretMalformed_1a2b3c4d";
+        var malformedConnectionString = $"Host=localhost;Port=invalid;Username=probe_user;Password={secretSentinel}";
+
+        await using var factory = CreateFactory(malformedConnectionString);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        using var response = await client.GetAsync("/health/ready");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+
+        var body = await response.Content.ReadAsStringAsync();
+        AssertExactStatus(body, "Unhealthy");
+        AssertNoSensitiveDetails(body, secretSentinel);
+        Assert.DoesNotContain("localhost", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("invalid", body, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Secret_file_configuration_validates_missing_empty_and_valid_files()
     {
         var tempDirectory = Path.Combine(Path.GetTempPath(), $"co-secret-test-{Guid.NewGuid():N}");

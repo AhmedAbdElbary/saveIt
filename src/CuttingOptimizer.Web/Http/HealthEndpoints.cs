@@ -32,17 +32,17 @@ public static class HealthEndpoints
 
     private static async Task<IResult> HandleReadinessAsync(HttpContext context)
     {
-        var dataSource = context.RequestServices.GetService<NpgsqlDataSource>();
-        if (dataSource is null)
-        {
-            return CreateStatusResult(UnhealthyStatus, StatusCodes.Status503ServiceUnavailable);
-        }
-
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         timeoutCts.CancelAfter(ReadinessTimeout);
 
         try
         {
+            var dataSource = context.RequestServices.GetService<NpgsqlDataSource>();
+            if (dataSource is null)
+            {
+                return CreateStatusResult(UnhealthyStatus, StatusCodes.Status503ServiceUnavailable);
+            }
+
             await using var connection = await dataSource.OpenConnectionAsync(timeoutCts.Token).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT 1";
