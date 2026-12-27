@@ -9,7 +9,7 @@ This report records reproducible boundary verification and actual observed measu
 | Field | Value |
 | --- | --- |
 | Base commit SHA (`develop`) | `3dd50bd7a804e15d1660d890a2dcfec37f2d67eb` |
-| Feature branch | `feature/34-capacity-stopping-measurements` |
+| Tested feature commit SHA | `0e7cbf4b231c116941a16372e5fc916de17e3c99` (branch `feature/34-capacity-stopping-measurements`; unit/architecture tests were run identically on `df0b8cd`, integration capacity tests re-run on `0e7cbf4`) |
 | Issue | [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34) |
 | Operating system | Microsoft Windows 11 Pro `10.0.26300` (64-bit) |
 | CPU | Intel(R) Core(TM) i7-10750H @ 2.60 GHz (6 cores / 12 logical processors) |
@@ -39,11 +39,12 @@ This report records reproducible boundary verification and actual observed measu
 | --- | --- |
 | Unit full-cap (`1,000` rows × `10` = `10,000` expanded pieces, `1,000,000` eval budget, `10s` ceiling) | `createMs=11`, `solveMs=462`, `evaluationsUsed=1,000,000`, `termination=WorkBudgetExhausted`, `hasPlan=True`, `usedBars=10,000`, `discardedUnits=48,000,000`, `reusableUnits=90,432,000,000`, `allocatedBytes=126,442,952` (~120.6 MiB), `gc0=21`, `gc1=3`, `gc2=2` |
 | Unit eval exhaustion (`40` rows × `3` = `120` expanded pieces, `WasteThenBars`, `1,000,000` eval budget) | `solveMs=942`, `evaluationsUsed=1,000,000`, `termination=WorkBudgetExhausted`, `usedBars=29`, `discardedUnits=556,800`, `allocatedBytes=283,488,792` (~270.4 MiB), `gc0=46`, `gc1=2`, `gc2=1` |
-| Integration full-cap (`POST /api/v1/jobs` + real PG 18 + `DurableJobWorker`, `1,000` rows × `10`) | `payloadBytes=48,298`, `submitMs=110`, `endToEndMs=2,134`, `status=Succeeded`, `committedReason=WorkBudgetExhausted`, `rawReason=WorkBudgetExhausted`, `hasPlan=True`, `workingSetBeforeBytes=234,094,592` (~223.3 MiB), `workingSetAfterBytes=272,969,728` (~260.3 MiB), `gc0=27`, `gc1=5`, `gc2=1` |
-| Active cancellation checkpoint (`POST /api/v1/jobs/{id}/cancel` during blocked solve) | `cancelToTerminalMs=5,051` (observed on the approved 5-second `LeaseRenewalInterval` renewal tick; committed `Cancelled`, `IsUsageEligible=true`) |
-| SkiaSharp PDF multi-bar (`50` bars × `10` = `500` pieces, `PdfPig` verified) | `renderMs=417`, `pdfBytes=392,082` (~382.9 KiB), `pages=53`, `allocatedBytes=5,643,960` (~5.4 MiB) |
-| HTTP PDF endpoint (`GET /api/v1/jobs/{id}/report.pdf` through PG 18) | `httpSmallPdfMs=259`, `httpSmallPdfBytes=195,804` (~191.2 KiB), `httpSmallPdfPages=2`, `Cache-Control: no-store` |
-| Portable settings exact `1 MiB` (`1,048,576` B) import/export | `importMs=20`, `importAllocatedBytes=30,184` (~29.5 KiB), `exportMs=2`, `exportBytes=316` |
+| Integration full-cap (`POST /api/v1/jobs` + real PG 18 + `DurableJobWorker`, `1,000` rows × `10`) | `payloadBytes=48,298`, `submitMs=108`, `endToEndMs=2,266`, `status=Succeeded`, `committedReason=WorkBudgetExhausted`, `rawReason=WorkBudgetExhausted`, `hasPlan=True`, `workingSetBeforeBytes=226,492,416` (~216.0 MiB), `workingSetAfterBytes=266,760,192` (~254.4 MiB), `gc0=29`, `gc1=7`, `gc2=2` |
+| Active cancellation checkpoint (`POST /api/v1/jobs/{id}/cancel` during blocked solve) | `cancelToTerminalMs=5,079` (observed on the approved 5-second `LeaseRenewalInterval` renewal tick; committed `Cancelled`, `IsUsageEligible=true`) |
+| SkiaSharp PDF multi-bar (`50` bars × `10` = `500` pieces, `PdfPig` verified) | `renderMs=399`, `pdfBytes=392,082` (~382.9 KiB), `pages=53`, `allocatedBytes=5,768,864` (~5.5 MiB) |
+| HTTP PDF endpoint — small saved job (`GET /api/v1/jobs/{id}/report.pdf` through PG 18) | `httpSmallPdfMs=360`, `httpSmallPdfBytes=195,814` (~191.2 KiB), `httpSmallPdfPages=2`, `Cache-Control: no-store` |
+| HTTP PDF endpoint — persisted 50-bar/500-piece job (`GET /api/v1/jobs/{id}/report.pdf` through PG 18, `PdfPig` verified) | `httpLargePdfMs=406`, `httpLargePdfBytes=392,082` (~382.9 KiB), `httpLargePdfPages=53`, `Cache-Control: no-store` |
+| Portable settings exact `1 MiB` (`1,048,576` B) import/export | `importMs=18`, `importAllocatedBytes=28,112` (~27.5 KiB), `exportMs=4`, `exportBytes=316` |
 
 ## Invariant verification summary (`TA-033`)
 
@@ -60,9 +61,12 @@ Automated assertions are intentionally **deterministic / invariant-only** (no br
 
 ## Repeatable commands
 
+Default CI (`build-and-test` in `.github/workflows/ci.yml`) excludes both browser and heavy capacity measurements via `--filter "Category!=Browser&Category!=Capacity"`:
+
 ```powershell
 dotnet restore CuttingOptimizer.sln --locked-mode
 dotnet build CuttingOptimizer.sln --configuration Release --no-restore
+dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --filter "Category!=Browser&Category!=Capacity" --verbosity minimal
 dotnet test tests/CuttingOptimizer.ArchitectureTests/CuttingOptimizer.ArchitectureTests.csproj --configuration Release --no-build --no-restore --verbosity normal
 dotnet test tests/CuttingOptimizer.UnitTests/CuttingOptimizer.UnitTests.csproj --configuration Release --no-build --no-restore --filter FullyQualifiedName~CapacityAndStoppingBudgetTests --logger "console;verbosity=detailed"
 dotnet test tests/CuttingOptimizer.IntegrationTests/CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~CapacityAndStoppingIntegrationTests|Category=Capacity" --logger "console;verbosity=detailed"
@@ -70,7 +74,7 @@ dotnet test tests/CuttingOptimizer.IntegrationTests/CuttingOptimizer.Integration
 
 ## Results recorded for this run
 
-- `CapacityAndStoppingBudgetTests` (UnitTests, includes 2 `Category=Capacity` tests): **8 passed, 0 failed, 0 skipped** (`3.10 s`).
-- `CuttingOptimizer.ArchitectureTests`: **10 passed, 0 failed, 0 skipped**.
-- `CapacityAndStoppingIntegrationTests` + `Category=Capacity` (IntegrationTests, real PG 18 Testcontainers + `PdfPig`): **10 passed, 0 failed, 0 skipped** (`33.42 s`).
+- `CapacityAndStoppingBudgetTests` (UnitTests, includes 2 `Category=Capacity` tests): **8 passed, 0 failed, 0 skipped** (`3.10 s`, run on `df0b8cd`; unchanged in `0e7cbf4`).
+- `CuttingOptimizer.ArchitectureTests`: **10 passed, 0 failed, 0 skipped** (run on `df0b8cd`; no `src/` or `.csproj` changes in `0e7cbf4`).
+- `CapacityAndStoppingIntegrationTests` + `Category=Capacity` (IntegrationTests, real PG 18 Testcontainers + `PdfPig`): **10 passed, 0 failed, 0 skipped** (`42.20 s`, run on `0e7cbf4`).
 - **Known gaps:** Linux (`ubuntu-24.04`) capacity timings and `libSkiaSharp.so` rendering were not executed locally; hosted PR CI remains responsible for Linux verification. No additional throughput/memory CI thresholds were added (`TA-033`).
