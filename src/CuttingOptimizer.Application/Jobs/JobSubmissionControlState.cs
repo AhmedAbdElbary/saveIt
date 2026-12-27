@@ -420,9 +420,10 @@ public sealed class JobSubmissionControlState : IDisposable
     }
 
     /// <summary>
-    /// Resets the consecutive transient failure counter and schedules an immediate manual refresh.
-    /// Does not restart permanently stopped polling (terminal state, <c>400</c>/<c>404</c>, or disposed),
-    /// and does not silently bypass elapsed-time or total-poll caps.
+    /// Resets the consecutive transient failure counter and schedules an immediate manual refresh
+    /// while total poll-count and elapsed-time caps remain unexhausted.
+    /// Rejects refreshes once either total cap is reached or polling is permanently stopped
+    /// (terminal state, <c>400</c>/<c>404</c>, or disposed); only transient-failure pauses are resumable.
     /// </summary>
     public bool TriggerManualRefresh()
     {
@@ -431,21 +432,75 @@ public sealed class JobSubmissionControlState : IDisposable
             return false;
         }
 
+        if (_pollCount >= JobPollingPolicy.MaxPolls)
+        {
+            TransitionToPausedCap(PollingStopReason.PollCountLimitReached);
+            return false;
+        }
+
+        if (GetPollingElapsed() >= JobPollingPolicy.MaxTotalElapsed)
+        {
+            TransitionToPausedCap(PollingStopReason.ElapsedTimeLimitReached);
+            return false;
+        }
+
+        if (_pollingStatus == PollingStatus.PausedByCap
+            && _pollingStopReason != PollingStopReason.ConsecutiveTransientFailuresReached)
+        {
+            return false;
+        }
+
         _consecutiveTransientFailures = 0;
         _lastErrorMessage = null;
         _isManualRefreshPending = true;
         _nextPollDelay = TimeSpan.Zero;
-
-        if (_pollingStatus == PollingStatus.PausedByCap
-            && _pollingStopReason == PollingStopReason.ConsecutiveTransientFailuresReached
-            && _pollCount < JobPollingPolicy.MaxPolls
-            && GetPollingElapsed() < JobPollingPolicy.MaxTotalElapsed)
-        {
-            _pollingStatus = PollingStatus.Active;
-            _pollingStopReason = PollingStopReason.None;
-        }
+        _pollingStatus = PollingStatus.Active;
+        _pollingStopReason = PollingStopReason.None;
 
         Commit();
+        return true;
+    }
+
+    /// <summary>
+    /// Evaluates live poll eligibility immediately before dispatching a scheduled or manual poll request.
+    /// Returns <c>false</c> and pauses polling if a transient-failure, poll-count, or elapsed-time cap
+    /// has expired since the delay was computed.
+    /// </summary>
+    public bool TryBeginPollDispatch()
+    {
+        if (_disposed || _pollingStatus != PollingStatus.Active || !_activeJobId.HasValue)
+        {
+            return false;
+        }
+
+        if (_currentJobStatus.HasValue && IsTerminalStatus(_currentJobStatus.Value))
+        {
+            _pollingStatus = PollingStatus.Stopped;
+            _pollingStopReason = PollingStopReason.TerminalState;
+            _nextPollDelay = null;
+            _isManualRefreshPending = false;
+            Commit();
+            return false;
+        }
+
+        if (_consecutiveTransientFailures >= JobPollingPolicy.MaxConsecutiveTransientFailures)
+        {
+            TransitionToPausedCap(PollingStopReason.ConsecutiveTransientFailuresReached);
+            return false;
+        }
+
+        if (_pollCount >= JobPollingPolicy.MaxPolls)
+        {
+            TransitionToPausedCap(PollingStopReason.PollCountLimitReached);
+            return false;
+        }
+
+        if (GetPollingElapsed() >= JobPollingPolicy.MaxTotalElapsed)
+        {
+            TransitionToPausedCap(PollingStopReason.ElapsedTimeLimitReached);
+            return false;
+        }
+
         return true;
     }
 
@@ -496,6 +551,16 @@ public sealed class JobSubmissionControlState : IDisposable
                 _nextPollDelay = null;
                 return Commit();
             }
+
+            if (snapshot.PendingInterruption is { } interruption)
+            {
+                _hasPendingInterruption = true;
+                _cancellationState = interruption.Kind == JobInterruptionKind.Cancellation
+                    ? CancellationControlState.PendingCancellation
+                    : CancellationControlState.Idle;
+                _lastCancelErrorMessage = null;
+                return Commit();
+            }
         }
 
         if (_currentJobStatus.HasValue && IsTerminalStatus(_currentJobStatus.Value))
@@ -543,9 +608,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _lastCancelErrorMessage = errorMessage;
         if (_cancellationState == CancellationControlState.RequestInFlight)
         {
-            _cancellationState = _hasPendingInterruption
-                ? CancellationControlState.PendingCancellation
-                : CancellationControlState.Idle;
+            _cancellationState = CancellationControlState.Idle;
         }
 
         return Commit();
@@ -589,7 +652,18 @@ public sealed class JobSubmissionControlState : IDisposable
             return;
         }
 
-        if (GetPollingElapsed() >= JobPollingPolicy.MaxTotalElapsed)
+        var elapsed = GetPollingElapsed();
+        if (elapsed >= JobPollingPolicy.MaxTotalElapsed)
+        {
+            _pollingStatus = PollingStatus.PausedByCap;
+            _pollingStopReason = PollingStopReason.ElapsedTimeLimitReached;
+            _nextPollDelay = null;
+            return;
+        }
+
+        var remainingBudget = JobPollingPolicy.MaxTotalElapsed - elapsed;
+        var nextDelay = JobPollingPolicy.GetDelay(_pollCount);
+        if (nextDelay > remainingBudget)
         {
             _pollingStatus = PollingStatus.PausedByCap;
             _pollingStopReason = PollingStopReason.ElapsedTimeLimitReached;
@@ -599,7 +673,16 @@ public sealed class JobSubmissionControlState : IDisposable
 
         _pollingStatus = PollingStatus.Active;
         _pollingStopReason = PollingStopReason.None;
-        _nextPollDelay = JobPollingPolicy.GetDelay(_pollCount);
+        _nextPollDelay = nextDelay;
+    }
+
+    private void TransitionToPausedCap(PollingStopReason reason)
+    {
+        _pollingStatus = PollingStatus.PausedByCap;
+        _pollingStopReason = reason;
+        _nextPollDelay = null;
+        _isManualRefreshPending = false;
+        Commit();
     }
 
     private void ApplyJobSnapshot(JobStatusSnapshot snapshot)

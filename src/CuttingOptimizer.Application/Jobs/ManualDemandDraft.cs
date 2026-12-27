@@ -362,7 +362,8 @@ public sealed class ManualDemandDraft
         ArgumentNullException.ThrowIfNull(rows);
 
         var sourceUnit = TryParseUnit(_demandUnit);
-        _rows.Clear();
+        var nextRows = new List<MutableDemandRow>();
+        var nextRowId = _nextRowId;
         foreach (var input in rows)
         {
             if (input is null)
@@ -370,14 +371,17 @@ public sealed class ManualDemandDraft
                 throw new ArgumentException("Demand row input must not be null.", nameof(rows));
             }
 
-            _rows.Add(new MutableDemandRow(
-                _nextRowId++,
+            nextRows.Add(new MutableDemandRow(
+                nextRowId++,
                 Normalize(input.LineId),
                 Normalize(input.Length),
                 Normalize(input.Quantity),
                 sourceUnit));
         }
 
+        _rows.Clear();
+        _rows.AddRange(nextRows);
+        _nextRowId = nextRowId;
         return Commit();
     }
 

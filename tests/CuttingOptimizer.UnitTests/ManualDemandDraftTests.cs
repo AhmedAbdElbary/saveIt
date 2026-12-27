@@ -247,6 +247,50 @@ public sealed class ManualDemandDraftTests
         Assert.Equal("cm", draft.Current.DemandUnit);
     }
 
+    [Fact]
+    public void Replace_rows_is_atomic_when_enumeration_fails_or_contains_null()
+    {
+        var settings = CreateValidatedSettings("100", "0", KerfAccountingMode.ActualCut, ActualCutBoundaryPolicy.RequireFullKerf);
+        var draft = new ManualDemandDraft(ServerLimits.Default, settings, initialDemandUnit: "mm");
+        draft.SetMaterial("Steel");
+        draft.SetProfile("Box");
+        draft.AddRow("ORIG", "25", "2");
+
+        var originalRevision = draft.InputRevision;
+        var originalRowId = draft.Current.Rows[0].RowId;
+
+        Assert.Throws<ArgumentException>(delegate
+        {
+            _ = draft.ReplaceRows([new ManualDemandRowInput("A", "10", "1"), null!]);
+        });
+
+        Assert.True(draft.IsValid);
+        Assert.Equal(originalRevision, draft.InputRevision);
+        Assert.Single(draft.Current.Rows);
+        Assert.Equal(originalRowId, draft.Current.Rows[0].RowId);
+        Assert.Equal("ORIG", draft.Current.Rows[0].LineId);
+
+        Assert.Throws<InvalidOperationException>(delegate
+        {
+            _ = draft.ReplaceRows(ThrowingRows());
+        });
+
+        Assert.True(draft.IsValid);
+        Assert.Equal(originalRevision, draft.InputRevision);
+        Assert.Single(draft.Current.Rows);
+        Assert.Equal(originalRowId, draft.Current.Rows[0].RowId);
+
+        // Next successful AddRow verifies _nextRowId was not leaked by failed ReplaceRows calls.
+        draft.AddRow("SECOND", "20", "1");
+        Assert.Equal(originalRowId + 1, draft.Current.Rows[1].RowId);
+    }
+
+    private static IEnumerable<ManualDemandRowInput> ThrowingRows()
+    {
+        yield return new ManualDemandRowInput("A", "10", "1");
+        throw new InvalidOperationException("Enumeration failed.");
+    }
+
     private static ValidatedSettingsDraft CreateValidatedSettings(
         string stockMm,
         string bladeMm,

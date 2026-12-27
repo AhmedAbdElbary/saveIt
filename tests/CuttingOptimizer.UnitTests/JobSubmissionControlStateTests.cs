@@ -181,14 +181,12 @@ public sealed class JobSubmissionControlStateTests
         Assert.Equal(PollingStopReason.PollCountLimitReached, state.Current.PollingStopReason);
         Assert.Null(state.Current.NextPollDelay);
 
-        Assert.True(state.TriggerManualRefresh());
-        Assert.True(state.Current.IsManualRefreshPending);
-        Assert.Equal(TimeSpan.Zero, state.Current.NextPollDelay);
-
-        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        Assert.False(state.TriggerManualRefresh());
+        Assert.False(state.Current.IsManualRefreshPending);
         Assert.Equal(PollingStatus.PausedByCap, state.Current.PollingStatus);
         Assert.Equal(PollingStopReason.PollCountLimitReached, state.Current.PollingStopReason);
         Assert.Null(state.Current.NextPollDelay);
+        Assert.False(state.TryBeginPollDispatch());
     }
 
     [Fact]
@@ -208,6 +206,49 @@ public sealed class JobSubmissionControlStateTests
         Assert.Equal(PollingStatus.PausedByCap, state.Current.PollingStatus);
         Assert.Equal(PollingStopReason.ElapsedTimeLimitReached, state.Current.PollingStopReason);
         Assert.Null(state.Current.NextPollDelay);
+        Assert.False(state.TriggerManualRefresh());
+        Assert.False(state.Current.IsManualRefreshPending);
+        Assert.False(state.TryBeginPollDispatch());
+    }
+
+    [Fact]
+    public void Polling_does_not_schedule_delay_beyond_remaining_elapsed_budget_and_checks_live_dispatch()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+        var jobId = Guid.NewGuid();
+
+        state.BeginSubmit();
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+
+        for (var i = 1; i <= 25; i++)
+        {
+            state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        }
+
+        Assert.Equal(TimeSpan.FromSeconds(5), state.Current.NextPollDelay);
+
+        // At 299s with a 5s next delay, scheduling would land at 304s (> 300s cap).
+        clock.Advance(TimeSpan.FromSeconds(299));
+        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        Assert.Equal(PollingStatus.PausedByCap, state.Current.PollingStatus);
+        Assert.Equal(PollingStopReason.ElapsedTimeLimitReached, state.Current.PollingStopReason);
+        Assert.Null(state.Current.NextPollDelay);
+        Assert.False(state.TryBeginPollDispatch());
+        Assert.False(state.TriggerManualRefresh());
+
+        // Live pre-dispatch guard also blocks delayed execution after expiry.
+        using var delayedState = new JobSubmissionControlState(clock);
+        var delayedJobId = Guid.NewGuid();
+        delayedState.BeginSubmit();
+        delayedState.RecordSubmitAccepted(CreateSnapshot(delayedJobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime));
+        Assert.True(delayedState.TryBeginPollDispatch());
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.False(delayedState.TryBeginPollDispatch());
+        Assert.Equal(PollingStatus.PausedByCap, delayedState.Current.PollingStatus);
+        Assert.Equal(PollingStopReason.ElapsedTimeLimitReached, delayedState.Current.PollingStopReason);
+        Assert.Null(delayedState.Current.NextPollDelay);
     }
 
     [Fact]
@@ -343,6 +384,37 @@ public sealed class JobSubmissionControlStateTests
         {
             _ = state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
         });
+    }
+
+    [Fact]
+    public void Timeout_winning_pending_interruption_is_not_reported_as_pending_cancellation()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+        var jobId = Guid.NewGuid();
+        var now = clock.GetUtcNow().UtcDateTime;
+        var timeoutPending = CreateSnapshot(
+            jobId,
+            JobStatus.Running,
+            now,
+            pendingInterruption: new JobInterruption(JobInterruptionKind.Timeout, now));
+
+        state.BeginSubmit();
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, now));
+
+        // Cancel response returns a still-running snapshot where Timeout won first.
+        Assert.True(state.BeginCancelRequest());
+        state.RecordCancelAccepted(timeoutPending);
+        Assert.True(state.Current.HasPendingInterruption);
+        Assert.Equal(CancellationControlState.Idle, state.Current.CancellationState);
+
+        // If a running snapshot reports pending Timeout and cancel then fails, revert to Idle (not PendingCancellation).
+        state.RecordPollSucceeded(timeoutPending);
+        Assert.Equal(CancellationControlState.Idle, state.Current.CancellationState);
+        Assert.True(state.BeginCancelRequest());
+        state.RecordCancelFailed("Network failure", timeoutPending);
+        Assert.Equal(CancellationControlState.Idle, state.Current.CancellationState);
+        Assert.True(state.BeginCancelRequest());
     }
 
     private static JobStatusSnapshot CreateSnapshot(
