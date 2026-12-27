@@ -106,7 +106,7 @@
 
 @code {
     private string? _loadedJobIdRaw;
-    private Guid _jobId;
+    private long _loadRevision;
     private bool _invalidJobId;
     private bool _notFound;
     private bool _persistenceUnavailable;
@@ -145,6 +145,9 @@
 
     private async Task LoadJobAsync()
     {
+        var requestedJobIdRaw = JobIdRaw;
+        var loadRevision = ++_loadRevision;
+
         _isLoading = true;
         _invalidJobId = false;
         _notFound = false;
@@ -160,38 +163,57 @@
         {
             await using var scope = ScopeFactory.CreateAsyncScope();
             var queryPort = scope.ServiceProvider.GetService<IJobQueryPort>();
+            if (loadRevision != _loadRevision)
+            {
+                return;
+            }
+
             if (queryPort is null)
             {
                 _persistenceUnavailable = true;
                 return;
             }
 
-            if (!Guid.TryParseExact(JobIdRaw, "D", out var parsedJobId) || parsedJobId == Guid.Empty)
+            if (!Guid.TryParseExact(requestedJobIdRaw, "D", out var parsedJobId) || parsedJobId == Guid.Empty)
             {
                 _invalidJobId = true;
                 return;
             }
 
-            _jobId = parsedJobId;
+            var snapshot = await queryPort.GetStatusAsync(parsedJobId, CancellationToken.None);
+            if (loadRevision != _loadRevision)
+            {
+                return;
+            }
 
-            var snapshot = await queryPort.GetStatusAsync(_jobId, CancellationToken.None);
             if (snapshot is null)
             {
                 _notFound = true;
                 return;
             }
 
-            _status = JobResponseMapper.MapStatus(snapshot);
+            var status = JobResponseMapper.MapStatus(snapshot);
+            _status = status;
 
-            var usageAudit = await queryPort.GetUsageAuditAsync(_jobId, CancellationToken.None);
+            var usageAudit = await queryPort.GetUsageAuditAsync(parsedJobId, CancellationToken.None);
+            if (loadRevision != _loadRevision)
+            {
+                return;
+            }
+
             if (usageAudit is not null)
             {
                 _usage = JobResponseMapper.MapUsageAudit(usageAudit);
             }
 
-            if (snapshot.HasRetainedPlan && JobDisplayFormatting.IsTerminalStatus(_status.Status))
+            if (snapshot.HasRetainedPlan && JobDisplayFormatting.IsTerminalStatus(status.Status))
             {
-                var outcome = await queryPort.GetCommittedResultAsync(_jobId, CancellationToken.None);
+                var outcome = await queryPort.GetCommittedResultAsync(parsedJobId, CancellationToken.None);
+                if (loadRevision != _loadRevision)
+                {
+                    return;
+                }
+
                 if (outcome.Availability == CommittedJobResultAvailability.Available && outcome.Result is not null)
                 {
                     try
@@ -199,12 +221,23 @@
                         var mapped = JobResponseMapper.MapResult(outcome);
                         if (mapped.Body is not null)
                         {
-                            _report = CutSheetReportModel.FromCommittedResult(outcome.Result);
+                            var report = CutSheetReportModel.FromCommittedResult(outcome.Result);
+                            if (loadRevision != _loadRevision)
+                            {
+                                return;
+                            }
+
+                            _report = report;
                             _result = mapped.Body;
                         }
                     }
                     catch (Exception)
                     {
+                        if (loadRevision != _loadRevision)
+                        {
+                            return;
+                        }
+
                         _resultError = "The committed cutting plan snapshot failed validation and cannot be rendered.";
                     }
                 }
@@ -212,11 +245,17 @@
         }
         catch (Exception)
         {
-            _loadError = "Failed to query persisted job details. Retry using Refresh status.";
+            if (loadRevision == _loadRevision)
+            {
+                _loadError = "Failed to query persisted job details. Retry using Refresh status.";
+            }
         }
         finally
         {
-            _isLoading = false;
+            if (loadRevision == _loadRevision)
+            {
+                _isLoading = false;
+            }
         }
     }
 }

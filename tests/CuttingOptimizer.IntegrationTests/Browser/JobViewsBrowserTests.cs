@@ -372,6 +372,16 @@ public sealed class JobViewsBrowserTests : IAsyncLifetime
             pieces: [new RequiredPiece("A1", LengthOperations.FromInternalUnits(158_400, LengthUnit.Millimeter, allowZero: false), 1)]);
         var overhangSeed = PersistedJobSeedBuilder.CreateSucceededJob(BaseTimeUtc, problem: overhangProblem);
 
+        // 1b) Trimmed partial kerf overhang: 100 mm stock, 5 mm end trim, 94 mm piece, 3 mm blade -> 1 mm kerf (94-95), 2 mm overhang (95-97).
+        var trimmedOverhangProblem = PersistedJobSeedBuilder.CreateSampleProblem(
+            stockInternalUnits: 160_000,
+            bladeWidthInternalUnits: 4_800,
+            endTrimInternalUnits: 8_000,
+            boundaryPolicy: ActualCutBoundaryPolicy.AllowPartialKerfAtStockEnd,
+            minimumReusableInternalUnits: 16_000,
+            pieces: [new RequiredPiece("T1", LengthOperations.FromInternalUnits(150_400, LengthUnit.Millimeter, allowZero: false), 1)]);
+        var trimmedOverhangSeed = PersistedJobSeedBuilder.CreateSucceededJob(BaseTimeUtc.AddSeconds(30), problem: trimmedOverhangProblem);
+
         // 2) Exact-fit zero-kerf: [48, 49] on 100 mm bar with 3 mm blade.
         var exactProblem = PersistedJobSeedBuilder.CreateSampleProblem(
             stockInternalUnits: 160_000,
@@ -408,6 +418,7 @@ public sealed class JobViewsBrowserTests : IAsyncLifetime
         await using (var setupDb = PersistedJobSeedBuilder.CreateDbContext(db))
         {
             await overhangSeed.SaveAsync(setupDb);
+            await trimmedOverhangSeed.SaveAsync(setupDb);
             await exactSeed.SaveAsync(setupDb);
             await thresholdSeed.SaveAsync(setupDb);
             await pagingSeed.SaveAsync(setupDb);
@@ -429,6 +440,36 @@ public sealed class JobViewsBrowserTests : IAsyncLifetime
         await Assertions.Expect(page.Locator("[data-blade-width='true']")).ToContainTextAsync("3 mm");
         await Assertions.Expect(page.Locator("[data-placement-overhang='true']")).ToContainTextAsync("2 mm");
         await AssertNoAxeViolationsAsync(page, "/jobs/{id} (100/3/99 overhang)");
+
+        // Trimmed overhang: kerf [94, 95], overhang [95, 97] anchored directly at usable end (no false 5 mm gap).
+        await OpenJobDetailAsync(page, host.BaseUrl, trimmedOverhangSeed.Job.JobId.ToString("D"));
+        await Assertions.Expect(page.Locator("[data-bar-card='true']")).ToHaveAttributeAsync("data-has-overhang", "true");
+        await Assertions.Expect(page.Locator("[data-total-kerf='true']")).ToContainTextAsync("1 mm");
+        await Assertions.Expect(page.Locator("[data-placement-overhang='true']")).ToContainTextAsync("2 mm");
+        var trimmedCoords = await page.EvaluateAsync<Dictionary<string, double>>("""
+            () => {
+                const kerfRect = document.querySelector(".saveit-svg-segment[data-segment-type='Kerf'] rect");
+                const overhangRect = document.querySelector(".saveit-svg-segment[data-segment-type='BladeOverhang'] rect");
+                const boundaryLine = document.querySelector("line[data-overhang-boundary='true']");
+                const endTrimRect = document.querySelector(".saveit-svg-segment[data-segment-type='EndTrim'] rect");
+                return {
+                    kerfEnd: parseFloat(kerfRect.getAttribute('x')) + parseFloat(kerfRect.getAttribute('width')),
+                    overhangStart: parseFloat(overhangRect.getAttribute('x')),
+                    overhangWidth: parseFloat(overhangRect.getAttribute('width')),
+                    boundaryX: parseFloat(boundaryLine.getAttribute('x1')),
+                    endTrimStart: parseFloat(endTrimRect.getAttribute('x')),
+                    endTrimEnd: parseFloat(endTrimRect.getAttribute('x')) + parseFloat(endTrimRect.getAttribute('width'))
+                };
+            }
+            """);
+        Assert.Equal(trimmedCoords["kerfEnd"], trimmedCoords["overhangStart"], precision: 2);
+        Assert.Equal(trimmedCoords["endTrimStart"], trimmedCoords["overhangStart"], precision: 2);
+        Assert.Equal(trimmedCoords["endTrimStart"], trimmedCoords["boundaryX"], precision: 2);
+        Assert.True(
+            trimmedCoords["overhangStart"] + trimmedCoords["overhangWidth"] < trimmedCoords["endTrimEnd"],
+            "Expected 2 mm overhang (95-97 mm) to stay within the 5 mm end trim zone (95-100 mm).");
+        await Assertions.Expect(page.Locator("svg.saveit-bar-svg")).ToContainTextAsync("Usable end");
+        await AssertNoAxeViolationsAsync(page, "/jobs/{id} (100/5/94/3 trimmed overhang)");
 
         // Exact-fit + ordinal-sorted demand.
         await OpenJobDetailAsync(page, host.BaseUrl, exactSeed.Job.JobId.ToString("D"));

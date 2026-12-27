@@ -167,7 +167,7 @@
                     </defs>
                     <rect x="1" y="1" width="18" height="12" fill="url(#@LegendOverhangId)" stroke="#a2191f" stroke-width="1.2" stroke-dasharray="3,2" />
                 </svg>
-                <span>Blade overhang (outside stock end)</span>
+                <span>Blade overhang (past usable end)</span>
             </li>
             <li>
                 <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden="true" focusable="false">
@@ -223,7 +223,8 @@
             {
                 var segments = BuildBarSegments(bar);
                 var totalOverhang = ComputeTotalOverhang(bar);
-                var totalSpan = (double)bar.StockLength.InternalValue + (double)totalOverhang;
+                var usableEnd = ComputeUsableEnd(bar);
+                var totalSpan = ComputeTotalSpan(bar, totalOverhang);
                 var stockWidth = ProjectWidth(bar.StockLength.InternalValue, totalSpan);
                 var detailTarget = FindEnlargedDetailTarget(bar, Report.EffectiveSettings, totalSpan);
                 var idPrefix = $"job-{Report.JobId:N}-bar-{bar.BarIndex}";
@@ -390,18 +391,20 @@
 
                             @if (totalOverhang > 0)
                             {
-                                var stockEndX = PlotLeft + stockWidth;
-                                <line x1="@Fmt(stockEndX)"
+                                var boundaryX = ProjectX(usableEnd, totalSpan);
+                                var boundaryLabel = bar.EndTrim.InternalValue > 0 ? "Usable end" : "Stock end";
+                                <line x1="@Fmt(boundaryX)"
                                       y1="@Fmt(BarTop - 10)"
-                                      x2="@Fmt(stockEndX)"
+                                      x2="@Fmt(boundaryX)"
                                       y2="@Fmt(BarTop + BarHeight + 10)"
                                       stroke="#a2191f"
                                       stroke-width="2"
-                                      stroke-dasharray="4,2" />
-                                @RenderSvgText(ClampLabelX(stockEndX), BarTop + BarHeight + 24, "middle", "#a2191f", "10", "600", "Stock end")
+                                      stroke-dasharray="4,2"
+                                      data-overhang-boundary="true" />
+                                @RenderSvgText(ClampLabelX(boundaryX), BarTop + BarHeight + 24, "middle", "#a2191f", "10", "600", boundaryLabel)
                             }
 
-                            @RenderSvgText(PlotLeft, 162, "start", "#525252", "10", null, $"Main bar drawn to scale ({(totalOverhang > 0 ? "including overhang span" : "full stock span")}).")
+                            @RenderSvgText(PlotLeft, 162, "start", "#525252", "10", null, BuildScaleCaption(bar, totalOverhang, totalSpan))
                         </svg>
                     </div>
 
@@ -629,6 +632,34 @@
         }
     }
 
+    private static long ComputeUsableEnd(CutSheetBar bar)
+    {
+        return checked(bar.StartTrim.InternalValue + bar.UsableLength.InternalValue);
+    }
+
+    private static double ComputeTotalSpan(CutSheetBar bar, long totalOverhang)
+    {
+        var overhangEnd = checked(ComputeUsableEnd(bar) + totalOverhang);
+        return (double)Math.Max(bar.StockLength.InternalValue, overhangEnd);
+    }
+
+    private static string BuildScaleCaption(CutSheetBar bar, long totalOverhang, double totalSpan)
+    {
+        if (totalOverhang <= 0)
+        {
+            return "Main bar drawn to scale (full stock span).";
+        }
+
+        if (totalSpan > bar.StockLength.InternalValue)
+        {
+            return bar.EndTrim.InternalValue > 0
+                ? "Main bar drawn to scale (including overhang past usable end)."
+                : "Main bar drawn to scale (including overhang span).";
+        }
+
+        return "Main bar drawn to scale (full stock span; overhang anchored at usable end).";
+    }
+
     private static long ComputeTotalOverhang(CutSheetBar bar)
     {
         long total = 0;
@@ -712,7 +743,7 @@
                 false));
         }
 
-        var overhangCursor = bar.StockLength.InternalValue;
+        var overhangCursor = ComputeUsableEnd(bar);
         foreach (var placement in bar.Placements)
         {
             if (placement.IsPartialKerfOverhang && placement.BladeOverhangLength.InternalValue > 0)
