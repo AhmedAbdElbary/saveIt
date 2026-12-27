@@ -305,14 +305,19 @@ public sealed class ManualDemandDraft
         ValidateRowIndex(index);
         var next = Normalize(length);
         var currentUnit = TryParseUnit(_demandUnit);
-        if (string.Equals(_rows[index].Length, next, StringComparison.Ordinal)
-            && _rows[index].LengthSourceUnit == currentUnit)
+        var lengthChanged = !string.Equals(_rows[index].Length, next, StringComparison.Ordinal);
+        var unitCanBeRebound = currentUnit is not null && _rows[index].LengthSourceUnit != currentUnit;
+        if (!lengthChanged && !unitCanBeRebound)
         {
             return _current;
         }
 
         _rows[index].Length = next;
-        _rows[index].LengthSourceUnit = currentUnit;
+        if (lengthChanged || currentUnit is not null)
+        {
+            _rows[index].LengthSourceUnit = currentUnit;
+        }
+
         return Commit();
     }
 
@@ -340,17 +345,17 @@ public sealed class ManualDemandDraft
         var row = _rows[index];
 
         var currentUnit = TryParseUnit(_demandUnit);
-        if (string.Equals(row.LineId, nextLineId, StringComparison.Ordinal)
-            && string.Equals(row.Length, nextLength, StringComparison.Ordinal)
-            && string.Equals(row.Quantity, nextQuantity, StringComparison.Ordinal)
-            && row.LengthSourceUnit == currentUnit)
+        var lineIdChanged = !string.Equals(row.LineId, nextLineId, StringComparison.Ordinal);
+        var lengthChanged = !string.Equals(row.Length, nextLength, StringComparison.Ordinal);
+        var quantityChanged = !string.Equals(row.Quantity, nextQuantity, StringComparison.Ordinal);
+        var unitCanBeRebound = currentUnit is not null && row.LengthSourceUnit != currentUnit;
+        if (!lineIdChanged && !lengthChanged && !quantityChanged && !unitCanBeRebound)
         {
             return _current;
         }
 
         row.LineId = nextLineId;
-        if (!string.Equals(row.Length, nextLength, StringComparison.Ordinal)
-            || row.LengthSourceUnit != currentUnit)
+        if (lengthChanged || unitCanBeRebound)
         {
             row.Length = nextLength;
             row.LengthSourceUnit = currentUnit;

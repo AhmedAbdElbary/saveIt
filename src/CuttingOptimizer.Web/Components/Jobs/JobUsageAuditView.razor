@@ -1,0 +1,124 @@
+@using System.Globalization
+@using CuttingOptimizer.Shared.Contracts.V1
+
+<section class="saveit-usage-card"
+         aria-labelledby="job-usage-heading"
+         data-usage-audit-section="true"
+         data-usage-eligible="@(Usage.IsEligible ? "true" : "false")">
+    <div class="saveit-usage-card__header">
+        <h2 id="job-usage-heading" class="saveit-usage-card__heading">Usage and attempt audit</h2>
+    </div>
+
+    <p class="saveit-usage-card__note">
+        Job-level usage eligibility is recorded once when the initial computation start commits durably.
+        It is distinct from each attempt's execution evidence: an interrupted attempt can record
+        <strong>Unknown</strong> evidence and duration without claiming zero runtime or altering job eligibility.
+    </p>
+
+    <dl class="saveit-usage-grid">
+        <div>
+            <dt>Usage eligible</dt>
+            <dd data-usage-eligible-value="true">@(Usage.IsEligible ? "Yes (usage-eligible)" : "No (not usage-eligible)")</dd>
+        </div>
+        <div>
+            <dt>Eligibility recorded at</dt>
+            <dd data-usage-eligible-at="true">@JobDisplayFormatting.FormatOptionalUtc(Usage.EligibleRecordedAtUtc)</dd>
+        </div>
+        <div>
+            <dt>Owner ID</dt>
+            <dd data-usage-owner="true">@Usage.OwnerId</dd>
+        </div>
+        <div>
+            <dt>Expanded piece count</dt>
+            <dd data-usage-expanded-pieces="true">@Usage.ExpandedPieceCount.ToString("N0", CultureInfo.InvariantCulture)</dd>
+        </div>
+        <div>
+            <dt>Algorithm</dt>
+            <dd>@JobDisplayFormatting.FormatAlgorithm(Usage.AlgorithmName, Usage.AlgorithmVersion)</dd>
+        </div>
+        <div>
+            <dt>Effective evaluation budget</dt>
+            <dd>@Usage.EffectiveLimits.CandidateEvaluations.ToString("N0", CultureInfo.InvariantCulture)</dd>
+        </div>
+        <div>
+            <dt>Effective execution time budget</dt>
+            <dd>@JobDisplayFormatting.FormatExecutionLimitTime(Usage.EffectiveLimits.ExecutionTime)</dd>
+        </div>
+        <div>
+            <dt>Job created</dt>
+            <dd>@JobDisplayFormatting.FormatUtc(Usage.CreatedAtUtc)</dd>
+        </div>
+        <div>
+            <dt>Job completed</dt>
+            <dd>@JobDisplayFormatting.FormatOptionalUtc(Usage.CompletedAtUtc)</dd>
+        </div>
+    </dl>
+
+    <h3 class="saveit-usage-card__subheading">Execution attempts (@Usage.Attempts.Count)</h3>
+
+    @if (Usage.Attempts.Count == 0)
+    {
+        <p class="saveit-usage-empty" data-attempts-empty="true">
+            No execution attempts have been claimed for this job.
+        </p>
+    }
+    else
+    {
+        <div class="saveit-table-scroll" tabindex="0" role="region" aria-label="Execution attempts audit table">
+            <table class="saveit-audit-table" data-attempts-table="true">
+                <caption class="cds--visually-hidden">Per-attempt execution evidence and audit timestamps</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Attempt</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Execution evidence</th>
+                        <th scope="col">Execution duration</th>
+                        <th scope="col">Claimed</th>
+                        <th scope="col">Started</th>
+                        <th scope="col">Closed</th>
+                        <th scope="col">Solver reason</th>
+                        <th scope="col">Algorithm</th>
+                        <th scope="col">Detail</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var attempt in Usage.Attempts)
+                    {
+                        <tr data-attempt-number="@attempt.AttemptNumber"
+                            data-execution-evidence="@attempt.ExecutionEvidence">
+                            <td>#@attempt.AttemptNumber</td>
+                            <td>@attempt.Status</td>
+                            <td class="saveit-evidence-cell">
+                                <span class="saveit-evidence-badge @ResolveEvidenceCssClass(attempt.ExecutionEvidence)">
+                                    @attempt.ExecutionEvidence
+                                </span>
+                            </td>
+                            <td data-attempt-duration="true">@JobDisplayFormatting.FormatExecutionDuration(attempt.ExecutionDuration)</td>
+                            <td class="saveit-nowrap">@JobDisplayFormatting.FormatUtc(attempt.ClaimedAtUtc)</td>
+                            <td class="saveit-nowrap">@JobDisplayFormatting.FormatOptionalUtc(attempt.StartedAtUtc)</td>
+                            <td class="saveit-nowrap">@JobDisplayFormatting.FormatOptionalUtc(attempt.ClosedAtUtc)</td>
+                            <td>@JobDisplayFormatting.FormatOrNone(attempt.RawSolverTerminationReason)</td>
+                            <td>@JobDisplayFormatting.FormatAlgorithm(attempt.AlgorithmName, attempt.AlgorithmVersion)</td>
+                            <td>@JobDisplayFormatting.FormatOrNone(attempt.FailureDetail)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public required JobUsageAuditResponse Usage { get; set; }
+
+    private static string ResolveEvidenceCssClass(string? evidence)
+    {
+        return evidence switch
+        {
+            "Executed" => "saveit-evidence-badge--executed",
+            "Unknown" => "saveit-evidence-badge--unknown",
+            _ => "saveit-evidence-badge--not-started"
+        };
+    }
+}

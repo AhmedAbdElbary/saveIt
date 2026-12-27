@@ -112,6 +112,36 @@ public sealed class ManualDemandDraftTests
     }
 
     [Fact]
+    public void Unchanged_length_edits_with_cleared_or_invalid_unit_preserve_saved_source_unit()
+    {
+        var settings = CreateValidatedSettings("6000", "0", KerfAccountingMode.ActualCut, ActualCutBoundaryPolicy.RequireFullKerf);
+        var draft = new ManualDemandDraft(ServerLimits.Default, settings, initialDemandUnit: "mm");
+        draft.SetMaterial("Steel");
+        draft.SetProfile("Flat");
+        draft.AddRow("R1", "5", "1");
+
+        draft.SetDemandUnit("");
+        var revisionBeforeSet = draft.InputRevision;
+        draft.SetRowLength(0, "5");
+        Assert.Equal(revisionBeforeSet, draft.InputRevision);
+
+        draft.UpdateRow(0, "R1-NEW", "5", "2");
+        Assert.Equal("R1-NEW", draft.Current.Rows[0].LineId);
+        Assert.Equal("2", draft.Current.Rows[0].Quantity);
+
+        draft.SetDemandUnit("in");
+        draft.SetRowLength(0, "5");
+        draft.UpdateRow(0, "R1-FINAL", "5", "3");
+
+        // Switching to a valid unit must convert the preserved 5 mm row to 0.005 m, not reinterpret it as 5 m.
+        draft.SetDemandUnit("m");
+        Assert.True(draft.IsValid);
+        Assert.Equal("0.005", draft.Current.Rows[0].Length);
+        Assert.Equal(LengthOperations.Parse("5", LengthUnit.Millimeter, allowZero: false).InternalValue,
+            draft.Problem!.Pieces[0].Length.InternalValue);
+    }
+
+    [Fact]
     public void Row_and_expanded_piece_caps_are_enforced_without_silent_truncation()
     {
         var strictLimits = new ServerLimits(new DemandLimits(maximumDemandRows: 2, maximumExpandedPieces: 5));
