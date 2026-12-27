@@ -163,6 +163,31 @@ public sealed class HealthEndpointsTests
         }
     }
 
+    [Fact]
+    public void Https_redirection_defaults_on_and_respects_explicit_disable_flag()
+    {
+        var defaultConfig = BuildConfig(new Dictionary<string, string?>());
+        Assert.True(Program.ShouldUseHttpsRedirection(defaultConfig));
+
+        var explicitlyEnabledConfig = BuildConfig(new Dictionary<string, string?>
+        {
+            ["CuttingOptimizer:DisableHttpsRedirection"] = "false"
+        });
+        Assert.True(Program.ShouldUseHttpsRedirection(explicitlyEnabledConfig));
+
+        var explicitlyDisabledConfig = BuildConfig(new Dictionary<string, string?>
+        {
+            ["CuttingOptimizer:DisableHttpsRedirection"] = "true"
+        });
+        Assert.False(Program.ShouldUseHttpsRedirection(explicitlyDisabledConfig));
+
+        var invalidConfig = BuildConfig(new Dictionary<string, string?>
+        {
+            ["CuttingOptimizer:DisableHttpsRedirection"] = "not-a-bool"
+        });
+        Assert.Throws<InvalidOperationException>(() => Program.ShouldUseHttpsRedirection(invalidConfig));
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(string? connectionString)
     {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>

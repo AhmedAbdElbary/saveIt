@@ -17,7 +17,7 @@ Key properties:
 
 - **Single replica only:** `deploy.replicas: 1` runs one durable background worker alongside the web host.
 - **Zero CDN or host-font dependency:** Committed Carbon Design System assets (`src/CuttingOptimizer.Ui/wwwroot`) and embedded SIL OFL-1.1 IBM Plex Sans fonts (`src/CuttingOptimizer.Infrastructure/Reporting/Fonts`) are bundled into the published output; the `Dockerfile` has no Node/npm stage and installs no host fonts.
-- **HTTP inside the container:** `app` listens on HTTP port `8080` bound strictly to host loopback (`127.0.0.1`). `Program.cs` only enables `UseHttpsRedirection()` when `ASPNETCORE_HTTPS_PORTS` or `HTTPS_PORT` is explicitly configured.
+- **HTTP inside the container:** `app` listens on HTTP port `8080` bound strictly to host loopback (`127.0.0.1`). `compose.yaml` sets `CuttingOptimizer__DisableHttpsRedirection=true` explicitly for this HTTP-only container; normal hosting leaves `UseHttpsRedirection()` enabled so HTTPS discovery via `ASPNETCORE_URLS`, Kestrel endpoints, `ASPNETCORE_HTTPS_PORTS`, or `HTTPS_PORT` continues to work.
 - **Host filtering:** `ALLOWED_HOSTS=localhost;127.0.0.1` restricts accepted `Host` headers for loopback / SSH tunnel access.
 
 ## Prerequisites
@@ -46,10 +46,15 @@ Secrets are never placed in `.env`, `appsettings.json`, or source control. Both 
    openssl rand -base64 32 | tr -d '\n/+= ' > secrets/postgres_password
    chmod 600 secrets/postgres_password
 
-   # Compose the Npgsql connection string referencing the Docker Compose service name 'postgres'
+   # Read POSTGRES_DB and POSTGRES_USER from .env (matching compose.yaml defaults)
+   # and compose the Npgsql connection string referencing the Compose service name 'postgres'.
+   PG_DB="$(grep -E '^POSTGRES_DB=' .env | tail -n 1 | cut -d= -f2- || true)"
+   PG_USER="$(grep -E '^POSTGRES_USER=' .env | tail -n 1 | cut -d= -f2- || true)"
+   PG_DB="${PG_DB:-cutting_optimizer}"
+   PG_USER="${PG_USER:-cutting_optimizer}"
    PG_PW="$(cat secrets/postgres_password)"
-   printf 'Host=postgres;Port=5432;Database=cutting_optimizer;Username=cutting_optimizer;Password=%s' "$PG_PW" > secrets/co_connection_string
-   unset PG_PW
+   printf 'Host=postgres;Port=5432;Database=%s;Username=%s;Password=%s' "$PG_DB" "$PG_USER" "$PG_PW" > secrets/co_connection_string
+   unset PG_DB PG_USER PG_PW
    chmod 600 secrets/co_connection_string
    ```
 

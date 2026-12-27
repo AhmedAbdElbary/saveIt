@@ -636,7 +636,9 @@ Owner: [P1-32 / #30](https://github.com/AhmedAbdElbary/saveIt/issues/30).
      `/var/lib/postgresql`; single-replica `app` bound strictly to
      `127.0.0.1:${APP_PORT:-8080}:8080` with `ALLOWED_HOSTS=localhost;127.0.0.1`,
      named volume for `/home/app/.aspnet/DataProtection-Keys`, and
-     `UseHttpsRedirection()` guarded on `ASPNETCORE_HTTPS_PORTS`/`HTTPS_PORT`.
+     `UseHttpsRedirection()` enabled by default unless explicitly opted out via
+     `CuttingOptimizer:DisableHttpsRedirection=true` in the HTTP-only Compose
+     container.
   6. **Documentation and tests:** `.dockerignore`, `.env.example`, `.gitignore`
      updates, `HealthEndpointsTests`, [deployment-and-recovery.md](deployment-and-recovery.md),
      and `development.md` connection-string correction

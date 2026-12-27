@@ -95,6 +95,13 @@ public partial class Program
         return configuration.GetConnectionString("CuttingOptimizer");
     }
 
+    public static bool ShouldUseHttpsRedirection(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        return !configuration.GetValue<bool>("CuttingOptimizer:DisableHttpsRedirection");
+    }
+
     internal static bool IsMigrateRequested(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -107,14 +114,6 @@ public partial class Program
         }
 
         return false;
-    }
-
-    internal static bool ShouldUseHttpsRedirection(IConfiguration configuration)
-    {
-        ArgumentNullException.ThrowIfNull(configuration);
-
-        return !string.IsNullOrWhiteSpace(configuration["ASPNETCORE_HTTPS_PORTS"])
-            || !string.IsNullOrWhiteSpace(configuration["HTTPS_PORT"]);
     }
 
     internal static async Task<int> RunMigrationsAsync(IServiceProvider services, string? connectionString)

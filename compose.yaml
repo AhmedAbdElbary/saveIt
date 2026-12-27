@@ -60,6 +60,8 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
       ASPNETCORE_HTTP_PORTS: "8080"
+      # Disable HTTPS redirection explicitly for this HTTP-only loopback container.
+      CuttingOptimizer__DisableHttpsRedirection: "true"
       # Map .env ALLOWED_HOSTS to ASP.NET Core's AllowedHosts key (no underscore).
       AllowedHosts: ${ALLOWED_HOSTS:-localhost;127.0.0.1}
       CO_CONNECTION_STRING_FILE: /run/secrets/co_connection_string
