@@ -214,15 +214,17 @@ Verify every backup by restoring into a **fresh isolated database** (never overw
 ```bash
 (
   set -euo pipefail
-  RESTORE_DB="cutting_optimizer_restore_check"
+  RESTORE_DB="co_restore_$(date -u +%Y%m%dT%H%M%SZ)_$$"
 
   # Verify checksum first
   sha256sum -c "${DUMP_FILE}.sha256"
 
-  # Create a fresh empty database inside the container (separate -c flags avoid a single transaction block)
+  # Create a fresh empty database without dropping any existing database;
+  # abort immediately if the name already exists (including if POSTGRES_DB matches it).
   docker compose exec -T postgres sh -ec \
-    "psql -U \"\$POSTGRES_USER\" -d postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS ${RESTORE_DB};' -c 'CREATE DATABASE ${RESTORE_DB};'"
+    "psql -U \"\$POSTGRES_USER\" -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE ${RESTORE_DB};'"
 
+  # Register cleanup only after CREATE DATABASE succeeds so this run drops only the database it created.
   trap 'docker compose exec -T postgres sh -ec "psql -U \"\$POSTGRES_USER\" -d postgres -v ON_ERROR_STOP=1 -c '\''DROP DATABASE IF EXISTS ${RESTORE_DB};'\''" >/dev/null 2>&1 || true' EXIT
 
   # Restore transactionally
