@@ -701,3 +701,52 @@ string from `ConnectionStrings:CuttingOptimizer` (not `DefaultConnection`,
 which appears in the historical P1-11 note above). See
 [capacity-and-stopping-report.md](capacity-and-stopping-report.md) for recorded
 host specs, actual measurements, and limitations.
+
+## Full browser journey and accessibility regression suite (P1-29 / #28)
+
+`tests/CuttingOptimizer.IntegrationTests/Browser/` adds full-stack end-to-end
+verification against real Kestrel loopback hosts, real PostgreSQL 18 containers
+via Testcontainers, isolated per-test migrated databases, and the hosted
+`DurableJobWorker` (zero fake services, zero silent skips):
+
+- `BrowserTestSupport`: shared `RequestTracker` (zero external/CDN requests,
+  zero console/page/failed asset errors), `AssertNoAxeViolationsAsync`
+  (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`), `PdfPig` semantic helper, and
+  Playwright wait/overflow/storage helpers.
+- `FullStackBrowserHostFixture`: `IAsyncLifetime` fixture composing
+  `PostgreSqlContainerFixture`, per-test `PostgresTestDatabase` + EF Core
+  `MigrateAsync`, real Kestrel hosting `Program`, and explicit Docker/Chromium
+  failure messages.
+- `FullJourneyBrowserTests`: import/export/invalid file round-trip + preview
+  activity asserting zero DB jobs/attempts/usage rows; `/jobs/new` submit ->
+  durable acceptance -> polling to `Succeeded` -> `/jobs/{id}` -> immutable
+  settings check after editing `/settings` -> real `PdfPig` PDF verification
+  (`IBMPlexSans`, material balance, `Optimality proven: false (heuristic plan)`);
+  invalid settings/rows/fresh-bar fit creating 0 DB jobs; 320px/375px reflow
+  and axe-core WCAG 2.1 A/AA across `/`, `/settings`, `/jobs/new`, `/jobs`,
+  `/jobs/{id}`; seeded `Cancelled`, `TimedOut`, `Failed`, `Unknown` duration,
+  retry-pending, and `503 Persistence unavailable` views.
+- `SettingsPreviewBrowserTests`: covers all 10 setting focus-highlight checks
+  (`unit`, `stockLength`, `bladeWidth`, `kerfAccountingMode`,
+  `actualCutBoundaryPolicy`, `startTrim`, `endTrim`, `minReusableRemnant`,
+  `objective`, `requestedLimits`); out-of-order async suppression remains
+  verified deterministically in `SettingsPreviewCoordinatorTests`.
+- `.github/workflows/ci.yml`: `browser-and-a11y` (`ubuntu-24.04`) runs a
+  fail-fast `docker version` + `docker info` readiness check before executing
+  `--filter "Category=Browser"`.
+
+### P1-29 verification (2026-12-27, Windows, SDK 10.0.403, Docker Desktop 29.9.3)
+
+| Command | Result |
+| --- | --- |
+| `dotnet restore CuttingOptimizer.sln --locked-mode` | Exit 0 (all 11 projects) |
+| `dotnet build CuttingOptimizer.sln --configuration Release --no-restore` | Exit 0, 0 warnings, 0 errors |
+| `dotnet test tests/CuttingOptimizer.ArchitectureTests/CuttingOptimizer.ArchitectureTests.csproj --configuration Release --no-build --no-restore --verbosity normal` | 10 passed, 0 failed, 0 skipped |
+| `dotnet test tests/CuttingOptimizer.IntegrationTests/CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "Category=Browser" --verbosity minimal` | 80 passed, 1 failed, 0 skipped (transient 5s timeout in pre-existing `SubmitJobBrowserTests.Uncertain_submit_retains_key_locks_inputs_retries_safely_and_abandon_rotates_key` while still `Submitting...`) |
+| Re-run `--filter "FullyQualifiedName~Uncertain_submit_retains_key_locks_inputs_retries_safely_and_abandon_rotates_key" --verbosity normal` | 1 passed, 0 failed, 0 skipped (9s) |
+
+All new `FullJourneyBrowserTests` and expanded `SettingsPreviewBrowserTests`
+passed on the first run; `FullStackBrowserHostFixture` starts a second
+PostgreSQL 18 container concurrently with `PostgreSqlCollection`, which can
+briefly contend on memory-constrained local Docker Desktop hosts (4.81 GB RAM).
+Hosted Linux `ubuntu-24.04` CI verification runs on the pull request.

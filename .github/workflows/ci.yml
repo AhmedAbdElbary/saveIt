@@ -49,5 +49,9 @@ jobs:
       - name: Install Playwright Chromium and OS dependencies
         shell: pwsh
         run: ./tests/CuttingOptimizer.IntegrationTests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+      - name: Verify Docker readiness for PostgreSQL 18 browser tests
+        run: |
+          docker version
+          docker info --format '{{.ServerVersion}}'
       - name: Run browser and accessibility tests
         run: dotnet test tests/CuttingOptimizer.IntegrationTests/CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "Category=Browser" --verbosity normal

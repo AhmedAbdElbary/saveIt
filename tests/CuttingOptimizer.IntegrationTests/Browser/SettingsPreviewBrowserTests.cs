@@ -188,6 +188,10 @@ public sealed class SettingsPreviewBrowserTests : IClassFixture<KestrelWebHostFi
         tracker.AssertClean();
     }
 
+    /// <remarks>
+    /// Out-of-order async preview response suppression is verified deterministically in
+    /// <c>SettingsPreviewCoordinatorTests</c> (unit tests with controlled completion sources).
+    /// </remarks>
     [Fact]
     public async Task Keyboard_focus_updates_contextual_feedback_for_geometric_and_non_geometric_settings()
     {
@@ -201,11 +205,50 @@ public sealed class SettingsPreviewBrowserTests : IClassFixture<KestrelWebHostFi
         await OpenSettingsPageAsync(page);
         await FillValidMmSettingsAsync(page, stock: "120", blade: "3", kerfMode: "ActualCut", minRemnant: "10");
         await page.Locator("#settings-start-trim").FillAsync("5");
+        await page.Locator("#settings-end-trim").FillAsync("5");
+        await page.Locator("#preview-sample-select").SelectOptionAsync("remainder-threshold");
+        await ExpectAttrAsync(page, ".saveit-preview-panel", "data-preview-sample", "remainder-threshold");
+
+        // Remaining 7 setting focus-highlight checks (completing all 10 settings with startTrim, objective, requestedLimits).
+        await page.Locator("#settings-unit").FocusAsync();
+        await ExpectAttrAsync(page, ".saveit-preview-panel", "data-highlighted-setting", "unit");
+        await ExpectAttrAsync(page, ".saveit-context-card", "data-effect-kind", "NonGeometric");
+        Assert.Contains("1,600", await page.Locator(".saveit-context-card").InnerTextAsync(), StringComparison.OrdinalIgnoreCase);
+
+        await page.Locator("#settings-stock-length").FocusAsync();
+        await ExpectAttrAsync(page, ".saveit-preview-panel", "data-highlighted-setting", "stockLength");
+        await ExpectAttrAsync(page, ".saveit-context-card", "data-effect-kind", "Geometric");
+        await Assertions.Expect(page.Locator(".saveit-svg-segment[data-segment-type='Piece'][data-highlighted='true']")).ToHaveCountAsync(2);
+
+        await page.Locator("#settings-blade-width").FocusAsync();
+        await ExpectAttrAsync(page, ".saveit-preview-panel", "data-highlighted-setting", "bladeWidth");
+        await ExpectAttrAsync(page, ".saveit-context-card", "data-effect-kind", "Geometric");
+        await Assertions.Expect(page.Locator(".saveit-svg-segment[data-segment-type='Kerf'][data-highlighted='true']")).ToHaveCountAsync(2);
+
+        await page.Locator("#settings-kerf-accounting-mode").FocusAsync();
+        await ExpectAttrAsync(page, ".saveit-preview-panel", "data-highlighted-setting", "kerfAccountingMode");
+        await ExpectAttrAsync(page, ".saveit-context-card", "data-effect-kind", "Geometric");
+        await ExpectAttrAsync(page, "[data-example-kind='boundary-policy']", "data-highlighted", "true");
+
+        await page.Locator("#settings-actual-cut-boundary-policy").FocusAsync();
+        await ExpectAttrAsync(page, ".saveit-preview-panel", "data-highlighted-setting", "actualCutBoundaryPolicy");
+        await ExpectAttrAsync(page, ".saveit-context-card", "data-effect-kind", "Geometric");
+        await ExpectAttrAsync(page, "[data-example-kind='boundary-policy']", "data-highlighted", "true");
 
         await page.Locator("#settings-start-trim").FocusAsync();
         await ExpectAttrAsync(page, ".saveit-preview-panel", "data-highlighted-setting", "startTrim");
         await Assertions.Expect(page.Locator(".saveit-svg-segment[data-segment-type='StartTrim'][data-highlighted='true']")).ToHaveCountAsync(1);
         Assert.Contains("trimming kerf", await page.Locator(".saveit-context-card").InnerTextAsync(), StringComparison.OrdinalIgnoreCase);
+
+        await page.Locator("#settings-end-trim").FocusAsync();
+        await ExpectAttrAsync(page, ".saveit-preview-panel", "data-highlighted-setting", "endTrim");
+        await ExpectAttrAsync(page, ".saveit-context-card", "data-effect-kind", "Geometric");
+        await Assertions.Expect(page.Locator(".saveit-svg-segment[data-segment-type='EndTrim'][data-highlighted='true']")).ToHaveCountAsync(1);
+
+        await page.Locator("#settings-min-reusable-remnant").FocusAsync();
+        await ExpectAttrAsync(page, ".saveit-preview-panel", "data-highlighted-setting", "minReusableRemnant");
+        await ExpectAttrAsync(page, ".saveit-context-card", "data-effect-kind", "Classification");
+        await Assertions.Expect(page.Locator(".saveit-svg-segment[data-segment-type='ReusableRemnant'][data-highlighted='true']")).ToHaveCountAsync(1);
 
         await page.Locator("#settings-objective").FocusAsync();
         await ExpectAttrAsync(page, ".saveit-preview-panel", "data-highlighted-setting", "objective");
