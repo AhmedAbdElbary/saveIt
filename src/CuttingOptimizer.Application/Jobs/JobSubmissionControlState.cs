@@ -136,6 +136,7 @@ public sealed class JobSubmissionControlState : IDisposable
     private int? _lastPollStatusCode;
 
     private CancellationControlState _cancellationState = CancellationControlState.Idle;
+    private long _trackingGeneration;
     private string? _lastErrorMessage;
     private string? _lastCancelErrorMessage;
     private bool _disposed;
@@ -160,6 +161,15 @@ public sealed class JobSubmissionControlState : IDisposable
         get
         {
             return _current;
+        }
+    }
+
+    /// <summary>Monotonic fence token incremented whenever tracked job context changes or resets.</summary>
+    public long CurrentTrackingGeneration
+    {
+        get
+        {
+            return _trackingGeneration;
         }
     }
 
@@ -222,6 +232,7 @@ public sealed class JobSubmissionControlState : IDisposable
         EnsurePhase(SubmissionPhase.Submitting, nameof(RecordSubmitAccepted));
 
         _submissionPhase = SubmissionPhase.Accepted;
+        _trackingGeneration++;
         _lastSubmissionWasReplay = isReplay;
         _lastSubmitStatusCode = 202;
         _lastErrorMessage = null;
@@ -356,11 +367,17 @@ public sealed class JobSubmissionControlState : IDisposable
         return _currentIdempotencyKey;
     }
 
-    /// <summary>Records a successful poll response and updates terminal state, cancellation precedence, or next backoff delay.</summary>
-    public JobSubmissionControlSnapshot RecordPollSucceeded(JobStatusSnapshot snapshot)
+    /// <summary>
+    /// Records a successful poll response for <paramref name="trackingGeneration"/> and updates terminal
+    /// state, cancellation precedence, or next backoff delay. Obsolete generations are ignored.
+    /// </summary>
+    public JobSubmissionControlSnapshot RecordPollSucceeded(JobStatusSnapshot snapshot, long trackingGeneration)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        if (_disposed || _pollingStatus == PollingStatus.Stopped || !_activeJobId.HasValue)
+        if (_disposed
+            || trackingGeneration != _trackingGeneration
+            || _pollingStatus == PollingStatus.Stopped
+            || !_activeJobId.HasValue)
         {
             return _current;
         }
@@ -387,10 +404,19 @@ public sealed class JobSubmissionControlState : IDisposable
         return Commit();
     }
 
-    /// <summary>Records a transient poll failure (network error, timeout, or transient 5xx) and applies failure/poll/time caps.</summary>
-    public JobSubmissionControlSnapshot RecordPollTransientFailure(string? errorMessage = null, int? statusCode = null)
+    /// <summary>
+    /// Records a transient poll failure (network error, timeout, or transient 5xx) for
+    /// <paramref name="trackingGeneration"/> and applies failure/poll/time caps. Obsolete generations are ignored.
+    /// </summary>
+    public JobSubmissionControlSnapshot RecordPollTransientFailure(
+        long trackingGeneration,
+        string? errorMessage = null,
+        int? statusCode = null)
     {
-        if (_disposed || _pollingStatus == PollingStatus.Stopped || !_activeJobId.HasValue)
+        if (_disposed
+            || trackingGeneration != _trackingGeneration
+            || _pollingStatus == PollingStatus.Stopped
+            || !_activeJobId.HasValue)
         {
             return _current;
         }
@@ -406,8 +432,14 @@ public sealed class JobSubmissionControlState : IDisposable
         return Commit();
     }
 
-    /// <summary>Stops polling permanently on a non-retryable HTTP <c>400</c> or <c>404</c> poll response.</summary>
-    public JobSubmissionControlSnapshot RecordPollNonRetryableError(int statusCode, string? errorMessage = null)
+    /// <summary>
+    /// Stops polling permanently on a non-retryable HTTP <c>400</c> or <c>404</c> poll response for
+    /// <paramref name="trackingGeneration"/>. Obsolete generations are ignored.
+    /// </summary>
+    public JobSubmissionControlSnapshot RecordPollNonRetryableError(
+        int statusCode,
+        long trackingGeneration,
+        string? errorMessage = null)
     {
         if (statusCode is not (400 or 404))
         {
@@ -417,7 +449,10 @@ public sealed class JobSubmissionControlState : IDisposable
                 "Only HTTP 400 and 404 are treated as non-retryable poll client errors.");
         }
 
-        if (_disposed || _pollingStatus == PollingStatus.Stopped || !_activeJobId.HasValue)
+        if (_disposed
+            || trackingGeneration != _trackingGeneration
+            || _pollingStatus == PollingStatus.Stopped
+            || !_activeJobId.HasValue)
         {
             return _current;
         }
@@ -482,6 +517,16 @@ public sealed class JobSubmissionControlState : IDisposable
     /// </summary>
     public bool TryBeginPollDispatch()
     {
+        return TryBeginPollDispatch(out _);
+    }
+
+    /// <summary>
+    /// Evaluates live poll eligibility, reserves the single in-flight poll slot, and returns the
+    /// <paramref name="trackingGeneration"/> fence token that must be supplied when the poll completes.
+    /// </summary>
+    public bool TryBeginPollDispatch(out long trackingGeneration)
+    {
+        trackingGeneration = 0;
         if (_disposed || _pollingStatus != PollingStatus.Active || !_activeJobId.HasValue || _isPollInFlight)
         {
             return false;
@@ -517,6 +562,7 @@ public sealed class JobSubmissionControlState : IDisposable
 
         _isPollInFlight = true;
         _isManualRefreshPending = false;
+        trackingGeneration = _trackingGeneration;
         Commit();
         return true;
     }
@@ -524,7 +570,17 @@ public sealed class JobSubmissionControlState : IDisposable
     /// <summary>Begins a cancellation request for the active non-terminal job.</summary>
     public bool BeginCancelRequest()
     {
+        return BeginCancelRequest(out _);
+    }
+
+    /// <summary>
+    /// Begins a cancellation request for the active non-terminal job and returns the
+    /// <paramref name="trackingGeneration"/> fence token that must be supplied when the request completes.
+    /// </summary>
+    public bool BeginCancelRequest(out long trackingGeneration)
+    {
         ThrowIfDisposed();
+        trackingGeneration = 0;
         if (!_activeJobId.HasValue)
         {
             throw new InvalidOperationException("Cannot request cancellation without an active job.");
@@ -543,16 +599,20 @@ public sealed class JobSubmissionControlState : IDisposable
 
         _cancellationState = CancellationControlState.RequestInFlight;
         _lastCancelErrorMessage = null;
+        trackingGeneration = _trackingGeneration;
         Commit();
         return true;
     }
 
     /// <summary>
-    /// Records cancellation acceptance without overwriting any already-committed terminal outcome.
+    /// Records cancellation acceptance for <paramref name="trackingGeneration"/> without overwriting
+    /// any already-committed terminal outcome. Obsolete generations are ignored.
     /// </summary>
-    public JobSubmissionControlSnapshot RecordCancelAccepted(JobStatusSnapshot? snapshot = null)
+    public JobSubmissionControlSnapshot RecordCancelAccepted(
+        long trackingGeneration,
+        JobStatusSnapshot? snapshot = null)
     {
-        if (_disposed || !_activeJobId.HasValue)
+        if (_disposed || trackingGeneration != _trackingGeneration || !_activeJobId.HasValue)
         {
             return _current;
         }
@@ -593,14 +653,16 @@ public sealed class JobSubmissionControlState : IDisposable
     }
 
     /// <summary>
-    /// Records a failed cancellation request without overwriting any committed terminal outcome or
-    /// downgrading an already-observed pending cancellation.
+    /// Records a failed cancellation request for <paramref name="trackingGeneration"/> without overwriting
+    /// any committed terminal outcome or downgrading an already-observed pending cancellation.
+    /// Obsolete generations are ignored.
     /// </summary>
     public JobSubmissionControlSnapshot RecordCancelFailed(
+        long trackingGeneration,
         string? errorMessage = null,
         JobStatusSnapshot? authoritativeSnapshot = null)
     {
-        if (_disposed || !_activeJobId.HasValue)
+        if (_disposed || trackingGeneration != _trackingGeneration || !_activeJobId.HasValue)
         {
             return _current;
         }
@@ -642,6 +704,7 @@ public sealed class JobSubmissionControlState : IDisposable
         }
 
         _disposed = true;
+        _trackingGeneration++;
         _isPollInFlight = false;
         _isManualRefreshPending = false;
         _nextPollDelay = null;
@@ -732,6 +795,7 @@ public sealed class JobSubmissionControlState : IDisposable
 
     private void ResetTrackingState()
     {
+        _trackingGeneration++;
         _submitAttemptCount = 0;
         _lastSubmissionWasReplay = false;
         _lastSubmitStatusCode = null;
