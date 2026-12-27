@@ -1,0 +1,311 @@
+@using System.Globalization
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IJSRuntime JSRuntime
+
+<div class="saveit-pdf-download"
+     data-pdf-download="true"
+     data-downloading="@(_isDownloading ? "true" : "false")"
+     data-has-retained-plan="@(HasRetainedPlan ? "true" : "false")">
+    <div class="saveit-pdf-download__controls">
+        <CarbonButton id="@ButtonId"
+                      Kind="@ResolveButtonKind()"
+                      Size="CarbonButton.CarbonButtonSize.Small"
+                      Disabled="@(_isDownloading || JobId == Guid.Empty)"
+                      aria-describedby="@(HasRetainedPlan ? null : NoPlanHintId)"
+                      OnClick="HandleDownloadAsync"
+                      data-pdf-download-button="true">
+            @(_isDownloading ? "Downloading PDF..." : "Download PDF cut sheet")
+        </CarbonButton>
+
+        @if (!HasRetainedPlan)
+        {
+            <span id="@NoPlanHintId" class="saveit-pdf-download__hint" data-pdf-no-plan-hint="true">
+                No retained plan is currently saved. Requesting a PDF returns the server status response.
+            </span>
+        }
+    </div>
+
+    @if (_feedback is { } feedback)
+    {
+        <div class="saveit-pdf-download__feedback"
+             data-pdf-download-status="@feedback.StatusKey"
+             data-pdf-error-code="@feedback.ErrorCode"
+             data-pdf-http-status="@(feedback.HttpStatus > 0 ? feedback.HttpStatus.ToString(CultureInfo.InvariantCulture) : null)">
+            <CarbonInlineNotification Kind="@feedback.Kind"
+                                      Title="@feedback.Title"
+                                      Role="@feedback.Role"
+                                      Dismissible="true"
+                                      DismissAriaLabel="Dismiss PDF download message"
+                                      OnDismiss="HandleDismissFeedback">
+                <span>@feedback.Message</span>
+                @if (!string.IsNullOrWhiteSpace(feedback.ErrorCode))
+                {
+                    <span class="saveit-pdf-download__code"> (code: <code>@feedback.ErrorCode</code>)</span>
+                }
+            </CarbonInlineNotification>
+        </div>
+    }
+</div>
+
+@code {
+    private const string ButtonId = "job-pdf-download-button";
+    private const string NoPlanHintId = "job-pdf-download-no-plan-hint";
+    private const string ModulePath = "./Components/Jobs/JobPdfDownloadButton.razor.js";
+
+    private readonly CancellationTokenSource _lifetimeCts = new();
+    private IJSObjectReference? _module;
+    private Guid _lastJobId;
+    private bool _isDownloading;
+    private bool _restoreFocusPending;
+    private bool _disposed;
+    private PdfDownloadFeedback? _feedback;
+
+    [Parameter, EditorRequired]
+    public Guid JobId { get; set; }
+
+    [Parameter]
+    public bool HasRetainedPlan { get; set; }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        try
+        {
+            await _lifetimeCts.CancelAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        if (_module is not null)
+        {
+            try
+            {
+                await _module.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            _module = null;
+        }
+
+        _lifetimeCts.Dispose();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (_lastJobId != JobId)
+        {
+            _lastJobId = JobId;
+            _feedback = null;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_restoreFocusPending || _disposed)
+        {
+            return;
+        }
+
+        _restoreFocusPending = false;
+        await RestoreFocusAsync();
+    }
+
+    private static string FormatBytes(long byteCount)
+    {
+        return byteCount.ToString("N0", CultureInfo.InvariantCulture);
+    }
+
+    private static string BuildErrorTitle(int status, string? rawTitle)
+    {
+        var title = string.IsNullOrWhiteSpace(rawTitle) ? "PDF download failed" : rawTitle.Trim();
+        if (status > 0)
+        {
+            return $"{status} {title}";
+        }
+
+        return title;
+    }
+
+    private CarbonButton.CarbonButtonKind ResolveButtonKind()
+    {
+        if (HasRetainedPlan)
+        {
+            return CarbonButton.CarbonButtonKind.Primary;
+        }
+
+        return CarbonButton.CarbonButtonKind.Secondary;
+    }
+
+    private void HandleDismissFeedback()
+    {
+        _feedback = null;
+    }
+
+    private async Task HandleDownloadAsync()
+    {
+        if (_isDownloading || _disposed || JobId == Guid.Empty)
+        {
+            return;
+        }
+
+        var requestedJobId = JobId;
+        _isDownloading = true;
+        _feedback = null;
+
+        try
+        {
+            var module = await EnsureModuleAsync();
+            var result = await module.InvokeAsync<PdfDownloadJsResult>(
+                "downloadJobReportPdf",
+                _lifetimeCts.Token,
+                requestedJobId.ToString("D"));
+
+            if (_disposed || JobId != requestedJobId)
+            {
+                return;
+            }
+
+            if (result is null || !result.Ok)
+            {
+                var status = result?.Status ?? 0;
+                var title = BuildErrorTitle(status, result?.Title);
+                var detail = string.IsNullOrWhiteSpace(result?.Detail)
+                    ? "The PDF cut sheet could not be downloaded. No file download was confirmed."
+                    : result.Detail;
+                _feedback = new PdfDownloadFeedback(
+                    CarbonInlineNotification.CarbonNotificationKind.Error,
+                    "alert",
+                    "error",
+                    title,
+                    detail,
+                    result?.ErrorCode,
+                    status);
+                return;
+            }
+
+            var fileName = string.IsNullOrWhiteSpace(result.FileName)
+                ? $"cut-sheet-{requestedJobId:D}.pdf"
+                : result.FileName;
+            _feedback = new PdfDownloadFeedback(
+                CarbonInlineNotification.CarbonNotificationKind.Success,
+                "status",
+                "downloaded",
+                "PDF cut sheet download started",
+                $"Requested {fileName} ({FormatBytes(result.SizeBytes)} bytes) from the saved job result.",
+                null,
+                result.Status);
+        }
+        catch (OperationCanceledException) when (_disposed || _lifetimeCts.IsCancellationRequested)
+        {
+        }
+        catch (JSDisconnectedException) when (_disposed)
+        {
+        }
+        catch (JSException)
+        {
+            if (!_disposed && JobId == requestedJobId)
+            {
+                _feedback = new PdfDownloadFeedback(
+                    CarbonInlineNotification.CarbonNotificationKind.Error,
+                    "alert",
+                    "error",
+                    "PDF download failed",
+                    "Browser script execution failed while downloading the PDF cut sheet. No file download was confirmed.",
+                    "js_error",
+                    0);
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            if (!_disposed && JobId == requestedJobId)
+            {
+                _feedback = new PdfDownloadFeedback(
+                    CarbonInlineNotification.CarbonNotificationKind.Error,
+                    "alert",
+                    "error",
+                    "PDF download failed",
+                    "The browser download could not be started. No file download was confirmed.",
+                    "download_unavailable",
+                    0);
+            }
+        }
+        finally
+        {
+            _isDownloading = false;
+            _restoreFocusPending = true;
+            if (!_disposed)
+            {
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task<IJSObjectReference> EnsureModuleAsync()
+    {
+        if (_module is not null)
+        {
+            return _module;
+        }
+
+        _module = await JSRuntime.InvokeAsync<IJSObjectReference>(
+            "import",
+            _lifetimeCts.Token,
+            ModulePath);
+        return _module;
+    }
+
+    private async Task RestoreFocusAsync()
+    {
+        try
+        {
+            var module = await EnsureModuleAsync();
+            await module.InvokeVoidAsync("restoreFocusIfLost", _lifetimeCts.Token, ButtonId);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+        }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (JSException)
+        {
+        }
+    }
+
+    private sealed record PdfDownloadJsResult(
+        bool Ok,
+        int Status,
+        string? Title,
+        string? Detail,
+        string? ErrorCode,
+        string? FileName,
+        long SizeBytes);
+
+    private sealed record PdfDownloadFeedback(
+        CarbonInlineNotification.CarbonNotificationKind Kind,
+        string Role,
+        string StatusKey,
+        string Title,
+        string Message,
+        string? ErrorCode,
+        int HttpStatus);
+}
