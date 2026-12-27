@@ -105,6 +105,8 @@
 </div>
 
 @code {
+    private const int MaxSnapshotAttempts = 3;
+
     private string? _loadedJobIdRaw;
     private long _loadRevision;
     private bool _invalidJobId;
@@ -141,6 +143,29 @@
             _isInteractive = true;
             StateHasChanged();
         }
+    }
+
+    private static bool AreStatusAndUsageCoherent(JobStatusSnapshot status, JobUsageAudit usage)
+    {
+        return status.Status == usage.Status
+            && status.CompletedAtUtc == usage.CompletedAtUtc
+            && status.CommittedTerminationReason == usage.CommittedTerminationReason
+            && status.RawSolverTerminationReason == usage.RawSolverTerminationReason
+            && status.FailureReason == usage.FailureReason
+            && status.IsUsageEligible == usage.IsUsageEligible
+            && status.AttemptCount == usage.Attempts.Count;
+    }
+
+    private static bool IsResultCoherent(JobStatusSnapshot status, CommittedJobResultReadOutcome outcome)
+    {
+        if (outcome.Availability != CommittedJobResultAvailability.Available || outcome.Result is null)
+        {
+            return false;
+        }
+
+        return outcome.Result.Status == status.Status
+            && outcome.Result.CommittedTerminationReason == status.CommittedTerminationReason
+            && outcome.Result.CommittedAtUtc == status.CompletedAtUtc;
     }
 
     private async Task LoadJobAsync()
@@ -180,67 +205,81 @@
                 return;
             }
 
-            var snapshot = await queryPort.GetStatusAsync(parsedJobId, CancellationToken.None);
-            if (loadRevision != _loadRevision)
+            for (var attempt = 0; attempt < MaxSnapshotAttempts; attempt++)
             {
-                return;
-            }
-
-            if (snapshot is null)
-            {
-                _notFound = true;
-                return;
-            }
-
-            var status = JobResponseMapper.MapStatus(snapshot);
-            _status = status;
-
-            var usageAudit = await queryPort.GetUsageAuditAsync(parsedJobId, CancellationToken.None);
-            if (loadRevision != _loadRevision)
-            {
-                return;
-            }
-
-            if (usageAudit is not null)
-            {
-                _usage = JobResponseMapper.MapUsageAudit(usageAudit);
-            }
-
-            if (snapshot.HasRetainedPlan && JobDisplayFormatting.IsTerminalStatus(status.Status))
-            {
-                var outcome = await queryPort.GetCommittedResultAsync(parsedJobId, CancellationToken.None);
+                var snapshot = await queryPort.GetStatusAsync(parsedJobId, CancellationToken.None);
                 if (loadRevision != _loadRevision)
                 {
                     return;
                 }
 
-                if (outcome.Availability == CommittedJobResultAvailability.Available && outcome.Result is not null)
+                if (snapshot is null)
                 {
+                    _notFound = true;
+                    return;
+                }
+
+                var usageAudit = await queryPort.GetUsageAuditAsync(parsedJobId, CancellationToken.None);
+                if (loadRevision != _loadRevision)
+                {
+                    return;
+                }
+
+                if (usageAudit is null || !AreStatusAndUsageCoherent(snapshot, usageAudit))
+                {
+                    continue;
+                }
+
+                var status = JobResponseMapper.MapStatus(snapshot);
+                var usage = JobResponseMapper.MapUsageAudit(usageAudit);
+                JobResultResponse? result = null;
+                CutSheetReportModel? report = null;
+                string? resultError = null;
+
+                if (snapshot.HasRetainedPlan && JobDisplayFormatting.IsTerminalStatus(status.Status))
+                {
+                    var outcome = await queryPort.GetCommittedResultAsync(parsedJobId, CancellationToken.None);
+                    if (loadRevision != _loadRevision)
+                    {
+                        return;
+                    }
+
+                    if (!IsResultCoherent(snapshot, outcome))
+                    {
+                        continue;
+                    }
+
                     try
                     {
                         var mapped = JobResponseMapper.MapResult(outcome);
                         if (mapped.Body is not null)
                         {
-                            var report = CutSheetReportModel.FromCommittedResult(outcome.Result);
-                            if (loadRevision != _loadRevision)
-                            {
-                                return;
-                            }
-
-                            _report = report;
-                            _result = mapped.Body;
+                            report = CutSheetReportModel.FromCommittedResult(outcome.Result!);
+                            result = mapped.Body;
                         }
                     }
                     catch (Exception)
                     {
-                        if (loadRevision != _loadRevision)
-                        {
-                            return;
-                        }
-
-                        _resultError = "The committed cutting plan snapshot failed validation and cannot be rendered.";
+                        resultError = "The committed cutting plan snapshot failed validation and cannot be rendered.";
                     }
                 }
+
+                if (loadRevision != _loadRevision)
+                {
+                    return;
+                }
+
+                _status = status;
+                _usage = usage;
+                _result = result;
+                _report = report;
+                _resultError = resultError;
+                return;
+            }
+
+            if (loadRevision == _loadRevision)
+            {
+                _loadError = "Job state changed while loading status, usage, and result snapshots. Use Refresh status to retry.";
             }
         }
         catch (Exception)

@@ -665,9 +665,122 @@ public sealed class JobViewsBrowserTests : IAsyncLifetime
         tracker.AssertClean();
     }
 
-    private static HostedWebInstance StartKestrelHost(string? connectionString)
+    [Fact]
+    public async Task Job_detail_reloads_when_status_and_usage_snapshots_diverge_mid_read()
     {
-        var factory = new RealKestrelFactory(connectionString);
+        var problem = PersistedJobSeedBuilder.CreateSampleProblem();
+        var limits = PersistedJobSeedBuilder.CreateSampleLimits();
+        var plan = PersistedJobSeedBuilder.BuildValidatedSamplePlan(problem);
+        var jobId = Guid.NewGuid();
+        var attemptId = Guid.NewGuid();
+
+        var staleStatus = new JobStatusSnapshot(
+            jobId,
+            PersistedJobSeedBuilder.DefaultOwner,
+            JobStatus.Running,
+            PendingInterruption: null,
+            CommittedTerminationReason: null,
+            RawSolverTerminationReason: null,
+            FailureReason: null,
+            IsUsageEligible: true,
+            AttemptCount: 1,
+            HasRetainedPlan: false,
+            BaseTimeUtc,
+            BaseTimeUtc.AddSeconds(2),
+            CompletedAtUtc: null);
+
+        var finalStatus = new JobStatusSnapshot(
+            jobId,
+            PersistedJobSeedBuilder.DefaultOwner,
+            JobStatus.Succeeded,
+            PendingInterruption: null,
+            CommittedTerminationReason: JobTerminationReason.Completed,
+            RawSolverTerminationReason: SolverTerminationReason.Completed,
+            FailureReason: null,
+            IsUsageEligible: true,
+            AttemptCount: 1,
+            HasRetainedPlan: true,
+            BaseTimeUtc,
+            BaseTimeUtc.AddSeconds(3),
+            BaseTimeUtc.AddSeconds(3));
+
+        var finalUsage = new JobUsageAudit(
+            jobId,
+            PersistedJobSeedBuilder.DefaultOwner,
+            isUsageEligible: true,
+            initialStartCommittedAtUtc: BaseTimeUtc.AddSeconds(2),
+            expandedPieceCount: 3,
+            effectiveLimits: limits,
+            status: JobStatus.Succeeded,
+            committedTerminationReason: JobTerminationReason.Completed,
+            rawSolverTerminationReason: SolverTerminationReason.Completed,
+            failureReason: null,
+            algorithmName: plan.AlgorithmName,
+            algorithmVersion: plan.AlgorithmVersion,
+            createdAtUtc: BaseTimeUtc,
+            completedAtUtc: BaseTimeUtc.AddSeconds(3),
+            attempts:
+            [
+                new JobAttemptAudit(
+                    attemptId,
+                    1,
+                    1,
+                    AttemptStatus.Succeeded,
+                    BaseTimeUtc.AddSeconds(1),
+                    BaseTimeUtc.AddSeconds(2),
+                    BaseTimeUtc.AddSeconds(3),
+                    SolverExecutionEvidence.Executed,
+                    TimeSpan.FromMilliseconds(25),
+                    SolverTerminationReason.Completed,
+                    plan.AlgorithmName,
+                    plan.AlgorithmVersion,
+                    failureDetail: null)
+            ]);
+
+        var finalOutcome = new CommittedJobResultReadOutcome(
+            CommittedJobResultAvailability.Available,
+            JobStatus.Succeeded,
+            JobTerminationReason.Completed,
+            failureReason: null,
+            new CommittedJobResult(
+                jobId,
+                JobStatus.Succeeded,
+                JobTerminationReason.Completed,
+                SolverTerminationReason.Completed,
+                limits,
+                plan,
+                BaseTimeUtc.AddSeconds(3)));
+
+        var port = new StaleFirstReadJobQueryPort(staleStatus, finalStatus, finalUsage, finalOutcome);
+        await using var host = StartKestrelHost(
+            connectionString: null,
+            configureServices: services =>
+            {
+                services.AddSingleton<IJobQueryPort>(port);
+            });
+
+        await using var context = await _browser!.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 900 }
+        });
+        var page = await context.NewPageAsync();
+        var tracker = AttachTracking(page, host.BaseUrl);
+
+        await OpenJobDetailAsync(page, host.BaseUrl, jobId.ToString("D"));
+        await Assertions.Expect(page.Locator("[data-job-status-card='true']")).ToHaveAttributeAsync("data-job-status", "Succeeded");
+        await Assertions.Expect(page.Locator("[data-job-result-section='true']")).ToBeVisibleAsync();
+        await Assertions.Expect(page.Locator("[data-optimality-proven='true']")).ToContainTextAsync("Optimality proven: No (heuristic search)");
+        await Assertions.Expect(page.Locator("tr[data-attempt-number='1']")).ToHaveAttributeAsync("data-execution-evidence", "Executed");
+        Assert.True(port.StatusReadCount >= 2, $"Expected bounded reload after status/usage mismatch, observed {port.StatusReadCount} status read(s).");
+
+        tracker.AssertClean();
+    }
+
+    private static HostedWebInstance StartKestrelHost(
+        string? connectionString,
+        Action<IServiceCollection>? configureServices = null)
+    {
+        var factory = new RealKestrelFactory(connectionString, configureServices);
         var baseUrl = factory.StartAndGetBaseUrl();
         return new HostedWebInstance(factory, baseUrl);
     }
@@ -848,11 +961,13 @@ public sealed class JobViewsBrowserTests : IAsyncLifetime
     private sealed class RealKestrelFactory : WebApplicationFactory<Program>
     {
         private readonly string? _connectionString;
+        private readonly Action<IServiceCollection>? _configureServices;
         private IHost? _kestrelHost;
 
-        public RealKestrelFactory(string? connectionString)
+        public RealKestrelFactory(string? connectionString, Action<IServiceCollection>? configureServices = null)
         {
             _connectionString = connectionString;
+            _configureServices = configureServices;
         }
 
         public string StartAndGetBaseUrl()
@@ -893,6 +1008,8 @@ public sealed class JobViewsBrowserTests : IAsyncLifetime
                 {
                     services.Remove(worker);
                 }
+
+                _configureServices?.Invoke(services);
             });
         }
 
@@ -920,6 +1037,61 @@ public sealed class JobViewsBrowserTests : IAsyncLifetime
             }
 
             base.Dispose(disposing);
+        }
+    }
+
+    private sealed class StaleFirstReadJobQueryPort : IJobQueryPort
+    {
+        private readonly JobStatusSnapshot _staleStatus;
+        private readonly JobStatusSnapshot _finalStatus;
+        private readonly JobUsageAudit _finalUsage;
+        private readonly CommittedJobResultReadOutcome _finalOutcome;
+        private int _statusReadCount;
+
+        public StaleFirstReadJobQueryPort(
+            JobStatusSnapshot staleStatus,
+            JobStatusSnapshot finalStatus,
+            JobUsageAudit finalUsage,
+            CommittedJobResultReadOutcome finalOutcome)
+        {
+            _staleStatus = staleStatus;
+            _finalStatus = finalStatus;
+            _finalUsage = finalUsage;
+            _finalOutcome = finalOutcome;
+        }
+
+        public int StatusReadCount
+        {
+            get
+            {
+                return Volatile.Read(ref _statusReadCount);
+            }
+        }
+
+        public Task<JobIdempotencyLookupResult?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult<JobIdempotencyLookupResult?>(null);
+        }
+
+        public Task<JobStatusSnapshot?> GetStatusAsync(Guid jobId, CancellationToken cancellationToken = default)
+        {
+            var call = Interlocked.Increment(ref _statusReadCount);
+            return Task.FromResult<JobStatusSnapshot?>(call == 1 ? _staleStatus : _finalStatus);
+        }
+
+        public Task<JobListPage> ListJobsAsync(JobListQuery query, CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(new JobListPage([], null, false));
+        }
+
+        public Task<CommittedJobResultReadOutcome> GetCommittedResultAsync(Guid jobId, CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(_finalOutcome);
+        }
+
+        public Task<JobUsageAudit?> GetUsageAuditAsync(Guid jobId, CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult<JobUsageAudit?>(_finalUsage);
         }
     }
 
