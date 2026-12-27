@@ -509,6 +509,37 @@ public sealed class ReportEndpointsIntegrationTests
     }
 
     [Fact]
+    public async Task Render_timeout_expiring_before_renderer_returns_still_returns_504_report_render_timeout()
+    {
+        await using var db = await _fixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var seed = PersistedJobSeedBuilder.CreateSucceededJob(BaseTimeUtc);
+        await using (var setupDb = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await seed.SaveAsync(setupDb);
+        }
+
+        var renderer = new ReturnsValidPdfAfterCancellationRenderer();
+        await using var factory = CreateWebFactory(
+            db.ConnectionString,
+            configOverrides: new Dictionary<string, string?>
+            {
+                ["ReportRendering:RenderTimeout"] = "00:00:00.100"
+            },
+            configureServices: services =>
+            {
+                services.RemoveAll<ICutSheetPdfRenderer>();
+                services.AddSingleton<ICutSheetPdfRenderer>(renderer);
+            });
+        using var client = factory.CreateClient();
+
+        using var resp = await client.GetAsync($"/api/v1/jobs/{seed.Job.JobId:D}/report.pdf");
+        Assert.True(renderer.TokenSignaledBeforeReturn);
+        AssertProblemEnvelope(await ReadProblemAsync(resp), 504, ApiContractConstants.ErrorCodes.ReportRenderTimeout);
+    }
+
+    [Fact]
     public async Task Concurrency_saturation_returns_503_report_renderer_busy_and_recovers_when_slot_releases()
     {
         await using var db = await _fixture.CreateDatabaseAsync();
@@ -579,7 +610,9 @@ public sealed class ReportEndpointsIntegrationTests
     [Theory]
     [InlineData("ReportRendering:MaxConcurrentRenders", "0")]
     [InlineData("ReportRendering:AcquireWaitTimeout", "00:00:00")]
+    [InlineData("ReportRendering:AcquireWaitTimeout", "30.00:00:00")]
     [InlineData("ReportRendering:RenderTimeout", "-00:00:01")]
+    [InlineData("ReportRendering:RenderTimeout", "60.00:00:00")]
     [InlineData("ReportRendering:MaxPdfBytes", "0")]
     [InlineData("ReportRendering:UnknownKey", "123")]
     public void Invalid_report_rendering_configuration_fails_fast_at_host_startup(string key, string value)
@@ -766,6 +799,20 @@ public sealed class ReportEndpointsIntegrationTests
         public CutSheetPdfDocument Render(CutSheetReportModel report, CancellationToken cancellationToken = default)
         {
             Task.Delay(_delay, cancellationToken).GetAwaiter().GetResult();
+            return new CutSheetPdfDocument(
+                "%PDF-1.4\n%%EOF\n"u8.ToArray(),
+                CutSheetPdfDocument.BuildSuggestedFileName(report.JobId),
+                1);
+        }
+    }
+
+    private sealed class ReturnsValidPdfAfterCancellationRenderer : ICutSheetPdfRenderer
+    {
+        public bool TokenSignaledBeforeReturn { get; private set; }
+
+        public CutSheetPdfDocument Render(CutSheetReportModel report, CancellationToken cancellationToken = default)
+        {
+            TokenSignaledBeforeReturn = cancellationToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(5));
             return new CutSheetPdfDocument(
                 "%PDF-1.4\n%%EOF\n"u8.ToArray(),
                 CutSheetPdfDocument.BuildSuggestedFileName(report.JobId),

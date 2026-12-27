@@ -113,6 +113,7 @@ public static class ReportEndpoints
             try
             {
                 document = reportService.RenderReport(loaded.Report!, renderCts.Token);
+                renderCts.Token.ThrowIfCancellationRequested();
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {

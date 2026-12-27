@@ -25,6 +25,9 @@ internal sealed class ReportRenderingOptions
 /// <summary>Immutable validated snapshot of <see cref="ReportRenderingOptions"/> captured at host startup.</summary>
 internal sealed class ReportRenderingSettings
 {
+    public static readonly TimeSpan MaxAcquireWaitTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
+    public static readonly TimeSpan MaxRenderTimeout = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
     public ReportRenderingSettings(
         int maxConcurrentRenders,
         TimeSpan acquireWaitTimeout,
@@ -39,20 +42,20 @@ internal sealed class ReportRenderingSettings
                 "ReportRendering:MaxConcurrentRenders must be a positive integer.");
         }
 
-        if (acquireWaitTimeout <= TimeSpan.Zero)
+        if (acquireWaitTimeout <= TimeSpan.Zero || acquireWaitTimeout > MaxAcquireWaitTimeout)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(acquireWaitTimeout),
                 acquireWaitTimeout,
-                "ReportRendering:AcquireWaitTimeout must be greater than zero.");
+                $"ReportRendering:AcquireWaitTimeout must be greater than zero and at most {MaxAcquireWaitTimeout.TotalMilliseconds} ms.");
         }
 
-        if (renderTimeout <= TimeSpan.Zero)
+        if (renderTimeout <= TimeSpan.Zero || renderTimeout > MaxRenderTimeout)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(renderTimeout),
                 renderTimeout,
-                "ReportRendering:RenderTimeout must be greater than zero.");
+                $"ReportRendering:RenderTimeout must be greater than zero and at most {MaxRenderTimeout.TotalMilliseconds} ms.");
         }
 
         if (maxPdfBytes <= 0)
