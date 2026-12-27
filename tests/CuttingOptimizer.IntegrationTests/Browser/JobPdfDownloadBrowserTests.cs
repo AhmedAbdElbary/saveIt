@@ -543,6 +543,91 @@ public sealed class JobPdfDownloadBrowserTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Refresh_status_aborts_in_flight_pdf_download_and_allows_subsequent_download()
+    {
+        await using var db = await _pgFixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var seed = PersistedJobSeedBuilder.CreateSucceededJob(BaseTimeUtc);
+        await using (var setupDb = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            await seed.SaveAsync(setupDb);
+        }
+
+        await using var host = StartKestrelHost(db.ConnectionString);
+        await using var context = await _browser!.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 900 },
+            AcceptDownloads = true
+        });
+        var page = await context.NewPageAsync();
+        var tracker = AttachTracking(page, host.BaseUrl, allowReportFailures: false);
+        var downloadEvents = 0;
+        page.Download += (_, _) =>
+        {
+            Interlocked.Increment(ref downloadEvents);
+        };
+
+        await OpenJobDetailAsync(page, host.BaseUrl, seed.Job.JobId.ToString("D"));
+
+        // Wrap window.fetch so the first PDF download blocks until its AbortSignal fires; subsequent fetches use the real Kestrel server.
+        await page.EvaluateAsync("""
+            () => {
+                window.__pdfFetchCount = 0;
+                window.__firstPdfFetchStarted = false;
+                window.__firstPdfFetchAborted = false;
+                const originalFetch = window.fetch.bind(window);
+                window.fetch = (input, init) => {
+                    const url = typeof input === "string" ? input : input?.url ?? "";
+                    if (url.includes("/report.pdf")) {
+                        window.__pdfFetchCount += 1;
+                        if (window.__pdfFetchCount === 1) {
+                            window.__firstPdfFetchStarted = true;
+                            return new Promise((resolve, reject) => {
+                                const onAbort = () => {
+                                    window.__firstPdfFetchAborted = true;
+                                    reject(new DOMException("Aborted", "AbortError"));
+                                };
+                                if (init?.signal?.aborted) {
+                                    onAbort();
+                                    return;
+                                }
+
+                                init?.signal?.addEventListener("abort", onAbort, { once: true });
+                            });
+                        }
+                    }
+
+                    return originalFetch(input, init);
+                };
+            }
+            """);
+
+        await page.Locator("[data-pdf-download-button='true']").ClickAsync();
+        await page.WaitForFunctionAsync("() => window.__firstPdfFetchStarted === true");
+        await Assertions.Expect(page.Locator("[data-pdf-download='true']")).ToHaveAttributeAsync("data-downloading", "true");
+
+        // Refreshing status disposes the active JobPdfDownloadButton and must abort its in-flight fetch.
+        await page.Locator("[data-refresh-status='true']").ClickAsync();
+        await page.WaitForFunctionAsync("() => window.__firstPdfFetchAborted === true");
+        await Assertions.Expect(page.Locator("[data-pdf-download='true']")).ToHaveAttributeAsync("data-downloading", "false");
+        await Assertions.Expect(page.Locator("[data-pdf-download-button='true']")).ToBeEnabledAsync();
+        Assert.Equal(0, Volatile.Read(ref downloadEvents));
+
+        // Subsequent download on the replacement button succeeds against the real Kestrel endpoint.
+        var download = await page.RunAndWaitForDownloadAsync(async () =>
+        {
+            await page.Locator("[data-pdf-download-button='true']").ClickAsync();
+        });
+        Assert.Equal($"cut-sheet-{seed.Job.JobId:D}.pdf", download.SuggestedFilename);
+        AssertStartsWithPdfHeader(await ReadDownloadBytesAsync(download));
+        Assert.Equal(2, await page.EvaluateAsync<int>("() => window.__pdfFetchCount"));
+        Assert.Equal(1, Volatile.Read(ref downloadEvents));
+
+        tracker.AssertClean();
+    }
+
+    [Fact]
     public async Task Stalled_pdf_fetch_and_body_reads_time_out_cleanly_via_abort_controller()
     {
         await using var db = await _pgFixture.CreateDatabaseAsync();

@@ -56,6 +56,7 @@
     private readonly CancellationTokenSource _lifetimeCts = new();
     private IJSObjectReference? _module;
     private Guid _lastJobId;
+    private string? _activeRequestId;
     private bool _isDownloading;
     private bool _restoreFocusPending;
     private bool _disposed;
@@ -75,6 +76,8 @@
         }
 
         _disposed = true;
+        var activeRequestId = _activeRequestId;
+        _activeRequestId = null;
 
         try
         {
@@ -86,6 +89,29 @@
 
         if (_module is not null)
         {
+            if (!string.IsNullOrEmpty(activeRequestId))
+            {
+                try
+                {
+                    await _module.InvokeVoidAsync("abortJobReportPdf", CancellationToken.None, activeRequestId);
+                }
+                catch (JSDisconnectedException)
+                {
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                catch (InvalidOperationException)
+                {
+                }
+                catch (JSException)
+                {
+                }
+                catch (TaskCanceledException)
+                {
+                }
+            }
+
             try
             {
                 await _module.DisposeAsync();
@@ -166,16 +192,25 @@
         }
 
         var requestedJobId = JobId;
+        var requestId = Guid.NewGuid().ToString("N");
+        _activeRequestId = requestId;
         _isDownloading = true;
         _feedback = null;
 
         try
         {
             var module = await EnsureModuleAsync();
+            if (_disposed || JobId != requestedJobId)
+            {
+                return;
+            }
+
             var result = await module.InvokeAsync<PdfDownloadJsResult>(
                 "downloadJobReportPdf",
                 _lifetimeCts.Token,
-                requestedJobId.ToString("D"));
+                requestedJobId.ToString("D"),
+                null,
+                requestId);
 
             if (_disposed || JobId != requestedJobId)
             {
@@ -248,6 +283,11 @@
         }
         finally
         {
+            if (string.Equals(_activeRequestId, requestId, StringComparison.Ordinal))
+            {
+                _activeRequestId = null;
+            }
+
             _isDownloading = false;
             _restoreFocusPending = true;
             if (!_disposed)

@@ -1,6 +1,7 @@
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 30_000;
+const activeDownloads = new Map();
 
-export async function downloadJobReportPdf(jobId, timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS) {
+export async function downloadJobReportPdf(jobId, timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS, requestId = null) {
     if (typeof jobId !== "string" || jobId.trim().length === 0) {
         return {
             ok: false,
@@ -19,9 +20,18 @@ export async function downloadJobReportPdf(jobId, timeoutMs = DEFAULT_DOWNLOAD_T
         ? timeoutMs
         : DEFAULT_DOWNLOAD_TIMEOUT_MS;
     const abortController = new AbortController();
-    let timedOut = false;
+    const downloadState = {
+        controller: abortController,
+        timedOut: false,
+        cancelled: false
+    };
+    const trackedRequestId = typeof requestId === "string" && requestId.length > 0 ? requestId : null;
+    if (trackedRequestId !== null) {
+        activeDownloads.set(trackedRequestId, downloadState);
+    }
+
     const timeoutId = window.setTimeout(() => {
-        timedOut = true;
+        downloadState.timedOut = true;
         abortController.abort();
     }, effectiveTimeoutMs);
 
@@ -40,7 +50,11 @@ export async function downloadJobReportPdf(jobId, timeoutMs = DEFAULT_DOWNLOAD_T
                 }
             });
         } catch {
-            if (timedOut) {
+            if (downloadState.cancelled) {
+                return createCancelledFailure();
+            }
+
+            if (downloadState.timedOut) {
                 return createTimeoutFailure();
             }
 
@@ -55,8 +69,12 @@ export async function downloadJobReportPdf(jobId, timeoutMs = DEFAULT_DOWNLOAD_T
             };
         }
 
+        if (downloadState.cancelled) {
+            return createCancelledFailure();
+        }
+
         if (!response.ok) {
-            return await readProblemFailure(response, () => timedOut);
+            return await readProblemFailure(response, () => downloadState.timedOut, () => downloadState.cancelled);
         }
 
         const rawContentType = response.headers.get("content-type") ?? "";
@@ -76,7 +94,11 @@ export async function downloadJobReportPdf(jobId, timeoutMs = DEFAULT_DOWNLOAD_T
         try {
             blob = await response.blob();
         } catch {
-            if (timedOut) {
+            if (downloadState.cancelled) {
+                return createCancelledFailure();
+            }
+
+            if (downloadState.timedOut) {
                 return createTimeoutFailure();
             }
 
@@ -91,7 +113,11 @@ export async function downloadJobReportPdf(jobId, timeoutMs = DEFAULT_DOWNLOAD_T
             };
         }
 
-        if (timedOut) {
+        if (downloadState.cancelled) {
+            return createCancelledFailure();
+        }
+
+        if (downloadState.timedOut) {
             return createTimeoutFailure();
         }
 
@@ -118,8 +144,15 @@ export async function downloadJobReportPdf(jobId, timeoutMs = DEFAULT_DOWNLOAD_T
                 sizeBytes: 0
             };
         }
+
+        if (downloadState.cancelled) {
+            return createCancelledFailure();
+        }
     } finally {
         window.clearTimeout(timeoutId);
+        if (trackedRequestId !== null) {
+            activeDownloads.delete(trackedRequestId);
+        }
     }
 
     const fallbackFileName = `cut-sheet-${normalizedJobId}.pdf`;
@@ -154,6 +187,21 @@ export async function downloadJobReportPdf(jobId, timeoutMs = DEFAULT_DOWNLOAD_T
     };
 }
 
+export function abortJobReportPdf(requestId) {
+    if (typeof requestId !== "string" || requestId.length === 0) {
+        return;
+    }
+
+    const downloadState = activeDownloads.get(requestId);
+    if (!downloadState) {
+        return;
+    }
+
+    downloadState.cancelled = true;
+    activeDownloads.delete(requestId);
+    downloadState.controller.abort();
+}
+
 export function restoreFocusIfLost(elementId) {
     const active = document.activeElement;
     if (!active || active === document.body) {
@@ -173,7 +221,19 @@ function createTimeoutFailure() {
     };
 }
 
-async function readProblemFailure(response, isTimedOut) {
+function createCancelledFailure() {
+    return {
+        ok: false,
+        status: 0,
+        title: "Download cancelled",
+        detail: "The PDF cut sheet download was cancelled before completing. No file download was started.",
+        errorCode: "download_cancelled",
+        fileName: null,
+        sizeBytes: 0
+    };
+}
+
+async function readProblemFailure(response, isTimedOut, isCancelled) {
     const fallbackTitle = response.statusText && response.statusText.trim().length > 0
         ? response.statusText.trim()
         : "PDF download failed";
@@ -183,6 +243,10 @@ async function readProblemFailure(response, isTimedOut) {
     try {
         text = await response.text();
     } catch {
+        if (isCancelled()) {
+            return createCancelledFailure();
+        }
+
         if (isTimedOut()) {
             return createTimeoutFailure();
         }
@@ -196,6 +260,10 @@ async function readProblemFailure(response, isTimedOut) {
             fileName: null,
             sizeBytes: 0
         };
+    }
+
+    if (isCancelled()) {
+        return createCancelledFailure();
     }
 
     if (isTimedOut()) {
