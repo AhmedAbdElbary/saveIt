@@ -243,6 +243,7 @@ public sealed class JobSubmissionControlStateTests
         delayedState.BeginSubmit();
         delayedState.RecordSubmitAccepted(CreateSnapshot(delayedJobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime));
         Assert.True(delayedState.TryBeginPollDispatch());
+        delayedState.RecordPollSucceeded(CreateSnapshot(delayedJobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
 
         clock.Advance(TimeSpan.FromMinutes(5));
         Assert.False(delayedState.TryBeginPollDispatch());
@@ -417,6 +418,117 @@ public sealed class JobSubmissionControlStateTests
         Assert.True(state.BeginCancelRequest());
     }
 
+    [Fact]
+    public void Overlapping_automatic_and_manual_poll_dispatches_cannot_exceed_60_polls()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+        var jobId = Guid.NewGuid();
+
+        state.BeginSubmit();
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+
+        for (var i = 1; i <= 59; i++)
+        {
+            Assert.True(state.TryBeginPollDispatch());
+            Assert.True(state.IsPollInFlight);
+            Assert.False(state.TryBeginPollDispatch());
+            Assert.False(state.TriggerManualRefresh());
+            state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+            Assert.False(state.IsPollInFlight);
+        }
+
+        // Dispatch poll 60; overlapping manual/automatic dispatch must be rejected until it completes.
+        Assert.True(state.TryBeginPollDispatch());
+        Assert.True(state.IsPollInFlight);
+        Assert.False(state.TriggerManualRefresh());
+        Assert.False(state.TryBeginPollDispatch());
+
+        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        Assert.False(state.IsPollInFlight);
+        Assert.Equal(60, state.Current.PollCount);
+        Assert.Equal(PollingStatus.PausedByCap, state.Current.PollingStatus);
+        Assert.Equal(PollingStopReason.PollCountLimitReached, state.Current.PollingStopReason);
+        Assert.False(state.TryBeginPollDispatch());
+        Assert.False(state.TriggerManualRefresh());
+
+        // Transient and non-retryable completion paths also release the in-flight reservation.
+        using var releaseState = new JobSubmissionControlState(clock);
+        var releaseJobId = Guid.NewGuid();
+        releaseState.BeginSubmit();
+        releaseState.RecordSubmitAccepted(CreateSnapshot(releaseJobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        Assert.True(releaseState.TryBeginPollDispatch());
+        releaseState.RecordPollTransientFailure("503", 503);
+        Assert.False(releaseState.IsPollInFlight);
+        Assert.True(releaseState.TryBeginPollDispatch());
+        releaseState.RecordPollNonRetryableError(404, "Missing");
+        Assert.False(releaseState.IsPollInFlight);
+    }
+
+    [Fact]
+    public void Late_nonterminal_cancel_response_after_terminal_poll_does_not_overwrite_terminal_state()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+        var jobId = Guid.NewGuid();
+        var now = clock.GetUtcNow().UtcDateTime;
+
+        state.BeginSubmit();
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, now));
+        Assert.True(state.BeginCancelRequest());
+
+        // Terminal poll wins before the in-flight cancel HTTP response returns.
+        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Succeeded, now, JobTerminationReason.Completed));
+        Assert.Equal(CancellationControlState.CompletedWithOtherTerminalState, state.Current.CancellationState);
+        Assert.False(state.Current.HasPendingInterruption);
+
+        var lateCancelPending = CreateSnapshot(
+            jobId,
+            JobStatus.Running,
+            now,
+            pendingInterruption: new JobInterruption(JobInterruptionKind.Cancellation, now));
+        state.RecordCancelAccepted(lateCancelPending);
+        Assert.Equal(JobStatus.Succeeded, state.Current.CurrentJobStatus);
+        Assert.Equal(CancellationControlState.CompletedWithOtherTerminalState, state.Current.CancellationState);
+        Assert.False(state.Current.HasPendingInterruption);
+
+        var lateTimeoutPending = CreateSnapshot(
+            jobId,
+            JobStatus.Running,
+            now,
+            pendingInterruption: new JobInterruption(JobInterruptionKind.Timeout, now));
+        state.RecordCancelAccepted(lateTimeoutPending);
+        Assert.Equal(JobStatus.Succeeded, state.Current.CurrentJobStatus);
+        Assert.Equal(CancellationControlState.CompletedWithOtherTerminalState, state.Current.CancellationState);
+        Assert.False(state.Current.HasPendingInterruption);
+    }
+
+    [Fact]
+    public void Elapsed_polling_budget_uses_monotonic_timestamp_immune_to_utc_clock_jumps()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+        var jobId = Guid.NewGuid();
+
+        state.BeginSubmit();
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+
+        // Forward UTC jump alone (10 minutes) must not prematurely stop polling after only 10 real seconds.
+        clock.Advance(TimeSpan.FromSeconds(10));
+        clock.AdjustUtcOnly(TimeSpan.FromMinutes(10));
+        Assert.True(state.TryBeginPollDispatch());
+        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        Assert.Equal(PollingStatus.Active, state.Current.PollingStatus);
+
+        // Backward UTC jump after 5 real minutes must not extend the elapsed polling budget.
+        clock.Advance(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(10));
+        clock.AdjustUtcOnly(-TimeSpan.FromMinutes(1));
+        Assert.False(state.TryBeginPollDispatch());
+        Assert.Equal(PollingStatus.PausedByCap, state.Current.PollingStatus);
+        Assert.Equal(PollingStopReason.ElapsedTimeLimitReached, state.Current.PollingStopReason);
+        Assert.False(state.TriggerManualRefresh());
+    }
+
     private static JobStatusSnapshot CreateSnapshot(
         Guid jobId,
         JobStatus status,
@@ -443,10 +555,20 @@ public sealed class JobSubmissionControlStateTests
     private sealed class ManualTimeProvider : TimeProvider
     {
         private DateTimeOffset _utcNow;
+        private long _timestamp;
 
         public ManualTimeProvider(DateTimeOffset initialUtcNow)
         {
             _utcNow = initialUtcNow.ToUniversalTime();
+            _timestamp = 0;
+        }
+
+        public override long TimestampFrequency
+        {
+            get
+            {
+                return TimeSpan.TicksPerSecond;
+            }
         }
 
         public override DateTimeOffset GetUtcNow()
@@ -454,7 +576,18 @@ public sealed class JobSubmissionControlStateTests
             return _utcNow;
         }
 
+        public override long GetTimestamp()
+        {
+            return _timestamp;
+        }
+
         public void Advance(TimeSpan delta)
+        {
+            _utcNow = _utcNow.Add(delta);
+            _timestamp += delta.Ticks;
+        }
+
+        public void AdjustUtcOnly(TimeSpan delta)
         {
             _utcNow = _utcNow.Add(delta);
         }

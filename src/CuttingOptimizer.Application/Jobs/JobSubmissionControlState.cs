@@ -127,10 +127,11 @@ public sealed class JobSubmissionControlState : IDisposable
 
     private PollingStatus _pollingStatus = PollingStatus.Idle;
     private PollingStopReason _pollingStopReason = PollingStopReason.None;
-    private DateTimeOffset? _pollingStartedAt;
+    private long? _pollingStartTimestamp;
     private int _pollCount;
     private int _consecutiveTransientFailures;
     private TimeSpan? _nextPollDelay;
+    private bool _isPollInFlight;
     private bool _isManualRefreshPending;
     private int? _lastPollStatusCode;
 
@@ -159,6 +160,15 @@ public sealed class JobSubmissionControlState : IDisposable
         get
         {
             return _current;
+        }
+    }
+
+    /// <summary>Whether a poll request has been reserved/dispatched and has not yet completed.</summary>
+    public bool IsPollInFlight
+    {
+        get
+        {
+            return _isPollInFlight;
         }
     }
 
@@ -223,13 +233,14 @@ public sealed class JobSubmissionControlState : IDisposable
         _pollCount = 0;
         _consecutiveTransientFailures = 0;
         _lastPollStatusCode = null;
+        _isPollInFlight = false;
         _isManualRefreshPending = false;
 
         if (IsTerminalStatus(snapshot.Status))
         {
             _pollingStatus = PollingStatus.Stopped;
             _pollingStopReason = PollingStopReason.TerminalState;
-            _pollingStartedAt = null;
+            _pollingStartTimestamp = null;
             _nextPollDelay = null;
             _cancellationState = MapTerminalCancellationState(snapshot.Status);
         }
@@ -237,7 +248,7 @@ public sealed class JobSubmissionControlState : IDisposable
         {
             _pollingStatus = PollingStatus.Active;
             _pollingStopReason = PollingStopReason.None;
-            _pollingStartedAt = _timeProvider.GetUtcNow();
+            _pollingStartTimestamp = _timeProvider.GetTimestamp();
             _nextPollDelay = JobPollingPolicy.GetDelay(0);
             _cancellationState = IsCancellationInterruption(snapshot.PendingInterruption)
                 ? CancellationControlState.PendingCancellation
@@ -360,6 +371,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _consecutiveTransientFailures = 0;
         _lastPollStatusCode = 200;
         _lastErrorMessage = null;
+        _isPollInFlight = false;
         _isManualRefreshPending = false;
 
         ApplyJobSnapshot(snapshot);
@@ -387,6 +399,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _consecutiveTransientFailures++;
         _lastPollStatusCode = statusCode;
         _lastErrorMessage = errorMessage;
+        _isPollInFlight = false;
         _isManualRefreshPending = false;
 
         EvaluatePollingCaps();
@@ -412,6 +425,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _pollCount++;
         _lastPollStatusCode = statusCode;
         _lastErrorMessage = errorMessage;
+        _isPollInFlight = false;
         _isManualRefreshPending = false;
         _pollingStatus = PollingStatus.Stopped;
         _pollingStopReason = PollingStopReason.NonRetryableClientError;
@@ -427,7 +441,7 @@ public sealed class JobSubmissionControlState : IDisposable
     /// </summary>
     public bool TriggerManualRefresh()
     {
-        if (_disposed || _pollingStatus == PollingStatus.Stopped || !_activeJobId.HasValue)
+        if (_disposed || _pollingStatus == PollingStatus.Stopped || !_activeJobId.HasValue || _isPollInFlight)
         {
             return false;
         }
@@ -468,7 +482,7 @@ public sealed class JobSubmissionControlState : IDisposable
     /// </summary>
     public bool TryBeginPollDispatch()
     {
-        if (_disposed || _pollingStatus != PollingStatus.Active || !_activeJobId.HasValue)
+        if (_disposed || _pollingStatus != PollingStatus.Active || !_activeJobId.HasValue || _isPollInFlight)
         {
             return false;
         }
@@ -501,6 +515,9 @@ public sealed class JobSubmissionControlState : IDisposable
             return false;
         }
 
+        _isPollInFlight = true;
+        _isManualRefreshPending = false;
+        Commit();
         return true;
     }
 
@@ -540,6 +557,11 @@ public sealed class JobSubmissionControlState : IDisposable
             return _current;
         }
 
+        if (_currentJobStatus.HasValue && IsTerminalStatus(_currentJobStatus.Value))
+        {
+            return _current;
+        }
+
         if (snapshot is not null)
         {
             EnsureMatchingActiveJob(snapshot.JobId);
@@ -548,6 +570,7 @@ public sealed class JobSubmissionControlState : IDisposable
             {
                 _pollingStatus = PollingStatus.Stopped;
                 _pollingStopReason = PollingStopReason.TerminalState;
+                _isPollInFlight = false;
                 _nextPollDelay = null;
                 return Commit();
             }
@@ -561,11 +584,6 @@ public sealed class JobSubmissionControlState : IDisposable
                 _lastCancelErrorMessage = null;
                 return Commit();
             }
-        }
-
-        if (_currentJobStatus.HasValue && IsTerminalStatus(_currentJobStatus.Value))
-        {
-            return Commit();
         }
 
         _hasPendingInterruption = true;
@@ -587,6 +605,11 @@ public sealed class JobSubmissionControlState : IDisposable
             return _current;
         }
 
+        if (_currentJobStatus.HasValue && IsTerminalStatus(_currentJobStatus.Value))
+        {
+            return _current;
+        }
+
         if (authoritativeSnapshot is not null)
         {
             EnsureMatchingActiveJob(authoritativeSnapshot.JobId);
@@ -595,14 +618,10 @@ public sealed class JobSubmissionControlState : IDisposable
             {
                 _pollingStatus = PollingStatus.Stopped;
                 _pollingStopReason = PollingStopReason.TerminalState;
+                _isPollInFlight = false;
                 _nextPollDelay = null;
                 return Commit();
             }
-        }
-
-        if (_currentJobStatus.HasValue && IsTerminalStatus(_currentJobStatus.Value))
-        {
-            return Commit();
         }
 
         _lastCancelErrorMessage = errorMessage;
@@ -623,6 +642,7 @@ public sealed class JobSubmissionControlState : IDisposable
         }
 
         _disposed = true;
+        _isPollInFlight = false;
         _isManualRefreshPending = false;
         _nextPollDelay = null;
         if (_pollingStatus != PollingStatus.Stopped)
@@ -721,10 +741,11 @@ public sealed class JobSubmissionControlState : IDisposable
         _hasPendingInterruption = false;
         _pollingStatus = PollingStatus.Idle;
         _pollingStopReason = PollingStopReason.None;
-        _pollingStartedAt = null;
+        _pollingStartTimestamp = null;
         _pollCount = 0;
         _consecutiveTransientFailures = 0;
         _nextPollDelay = null;
+        _isPollInFlight = false;
         _isManualRefreshPending = false;
         _lastPollStatusCode = null;
         _cancellationState = CancellationControlState.Idle;
@@ -745,12 +766,12 @@ public sealed class JobSubmissionControlState : IDisposable
 
     private TimeSpan GetPollingElapsed()
     {
-        if (!_pollingStartedAt.HasValue)
+        if (!_pollingStartTimestamp.HasValue)
         {
             return TimeSpan.Zero;
         }
 
-        var elapsed = _timeProvider.GetUtcNow() - _pollingStartedAt.Value;
+        var elapsed = _timeProvider.GetElapsedTime(_pollingStartTimestamp.Value);
         return elapsed < TimeSpan.Zero ? TimeSpan.Zero : elapsed;
     }
 
