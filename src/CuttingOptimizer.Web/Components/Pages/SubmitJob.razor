@@ -84,6 +84,8 @@
     private JobSubmissionControlState? _controlState;
     private TimeProvider _timeProvider = TimeProvider.System;
     private IReadOnlyList<ApiFieldError>? _lastValidationErrors;
+    private SubmitJobRequest? _lockedSubmitRequest;
+    private string? _lockedIdempotencyKey;
     private CancellationTokenSource? _pollLoopCts;
     private Task? _pollLoopTask;
     private bool _hasPendingTimeout;
@@ -116,6 +118,9 @@
         }
 
         await StopPollLoopAsync();
+
+        _lockedSubmitRequest = null;
+        _lockedIdempotencyKey = null;
 
         if (_controlState is not null)
         {
@@ -209,6 +214,7 @@
             return;
         }
 
+        var previousPhase = _controlState.Current.SubmissionPhase;
         _showAllErrors = true;
         _isSubmitting = true;
         _lastValidationErrors = null;
@@ -217,15 +223,45 @@
         try
         {
             var idempotencyKey = _controlState.BeginSubmit(out submitToken);
-            var settingsSnapshot = _settingsDraft.Current;
-            _demandDraft.SetSettingsDraft(settingsSnapshot.ValidatedDraft);
-            var demandSnapshot = _demandDraft.Current;
+            JobControlSubmitResult result;
 
-            var result = await JobControlService.SubmitAsync(
-                demandSnapshot,
-                settingsSnapshot,
-                idempotencyKey,
-                _lifetimeCts.Token);
+            if (previousPhase == SubmissionPhase.SubmissionOutcomeUncertain
+                && _lockedSubmitRequest is not null
+                && string.Equals(_lockedIdempotencyKey, idempotencyKey, StringComparison.Ordinal))
+            {
+                // Replay the immutable payload captured on the initial attempt so queued browser events
+                // that mutated SettingsForm before fieldset disabling rendered can never cause a 409 conflict.
+                result = await JobControlService.SubmitAsync(
+                    _lockedSubmitRequest,
+                    idempotencyKey,
+                    _lifetimeCts.Token);
+            }
+            else
+            {
+                var settingsSnapshot = _settingsDraft.Current;
+                _demandDraft.SetSettingsDraft(settingsSnapshot.ValidatedDraft);
+                var demandSnapshot = _demandDraft.Current;
+                var capturedRequest = JobControlService.TryBuildSubmitRequest(demandSnapshot, settingsSnapshot);
+                if (capturedRequest is not null)
+                {
+                    _lockedSubmitRequest = capturedRequest;
+                    _lockedIdempotencyKey = idempotencyKey;
+                    result = await JobControlService.SubmitAsync(
+                        capturedRequest,
+                        idempotencyKey,
+                        _lifetimeCts.Token);
+                }
+                else
+                {
+                    _lockedSubmitRequest = null;
+                    _lockedIdempotencyKey = null;
+                    result = await JobControlService.SubmitAsync(
+                        demandSnapshot,
+                        settingsSnapshot,
+                        idempotencyKey,
+                        _lifetimeCts.Token);
+                }
+            }
 
             if (_disposed || submitToken != _controlState.CurrentSubmitAttemptToken)
             {
@@ -249,6 +285,8 @@
                     break;
 
                 case JobControlSubmitKind.ValidationRejected:
+                    _lockedSubmitRequest = null;
+                    _lockedIdempotencyKey = null;
                     _lastValidationErrors = result.Problem?.Errors;
                     _controlState.RecordSubmitValidationRejected(submitToken, result.ErrorMessage);
                     break;
@@ -293,6 +331,8 @@
             // Reset state before awaiting poll shutdown so overlapping clicks cannot re-enter in the old phase.
             ClearObservedInterruption();
             _lastValidationErrors = null;
+            _lockedSubmitRequest = null;
+            _lockedIdempotencyKey = null;
             _isRefreshing = false;
             _isCancelling = false;
             _inFlightCancelGeneration = 0;
@@ -323,6 +363,8 @@
             // Reset state before awaiting poll shutdown so overlapping clicks cannot throw InvalidOperationException.
             ClearObservedInterruption();
             _lastValidationErrors = null;
+            _lockedSubmitRequest = null;
+            _lockedIdempotencyKey = null;
             _showAllErrors = false;
             _isRefreshing = false;
             _isCancelling = false;

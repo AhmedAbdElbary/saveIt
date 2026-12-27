@@ -255,6 +255,81 @@ public sealed class SubmitJobBrowserTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Queued_settings_event_during_uncertain_submit_does_not_cause_409_on_retry_same_key()
+    {
+        await using var db = await _pgFixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var faultState = new SubmitFaultState
+        {
+            Mode = SubmitFaultMode.PersistWaitAndThrowOnce
+        };
+
+        await using var host = StartKestrelHost(
+            db.ConnectionString,
+            enableWorker: false,
+            configureServices: services =>
+            {
+                DecorateJobSubmissionPort(services, inner =>
+                {
+                    return new FaultInjectingJobSubmissionPort(inner, faultState);
+                });
+            });
+
+        await using var context = await _browser!.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 900 }
+        });
+        var page = await context.NewPageAsync();
+        var tracker = AttachTracking(page, host.BaseUrl);
+
+        await OpenSubmitJobPageAsync(page, host.BaseUrl);
+        await FillMinimalValidFormAsync(page);
+
+        // Start submission; server persists the original job (1000 mm stock) and pauses before throwing 503.
+        await page.Locator("[data-submit-job='true']").ClickAsync();
+        await faultState.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Simulate a queued browser input event mutating settings BEFORE the disabled fieldset lands.
+        await page.EvaluateAsync("""
+            () => {
+                const input = document.getElementById('settings-stock-length');
+                if (input) {
+                    input.disabled = false;
+                    input.value = '2000';
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+            }
+            """);
+
+        // Give Blazor Server a brief beat to process the queued settings event, then drop the response (503).
+        await Task.Delay(250);
+        faultState.Release.TrySetResult();
+
+        var panel = page.Locator("[data-job-control-panel='true']");
+        await Assertions.Expect(page.Locator("[data-submit-uncertain='true']")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 10_000 });
+        await Assertions.Expect(panel).ToHaveAttributeAsync("data-submission-phase", "SubmissionOutcomeUncertain");
+        var originalKey = await panel.GetAttributeAsync("data-idempotency-key");
+        Assert.False(string.IsNullOrWhiteSpace(originalKey));
+
+        // Retry same key MUST replay the original immutable payload (1000 mm) and recover as 202 replay, NOT 409 conflict.
+        await page.Locator("[data-retry-same-key='true']").ClickAsync();
+        await Assertions.Expect(page.Locator("[data-submit-accepted='true']")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 10_000 });
+        await Assertions.Expect(panel).ToHaveAttributeAsync("data-idempotency-key", originalKey!);
+        await Assertions.Expect(panel).ToHaveAttributeAsync("data-is-replay", "true");
+        await Assertions.Expect(page.Locator("[data-replay-notice='true']")).ToBeVisibleAsync();
+
+        await using (var checkDb = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            var jobs = await checkDb.Jobs.ToListAsync();
+            Assert.Single(jobs);
+            Assert.Equal(originalKey, jobs[0].IdempotencyKey);
+        }
+
+        tracker.AssertClean();
+    }
+
+    [Fact]
     public async Task Idempotency_conflict_409_locks_inputs_and_requires_new_submission_to_rotate_key()
     {
         await using var db = await _pgFixture.CreateDatabaseAsync();
@@ -690,12 +765,17 @@ public sealed class SubmitJobBrowserTests : IAsyncLifetime
         None,
         ThrowBeforePersistOnce,
         PersistThenThrowOnce,
+        PersistWaitAndThrowOnce,
         SeedConflictingPayloadOnce
     }
 
     private sealed class SubmitFaultState
     {
         public SubmitFaultMode Mode { get; set; }
+
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private sealed class FaultInjectingJobSubmissionPort : IJobSubmissionPort
@@ -723,6 +803,14 @@ public sealed class SubmitJobBrowserTests : IAsyncLifetime
             {
                 _ = await _inner.AcceptAsync(command, cancellationToken).ConfigureAwait(false);
                 throw new PersistenceUnavailableException("Simulated 503 response drop after durable write.");
+            }
+
+            if (mode == SubmitFaultMode.PersistWaitAndThrowOnce)
+            {
+                _ = await _inner.AcceptAsync(command, cancellationToken).ConfigureAwait(false);
+                _state.Entered.TrySetResult();
+                await _state.Release.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                throw new PersistenceUnavailableException("Simulated delayed 503 response drop after durable write.");
             }
 
             if (mode == SubmitFaultMode.SeedConflictingPayloadOnce)

@@ -71,6 +71,26 @@ public sealed class JobControlService
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
     }
 
+    public static SubmitJobRequest? TryBuildSubmitRequest(
+        ManualDemandSnapshot demandSnapshot,
+        SettingsDraftSnapshot settingsSnapshot)
+    {
+        ArgumentNullException.ThrowIfNull(demandSnapshot);
+        ArgumentNullException.ThrowIfNull(settingsSnapshot);
+
+        if (!settingsSnapshot.IsValid || settingsSnapshot.ValidatedDraft is null)
+        {
+            return null;
+        }
+
+        if (!demandSnapshot.IsValid || demandSnapshot.Problem is null)
+        {
+            return null;
+        }
+
+        return BuildSubmitJobRequest(settingsSnapshot.ValidatedDraft, demandSnapshot.Problem);
+    }
+
     public async Task<JobControlSubmitResult> SubmitAsync(
         ManualDemandSnapshot demandSnapshot,
         SettingsDraftSnapshot settingsSnapshot,
@@ -96,17 +116,37 @@ public sealed class JobControlService
                 keyMessage);
         }
 
-        if (!settingsSnapshot.IsValid || settingsSnapshot.ValidatedDraft is null)
+        var submitRequest = TryBuildSubmitRequest(demandSnapshot, settingsSnapshot);
+        if (submitRequest is null)
         {
             return CreateDraftValidationRejected(settingsSnapshot, demandSnapshot);
         }
 
-        if (!demandSnapshot.IsValid || demandSnapshot.Problem is null)
-        {
-            return CreateDraftValidationRejected(settingsSnapshot, demandSnapshot);
-        }
+        return await SubmitAsync(submitRequest, idempotencyKey, cancellationToken).ConfigureAwait(false);
+    }
 
-        var submitRequest = BuildSubmitJobRequest(settingsSnapshot.ValidatedDraft, demandSnapshot.Problem);
+    public async Task<JobControlSubmitResult> SubmitAsync(
+        SubmitJobRequest submitRequest,
+        string idempotencyKey,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(submitRequest);
+
+        if (IdempotencyKeyRules.Validate(idempotencyKey, out var keyMessage) != IdempotencyKeyValidationStatus.Valid)
+        {
+            var keyProblem = ApiProblemDetailsMapper.Create(
+                StatusCodes.Status400BadRequest,
+                ApiContractConstants.ErrorCodes.InvalidIdempotencyKey,
+                "Invalid Idempotency-Key",
+                keyMessage,
+                [new ApiFieldError(ApiContractConstants.IdempotencyKeyHeaderName, ApiContractConstants.FieldErrorCodes.InvalidFormat, keyMessage)]);
+            return new JobControlSubmitResult(
+                JobControlSubmitKind.ValidationRejected,
+                StatusCodes.Status400BadRequest,
+                null,
+                keyProblem,
+                keyMessage);
+        }
 
         // Extract ceiling-independent replay identity before checking current ServerLimits (D1 Option B).
         var identity = JobRequestMapper.TryExtractSubmissionIdentity(submitRequest, idempotencyKey);
@@ -420,7 +460,7 @@ public sealed class JobControlService
             Material: problem.Material,
             Profile: problem.Profile,
             Settings: settingsRequest,
-            Demand: demandRows);
+            Demand: Array.AsReadOnly(demandRows));
     }
 
     private static string FormatLengthInUnit(Length length, LengthUnit unit)
