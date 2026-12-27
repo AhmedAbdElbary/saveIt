@@ -220,12 +220,10 @@ public sealed class CapacityAndStoppingBudgetTests
         Assert.Equal(SolverTerminationReason.WorkBudgetExhausted, exhaustedWithPlan.SolverTerminationReason);
         Assert.True(exhaustedWithPlan.EvaluationsUsed <= exhaustedWithPlan.WorkBudget);
         Assert.False(exhaustedWithPlan.OptimalityProven);
-        if (exhaustedWithPlan.HasSelectedPlan)
-        {
-            Assert.Equal(SolverTerminationReason.WorkBudgetExhausted, exhaustedWithPlan.SelectedPlan!.SolverTerminationReason);
-            AssertMaterialBalance(exhaustedWithPlan.SelectedPlan);
-            AssertAllDemandFulfilled(problem, exhaustedWithPlan.SelectedPlan);
-        }
+        Assert.True(exhaustedWithPlan.HasSelectedPlan);
+        Assert.Equal(SolverTerminationReason.WorkBudgetExhausted, exhaustedWithPlan.SelectedPlan!.SolverTerminationReason);
+        AssertMaterialBalance(exhaustedWithPlan.SelectedPlan);
+        AssertAllDemandFulfilled(problem, exhaustedWithPlan.SelectedPlan);
 
         // Trigger timeout after enough calls so a validated incumbent exists.
         var timeoutClock = new StepAdvancingTimeProvider(BaseUtc, TimeSpan.FromSeconds(10), advanceAfterCall: 60);
@@ -463,19 +461,25 @@ public sealed class CapacityAndStoppingBudgetTests
 
     private static void AssertAllDemandFulfilled(CuttingProblem problem, CuttingPlan plan)
     {
-        var expectedCount = 0L;
-        for (var i = 0; i < problem.Pieces.Count; i++)
+        var expected = new HashSet<(string LineId, long InstanceIndex, long LengthInternalUnits)>();
+        foreach (var row in problem.Pieces)
         {
-            expectedCount += problem.Pieces[i].Quantity;
+            for (long i = 0; i < row.Quantity; i++)
+            {
+                Assert.True(expected.Add((row.LineId!, i, row.Length.InternalValue)));
+            }
         }
 
-        var placedCount = 0L;
-        for (var i = 0; i < plan.Bars.Count; i++)
+        var actual = new HashSet<(string LineId, long InstanceIndex, long LengthInternalUnits)>();
+        foreach (var bar in plan.Bars)
         {
-            placedCount += plan.Bars[i].Placements.Count;
+            foreach (var placement in bar.Placements)
+            {
+                Assert.True(actual.Add((placement.LineId, placement.InstanceIndex, placement.Length.InternalValue)));
+            }
         }
 
-        Assert.Equal(expectedCount, placedCount);
+        Assert.Equal(expected, actual);
     }
 
     private sealed class StepAdvancingTimeProvider : TimeProvider

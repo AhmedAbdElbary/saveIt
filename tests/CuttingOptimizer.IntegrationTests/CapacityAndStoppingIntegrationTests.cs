@@ -123,7 +123,7 @@ public sealed class CapacityAndStoppingIntegrationTests
         await using var factory = CreateWebFactory(db.ConnectionString, enableWorker: false, limitsOverrides: overrides);
         using var client = factory.CreateClient();
 
-        // Exact rows=5, pieces=10, eval=250, time=3s accepted.
+        // Exact rows=5, pieces=10 (within 12-piece ceiling), eval=250, time=3s accepted.
         var okJson = CapacityWorkloadFixtures.BuildJobSubmitJson(
             rowCount: 5,
             quantityPerRow: 2,
@@ -134,7 +134,14 @@ public sealed class CapacityAndStoppingIntegrationTests
             Assert.Equal(HttpStatusCode.Accepted, okResp.StatusCode);
         }
 
-        // rows=6 rejected.
+        // Exact pieces=12 (rows=4 <= 5) accepted.
+        var exactPiecesJson = CapacityWorkloadFixtures.BuildJobSubmitJson(rowCount: 4, quantityPerRow: 3);
+        using (var exactPiecesResp = await client.SendAsync(CreatePostJson("/api/v1/jobs", exactPiecesJson, "cap-override-pieces-exact")))
+        {
+            Assert.Equal(HttpStatusCode.Accepted, exactPiecesResp.StatusCode);
+        }
+
+        // rows=6 rejected (pieces=6 <= 12).
         var tooManyRows = CapacityWorkloadFixtures.BuildJobSubmitJson(rowCount: 6, quantityPerRow: 1);
         using (var rResp = await client.SendAsync(CreatePostJson("/api/v1/jobs", tooManyRows, "cap-override-rows")))
         {
@@ -142,8 +149,8 @@ public sealed class CapacityAndStoppingIntegrationTests
             Assert.Equal(ApiContractConstants.ErrorCodes.ValidationFailed, (await ReadProblemAsync(rResp)).ErrorCode);
         }
 
-        // pieces=15 > 12 rejected.
-        var tooManyPieces = CapacityWorkloadFixtures.BuildJobSubmitJson(rowCount: 5, quantityPerRow: 3);
+        // pieces=13 > 12 rejected while staying within the 5-row ceiling (rows=1 <= 5).
+        var tooManyPieces = CapacityWorkloadFixtures.BuildJobSubmitJson(rowCount: 1, quantityPerRow: 13);
         using (var pResp = await client.SendAsync(CreatePostJson("/api/v1/jobs", tooManyPieces, "cap-override-pieces")))
         {
             Assert.Equal(HttpStatusCode.BadRequest, pResp.StatusCode);
@@ -484,8 +491,31 @@ public sealed class CapacityAndStoppingIntegrationTests
         var gc1 = GC.CollectionCount(1) - gc1Before;
         var gc2 = GC.CollectionCount(2) - gc2Before;
 
-        Assert.False(terminal.Status == JobStatus.Queued);
+        Assert.True(terminal.Status is JobStatus.Succeeded or JobStatus.TimedOut or JobStatus.Failed);
         Assert.True(terminal.IsUsageEligible);
+        if (terminal.Status == JobStatus.Succeeded)
+        {
+            Assert.True(terminal.HasRetainedPlan);
+            Assert.True(terminal.CommittedTerminationReason is JobTerminationReason.Completed or JobTerminationReason.WorkBudgetExhausted);
+        }
+        else if (terminal.Status == JobStatus.TimedOut)
+        {
+            Assert.Equal(JobTerminationReason.TimedOut, terminal.CommittedTerminationReason);
+        }
+        else
+        {
+            Assert.False(terminal.HasRetainedPlan);
+            Assert.Equal(JobTerminationReason.Failed, terminal.CommittedTerminationReason);
+        }
+
+        if (terminal.HasRetainedPlan)
+        {
+            using var resultResp = await client.GetAsync($"/api/v1/jobs/{submitted.JobId:D}/result");
+            Assert.Equal(HttpStatusCode.OK, resultResp.StatusCode);
+            var jobResult = await ReadJsonAsync<JobResultResponse>(resultResp);
+            Assert.False(jobResult.OptimalityProven);
+            AssertResultMatchesDemandAndMaterialBalance(jobResult, expectedRowCount: 1_000, expectedQtyPerRow: 10, expectedPieceInternalUnits: 250L * 1_600L);
+        }
 
         _output.WriteLine(
             $"CAPACITY_INT_JOB_1000X10 | payloadBytes={payloadBytes} | submitMs={swSubmit.ElapsedMilliseconds} | " +
@@ -740,6 +770,41 @@ public sealed class CapacityAndStoppingIntegrationTests
         throw new TimeoutException($"Job {jobId:D} did not reach status {expectedStatus} within {WaitTimeout}.");
     }
 
+    private static void AssertResultMatchesDemandAndMaterialBalance(
+        JobResultResponse result,
+        int expectedRowCount,
+        int expectedQtyPerRow,
+        long expectedPieceInternalUnits)
+    {
+        var expected = new HashSet<(string LineId, long InstanceIndex, long LengthInternalUnits)>(capacity: expectedRowCount * expectedQtyPerRow);
+        for (var r = 0; r < expectedRowCount; r++)
+        {
+            var lineId = $"R{r:D4}";
+            for (long i = 0; i < expectedQtyPerRow; i++)
+            {
+                Assert.True(expected.Add((lineId, i, expectedPieceInternalUnits)));
+            }
+        }
+
+        var actual = new HashSet<(string LineId, long InstanceIndex, long LengthInternalUnits)>(capacity: expected.Count);
+        foreach (var bar in result.Bars)
+        {
+            var accounted = bar.StartTrim.InternalUnits
+                + bar.EndTrim.InternalUnits
+                + bar.PiecesLength.InternalUnits
+                + bar.AccountedKerf.InternalUnits
+                + bar.RemainingLength.InternalUnits;
+            Assert.Equal(bar.StockLength.InternalUnits, accounted);
+
+            foreach (var placement in bar.Placements)
+            {
+                Assert.True(actual.Add((placement.LineId, placement.InstanceIndex, placement.Length.InternalUnits)));
+            }
+        }
+
+        Assert.Equal(expected, actual);
+    }
+
     private static async Task<JobStatusSnapshot> WaitForAnyTerminalStatusAsync(
         PostgresTestDatabase db,
         Guid jobId,
@@ -924,7 +989,7 @@ public sealed class CapacityAndStoppingIntegrationTests
         public CutSheetPdfDocument Render(CutSheetReportModel report, CancellationToken cancellationToken = default)
         {
             _entered.TrySetResult();
-            _release.Task.GetAwaiter().GetResult();
+            _release.Task.WaitAsync(cancellationToken).GetAwaiter().GetResult();
             var bytes = Encoding.ASCII.GetBytes("%PDF-1.4\n%%EOF\n");
             return new CutSheetPdfDocument(bytes, CutSheetPdfDocument.BuildSuggestedFileName(report.JobId), 1);
         }

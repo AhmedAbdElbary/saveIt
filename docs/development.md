@@ -503,17 +503,20 @@ and `CuttingOptimizer.Web`, supply the local connection string through user
 secrets or an environment variable rather than committed configuration files:
 
 ```powershell
-dotnet user-secrets --project src\CuttingOptimizer.Web\CuttingOptimizer.Web.csproj set "ConnectionStrings:DefaultConnection" "Host=127.0.0.1;Port=5432;Database=cutting_optimizer_dev;Username=saveit_dev;Password=<local-dev-password>"
+dotnet user-secrets --project src\CuttingOptimizer.Web\CuttingOptimizer.Web.csproj set "ConnectionStrings:CuttingOptimizer" "Host=127.0.0.1;Port=5432;Database=cutting_optimizer_dev;Username=saveit_dev;Password=<local-dev-password>"
 ```
 
 Or via environment variable in the shell session:
 
 ```powershell
-$env:ConnectionStrings__DefaultConnection = "Host=127.0.0.1;Port=5432;Database=cutting_optimizer_dev;Username=saveit_dev;Password=<local-dev-password>"
+$env:ConnectionStrings__CuttingOptimizer = "Host=127.0.0.1;Port=5432;Database=cutting_optimizer_dev;Username=saveit_dev;Password=<local-dev-password>"
 ```
 
-In `P1-11 / #13`, `CuttingOptimizer.Web` and `CuttingOptimizer.Persistence` do
+In `P1-11 / #13`, `CuttingOptimizer.Web` and `CuttingOptimizer.Persistence` did
 not yet consume a database connection string or register EF Core `DbContext`.
+For restricted single-host Docker Compose deployment, secrets, explicit
+migrations, health probes, backup/restore, and recovery, see the
+[deployment and recovery runbook](deployment-and-recovery.md).
 
 ### P1-11 verification (2026-12-22, Windows, SDK 10.0.403, Docker Desktop 4.99.0)
 
