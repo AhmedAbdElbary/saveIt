@@ -132,6 +132,8 @@ public sealed class JobSubmissionControlState : IDisposable
     private int _pollCount;
     private int _consecutiveTransientFailures;
     private TimeSpan? _nextPollDelay;
+    private long _nextPollToken;
+    private long _activePollToken;
     private bool _isPollInFlight;
     private bool _isManualRefreshPending;
     private int? _lastPollStatusCode;
@@ -277,6 +279,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _pollCount = 0;
         _consecutiveTransientFailures = 0;
         _lastPollStatusCode = null;
+        _activePollToken = 0;
         _isPollInFlight = false;
         _isManualRefreshPending = false;
 
@@ -430,16 +433,17 @@ public sealed class JobSubmissionControlState : IDisposable
     }
 
     /// <summary>
-    /// Records a successful poll response for <paramref name="trackingGeneration"/> and updates terminal
-    /// state, cancellation precedence, or next backoff delay. Obsolete generations are ignored.
+    /// Records a successful poll response for <paramref name="pollToken"/> and updates terminal
+    /// state, cancellation precedence, or next backoff delay. Obsolete poll tokens are ignored.
     /// </summary>
-    public JobSubmissionControlSnapshot RecordPollSucceeded(JobStatusSnapshot snapshot, long trackingGeneration)
+    public JobSubmissionControlSnapshot RecordPollSucceeded(JobStatusSnapshot snapshot, long pollToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         if (_disposed
-            || trackingGeneration != _trackingGeneration
             || _pollingStatus == PollingStatus.Stopped
-            || !_activeJobId.HasValue)
+            || !_activeJobId.HasValue
+            || pollToken <= 0
+            || pollToken != _activePollToken)
         {
             return _current;
         }
@@ -450,6 +454,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _consecutiveTransientFailures = 0;
         _lastPollStatusCode = 200;
         _lastErrorMessage = null;
+        _activePollToken = 0;
         _isPollInFlight = false;
         _isManualRefreshPending = false;
 
@@ -468,17 +473,18 @@ public sealed class JobSubmissionControlState : IDisposable
 
     /// <summary>
     /// Records a transient poll failure (network error, timeout, or transient 5xx) for
-    /// <paramref name="trackingGeneration"/> and applies failure/poll/time caps. Obsolete generations are ignored.
+    /// <paramref name="pollToken"/> and applies failure/poll/time caps. Obsolete poll tokens are ignored.
     /// </summary>
     public JobSubmissionControlSnapshot RecordPollTransientFailure(
-        long trackingGeneration,
+        long pollToken,
         string? errorMessage = null,
         int? statusCode = null)
     {
         if (_disposed
-            || trackingGeneration != _trackingGeneration
             || _pollingStatus == PollingStatus.Stopped
-            || !_activeJobId.HasValue)
+            || !_activeJobId.HasValue
+            || pollToken <= 0
+            || pollToken != _activePollToken)
         {
             return _current;
         }
@@ -487,6 +493,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _consecutiveTransientFailures++;
         _lastPollStatusCode = statusCode;
         _lastErrorMessage = errorMessage;
+        _activePollToken = 0;
         _isPollInFlight = false;
         _isManualRefreshPending = false;
 
@@ -496,11 +503,11 @@ public sealed class JobSubmissionControlState : IDisposable
 
     /// <summary>
     /// Stops polling permanently on a non-retryable HTTP <c>400</c> or <c>404</c> poll response for
-    /// <paramref name="trackingGeneration"/>. Obsolete generations are ignored.
+    /// <paramref name="pollToken"/>. Obsolete poll tokens are ignored.
     /// </summary>
     public JobSubmissionControlSnapshot RecordPollNonRetryableError(
         int statusCode,
-        long trackingGeneration,
+        long pollToken,
         string? errorMessage = null)
     {
         if (statusCode is not (400 or 404))
@@ -512,9 +519,10 @@ public sealed class JobSubmissionControlState : IDisposable
         }
 
         if (_disposed
-            || trackingGeneration != _trackingGeneration
             || _pollingStatus == PollingStatus.Stopped
-            || !_activeJobId.HasValue)
+            || !_activeJobId.HasValue
+            || pollToken <= 0
+            || pollToken != _activePollToken)
         {
             return _current;
         }
@@ -522,6 +530,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _pollCount++;
         _lastPollStatusCode = statusCode;
         _lastErrorMessage = errorMessage;
+        _activePollToken = 0;
         _isPollInFlight = false;
         _isManualRefreshPending = false;
         _pollingStatus = PollingStatus.Stopped;
@@ -583,12 +592,12 @@ public sealed class JobSubmissionControlState : IDisposable
     }
 
     /// <summary>
-    /// Evaluates live poll eligibility, reserves the single in-flight poll slot, and returns the
-    /// <paramref name="trackingGeneration"/> fence token that must be supplied when the poll completes.
+    /// Evaluates live poll eligibility, reserves the single in-flight poll slot, and returns a unique
+    /// per-dispatch <paramref name="pollToken"/> fence token that must be supplied when the poll completes.
     /// </summary>
-    public bool TryBeginPollDispatch(out long trackingGeneration)
+    public bool TryBeginPollDispatch(out long pollToken)
     {
-        trackingGeneration = 0;
+        pollToken = 0;
         if (_disposed || _pollingStatus != PollingStatus.Active || !_activeJobId.HasValue || _isPollInFlight)
         {
             return false;
@@ -624,7 +633,8 @@ public sealed class JobSubmissionControlState : IDisposable
 
         _isPollInFlight = true;
         _isManualRefreshPending = false;
-        trackingGeneration = _trackingGeneration;
+        _activePollToken = ++_nextPollToken;
+        pollToken = _activePollToken;
         Commit();
         return true;
     }
@@ -692,6 +702,7 @@ public sealed class JobSubmissionControlState : IDisposable
             {
                 _pollingStatus = PollingStatus.Stopped;
                 _pollingStopReason = PollingStopReason.TerminalState;
+                _activePollToken = 0;
                 _isPollInFlight = false;
                 _nextPollDelay = null;
                 return Commit();
@@ -750,6 +761,7 @@ public sealed class JobSubmissionControlState : IDisposable
             {
                 _pollingStatus = PollingStatus.Stopped;
                 _pollingStopReason = PollingStopReason.TerminalState;
+                _activePollToken = 0;
                 _isPollInFlight = false;
                 _nextPollDelay = null;
                 return Commit();
@@ -776,6 +788,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _disposed = true;
         _submitAttemptToken++;
         _trackingGeneration++;
+        _activePollToken = 0;
         _isPollInFlight = false;
         _isManualRefreshPending = false;
         _nextPollDelay = null;
@@ -885,6 +898,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _pollCount = 0;
         _consecutiveTransientFailures = 0;
         _nextPollDelay = null;
+        _activePollToken = 0;
         _isPollInFlight = false;
         _isManualRefreshPending = false;
         _lastPollStatusCode = null;

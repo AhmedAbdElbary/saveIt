@@ -246,8 +246,15 @@ public sealed class ManualDemandDraft
 
         foreach (var row in _rows)
         {
-            row.Length = ConvertLengthIfPossible(row.Length, row.LengthSourceUnit, nextUnit);
-            row.LengthSourceUnit = nextUnit;
+            if (row.Length.Length == 0 || row.LengthSourceUnit is null)
+            {
+                row.LengthSourceUnit = nextUnit;
+            }
+            else if (TryConvertLength(row.Length, row.LengthSourceUnit, nextUnit, out var converted))
+            {
+                row.Length = converted;
+                row.LengthSourceUnit = nextUnit;
+            }
         }
 
         return Commit();
@@ -297,13 +304,15 @@ public sealed class ManualDemandDraft
     {
         ValidateRowIndex(index);
         var next = Normalize(length);
-        if (string.Equals(_rows[index].Length, next, StringComparison.Ordinal))
+        var currentUnit = TryParseUnit(_demandUnit);
+        if (string.Equals(_rows[index].Length, next, StringComparison.Ordinal)
+            && _rows[index].LengthSourceUnit == currentUnit)
         {
             return _current;
         }
 
         _rows[index].Length = next;
-        _rows[index].LengthSourceUnit = TryParseUnit(_demandUnit);
+        _rows[index].LengthSourceUnit = currentUnit;
         return Commit();
     }
 
@@ -330,18 +339,21 @@ public sealed class ManualDemandDraft
         var nextQuantity = Normalize(quantity);
         var row = _rows[index];
 
+        var currentUnit = TryParseUnit(_demandUnit);
         if (string.Equals(row.LineId, nextLineId, StringComparison.Ordinal)
             && string.Equals(row.Length, nextLength, StringComparison.Ordinal)
-            && string.Equals(row.Quantity, nextQuantity, StringComparison.Ordinal))
+            && string.Equals(row.Quantity, nextQuantity, StringComparison.Ordinal)
+            && row.LengthSourceUnit == currentUnit)
         {
             return _current;
         }
 
         row.LineId = nextLineId;
-        if (!string.Equals(row.Length, nextLength, StringComparison.Ordinal))
+        if (!string.Equals(row.Length, nextLength, StringComparison.Ordinal)
+            || row.LengthSourceUnit != currentUnit)
         {
             row.Length = nextLength;
-            row.LengthSourceUnit = TryParseUnit(_demandUnit);
+            row.LengthSourceUnit = currentUnit;
         }
 
         row.Quantity = nextQuantity;
@@ -468,7 +480,7 @@ public sealed class ManualDemandDraft
 
             var lengthOk = TryParseLength(
                 row.Length,
-                demandUnit,
+                demandUnit is null ? null : (row.LengthSourceUnit ?? demandUnit),
                 ManualDemandFieldPaths.RowLength(i),
                 errors,
                 out var parsedLength);
@@ -596,22 +608,28 @@ public sealed class ManualDemandDraft
         return null;
     }
 
-    private static string ConvertLengthIfPossible(string raw, LengthUnit? previousUnit, LengthUnit? nextUnit)
+    private static bool TryConvertLength(
+        string raw,
+        LengthUnit previousUnit,
+        LengthUnit nextUnit,
+        out string convertedText)
     {
-        if (raw.Length == 0 || previousUnit is null || nextUnit is null || previousUnit == nextUnit)
+        convertedText = raw;
+        if (previousUnit == nextUnit)
         {
-            return raw;
+            return true;
         }
 
         try
         {
             var parsed = LengthOperations.Parse(raw, previousUnit, allowZero: false);
             var converted = LengthOperations.WithDisplayUnit(parsed, nextUnit);
-            return LengthOperations.Format(converted);
+            convertedText = LengthOperations.Format(converted);
+            return true;
         }
         catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentOutOfRangeException)
         {
-            return raw;
+            return false;
         }
     }
 

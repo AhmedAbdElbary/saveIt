@@ -184,9 +184,10 @@ public sealed class JobSubmissionControlStateTests
         {
             var delay = state.Current.NextPollDelay!.Value;
             clock.Advance(delay);
+            Assert.True(state.TryBeginPollDispatch(out var pollToken));
             state.RecordPollSucceeded(
                 CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime),
-                state.CurrentTrackingGeneration);
+                pollToken);
 
             var expectedNext = completedPolls < 10
                 ? TimeSpan.FromSeconds(1)
@@ -200,9 +201,10 @@ public sealed class JobSubmissionControlStateTests
         }
 
         clock.Advance(state.Current.NextPollDelay!.Value);
+        Assert.True(state.TryBeginPollDispatch(out var finalPollToken));
         state.RecordPollSucceeded(
             CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime),
-            state.CurrentTrackingGeneration);
+            finalPollToken);
 
         Assert.Equal(60, state.Current.PollCount);
         Assert.Equal(PollingStatus.PausedByCap, state.Current.PollingStatus);
@@ -227,10 +229,11 @@ public sealed class JobSubmissionControlStateTests
         state.BeginSubmit(out var attempt);
         state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime), attempt);
 
+        Assert.True(state.TryBeginPollDispatch(out var pollToken));
         clock.Advance(TimeSpan.FromMinutes(5));
         state.RecordPollSucceeded(
             CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime),
-            state.CurrentTrackingGeneration);
+            pollToken);
 
         Assert.Equal(1, state.Current.PollCount);
         Assert.Equal(PollingStatus.PausedByCap, state.Current.PollingStatus);
@@ -253,18 +256,20 @@ public sealed class JobSubmissionControlStateTests
 
         for (var i = 1; i <= 25; i++)
         {
+            Assert.True(state.TryBeginPollDispatch(out var loopPollToken));
             state.RecordPollSucceeded(
                 CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime),
-                state.CurrentTrackingGeneration);
+                loopPollToken);
         }
 
         Assert.Equal(TimeSpan.FromSeconds(5), state.Current.NextPollDelay);
 
         // At 299s with a 5s next delay, scheduling would land at 304s (> 300s cap).
+        Assert.True(state.TryBeginPollDispatch(out var boundaryPollToken));
         clock.Advance(TimeSpan.FromSeconds(299));
         state.RecordPollSucceeded(
             CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime),
-            state.CurrentTrackingGeneration);
+            boundaryPollToken);
         Assert.Equal(PollingStatus.PausedByCap, state.Current.PollingStatus);
         Assert.Equal(PollingStopReason.ElapsedTimeLimitReached, state.Current.PollingStopReason);
         Assert.Null(state.Current.NextPollDelay);
@@ -298,18 +303,23 @@ public sealed class JobSubmissionControlStateTests
         state.BeginSubmit(out var attempt);
         state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime), attempt);
 
-        var gen = state.CurrentTrackingGeneration;
-        state.RecordPollTransientFailure(gen, "503", 503);
-        state.RecordPollTransientFailure(gen, "Timeout", null);
+        Assert.True(state.TryBeginPollDispatch(out var p1));
+        state.RecordPollTransientFailure(p1, "503", 503);
+        Assert.True(state.TryBeginPollDispatch(out var p2));
+        state.RecordPollTransientFailure(p2, "Timeout", null);
         Assert.Equal(PollingStatus.Active, state.Current.PollingStatus);
         Assert.Equal(2, state.Current.ConsecutiveTransientFailures);
 
-        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime), gen);
+        Assert.True(state.TryBeginPollDispatch(out var p3));
+        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime), p3);
         Assert.Equal(0, state.Current.ConsecutiveTransientFailures);
 
-        state.RecordPollTransientFailure(gen, "502", 502);
-        state.RecordPollTransientFailure(gen, "503", 503);
-        state.RecordPollTransientFailure(gen, "504", 504);
+        Assert.True(state.TryBeginPollDispatch(out var p4));
+        state.RecordPollTransientFailure(p4, "502", 502);
+        Assert.True(state.TryBeginPollDispatch(out var p5));
+        state.RecordPollTransientFailure(p5, "503", 503);
+        Assert.True(state.TryBeginPollDispatch(out var p6));
+        state.RecordPollTransientFailure(p6, "504", 504);
         Assert.Equal(PollingStatus.PausedByCap, state.Current.PollingStatus);
         Assert.Equal(PollingStopReason.ConsecutiveTransientFailuresReached, state.Current.PollingStopReason);
         Assert.Null(state.Current.NextPollDelay);
@@ -332,7 +342,8 @@ public sealed class JobSubmissionControlStateTests
 
         state.BeginSubmit(out var attempt);
         state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime), attempt);
-        state.RecordPollNonRetryableError(statusCode, state.CurrentTrackingGeneration, "Client error");
+        Assert.True(state.TryBeginPollDispatch(out var pollToken));
+        state.RecordPollNonRetryableError(statusCode, pollToken, "Client error");
 
         Assert.Equal(PollingStatus.Stopped, state.Current.PollingStatus);
         Assert.Equal(PollingStopReason.NonRetryableClientError, state.Current.PollingStopReason);
@@ -371,18 +382,20 @@ public sealed class JobSubmissionControlStateTests
         state.RecordCancelAccepted(cancelToken2);
         Assert.Equal(CancellationControlState.PendingCancellation, state.Current.CancellationState);
 
+        Assert.True(state.TryBeginPollDispatch(out var poll1));
         state.RecordPollSucceeded(
             CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime),
-            state.CurrentTrackingGeneration);
+            poll1);
         Assert.Equal(CancellationControlState.PendingCancellation, state.Current.CancellationState);
 
+        Assert.True(state.TryBeginPollDispatch(out var poll2));
         state.RecordPollSucceeded(
             CreateSnapshot(
                 jobId,
                 JobStatus.Succeeded,
                 clock.GetUtcNow().UtcDateTime,
                 JobTerminationReason.Completed),
-            state.CurrentTrackingGeneration);
+            poll2);
         Assert.Equal(JobStatus.Succeeded, state.Current.CurrentJobStatus);
         Assert.Equal(JobTerminationReason.Completed, state.Current.CommittedTerminationReason);
         Assert.Equal(CancellationControlState.CompletedWithOtherTerminalState, state.Current.CancellationState);
@@ -426,11 +439,12 @@ public sealed class JobSubmissionControlStateTests
         state.StartNewSubmission();
         state.BeginSubmit(out var attempt2);
         state.RecordSubmitAccepted(CreateSnapshot(otherJobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime), attempt2);
+        Assert.True(state.TryBeginPollDispatch(out var badJobPollToken));
         Assert.Throws<InvalidOperationException>(delegate
         {
             _ = state.RecordPollSucceeded(
                 CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime),
-                state.CurrentTrackingGeneration);
+                badJobPollToken);
         });
     }
 
@@ -457,7 +471,8 @@ public sealed class JobSubmissionControlStateTests
         Assert.Equal(CancellationControlState.Idle, state.Current.CancellationState);
 
         // If a running snapshot reports pending Timeout and cancel then fails, revert to Idle (not PendingCancellation).
-        state.RecordPollSucceeded(timeoutPending, state.CurrentTrackingGeneration);
+        Assert.True(state.TryBeginPollDispatch(out var pollToken));
+        state.RecordPollSucceeded(timeoutPending, pollToken);
         Assert.Equal(CancellationControlState.Idle, state.Current.CancellationState);
         Assert.True(state.BeginCancelRequest(out var cancelToken2));
         state.RecordCancelFailed(cancelToken2, "Network failure", timeoutPending);
@@ -485,7 +500,8 @@ public sealed class JobSubmissionControlStateTests
         cancelFirst.RecordCancelAccepted(cancelTokenA);
         Assert.Equal(CancellationControlState.PendingCancellation, cancelFirst.Current.CancellationState);
 
-        cancelFirst.RecordPollSucceeded(timeoutA, cancelFirst.CurrentTrackingGeneration);
+        Assert.True(cancelFirst.TryBeginPollDispatch(out var pollTokenA));
+        cancelFirst.RecordPollSucceeded(timeoutA, pollTokenA);
         Assert.True(cancelFirst.Current.HasPendingInterruption);
         Assert.Equal(CancellationControlState.Idle, cancelFirst.Current.CancellationState);
 
@@ -499,7 +515,8 @@ public sealed class JobSubmissionControlStateTests
             pendingInterruption: new JobInterruption(JobInterruptionKind.Timeout, now));
         timeoutFirst.BeginSubmit(out var attemptB);
         timeoutFirst.RecordSubmitAccepted(CreateSnapshot(jobB, JobStatus.Running, now), attemptB);
-        timeoutFirst.RecordPollSucceeded(timeoutB, timeoutFirst.CurrentTrackingGeneration);
+        Assert.True(timeoutFirst.TryBeginPollDispatch(out var pollTokenB));
+        timeoutFirst.RecordPollSucceeded(timeoutB, pollTokenB);
         Assert.Equal(CancellationControlState.Idle, timeoutFirst.Current.CancellationState);
 
         Assert.True(timeoutFirst.BeginCancelRequest(out var cancelTokenB));
@@ -568,9 +585,10 @@ public sealed class JobSubmissionControlStateTests
         Assert.True(state.BeginCancelRequest(out var cancelToken));
 
         // Terminal poll wins before the in-flight cancel HTTP response returns.
+        Assert.True(state.TryBeginPollDispatch(out var terminalPollToken));
         state.RecordPollSucceeded(
             CreateSnapshot(jobId, JobStatus.Succeeded, now, JobTerminationReason.Completed),
-            state.CurrentTrackingGeneration);
+            terminalPollToken);
         Assert.Equal(CancellationControlState.CompletedWithOtherTerminalState, state.Current.CancellationState);
         Assert.False(state.Current.HasPendingInterruption);
 
@@ -671,6 +689,48 @@ public sealed class JobSubmissionControlStateTests
         Assert.False(state.IsPollInFlight);
         Assert.Equal(1, state.Current.PollCount);
         Assert.Equal(PollingStatus.Active, state.Current.PollingStatus);
+    }
+
+    [Fact]
+    public void Late_completion_from_previous_poll_attempt_on_same_job_is_ignored()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var jobId = Guid.NewGuid();
+
+        state.BeginSubmit(out var attempt);
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, now), attempt);
+
+        Assert.True(state.TryBeginPollDispatch(out var pollToken1));
+        state.RecordPollTransientFailure(pollToken1, "Poll 1 timed out", null);
+        Assert.False(state.IsPollInFlight);
+        Assert.Equal(1, state.Current.PollCount);
+        Assert.Equal(1, state.Current.ConsecutiveTransientFailures);
+
+        // Retry poll #2 is dispatched on the same job and receives a distinct token.
+        Assert.True(state.TryBeginPollDispatch(out var pollToken2));
+        Assert.NotEqual(pollToken1, pollToken2);
+        Assert.True(state.IsPollInFlight);
+
+        // Late success, transient failure, and 404 from poll #1 must all be ignored.
+        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Succeeded, now, JobTerminationReason.Completed), pollToken1);
+        state.RecordPollTransientFailure(pollToken1, "Late 503", 503);
+        state.RecordPollNonRetryableError(404, pollToken1, "Late 404");
+
+        Assert.Equal(JobStatus.Running, state.Current.CurrentJobStatus);
+        Assert.Equal(PollingStatus.Active, state.Current.PollingStatus);
+        Assert.Equal(PollingStopReason.None, state.Current.PollingStopReason);
+        Assert.True(state.IsPollInFlight);
+        Assert.Equal(1, state.Current.PollCount);
+        Assert.Equal(1, state.Current.ConsecutiveTransientFailures);
+        Assert.False(state.TryBeginPollDispatch());
+
+        // Poll #2's own response completes normally.
+        state.RecordPollSucceeded(CreateSnapshot(jobId, JobStatus.Running, now), pollToken2);
+        Assert.False(state.IsPollInFlight);
+        Assert.Equal(2, state.Current.PollCount);
+        Assert.Equal(0, state.Current.ConsecutiveTransientFailures);
     }
 
     private static JobStatusSnapshot CreateSnapshot(

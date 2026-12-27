@@ -78,6 +78,40 @@ public sealed class ManualDemandDraftTests
     }
 
     [Fact]
+    public void Failed_unit_conversion_preserves_original_source_unit_and_remains_invalid()
+    {
+        var settings = CreateValidatedSettings("6000", "0", KerfAccountingMode.ActualCut, ActualCutBoundaryPolicy.RequireFullKerf);
+        var draft = new ManualDemandDraft(ServerLimits.Default, settings, initialDemandUnit: "mm");
+        draft.SetMaterial("Steel");
+        draft.SetProfile("Flat");
+        draft.AddRow("BAD", "1.1234567", "1");
+        draft.AddRow("GRID", "1.0000625", "1");
+
+        Assert.False(draft.IsValid);
+        Assert.True(draft.Current.HasError(ManualDemandFieldPaths.RowLength(0)));
+        Assert.True(draft.Current.HasError(ManualDemandFieldPaths.RowLength(1)));
+
+        draft.SetDemandUnit("");
+        draft.SetDemandUnit("cm");
+
+        // Both exceed mm precision (6 digits), so mm source unit is preserved and rows remain invalid
+        // instead of silently reinterpreting the raw text as 7-digit cm.
+        Assert.Equal("cm", draft.Current.DemandUnit);
+        Assert.Equal("1.1234567", draft.Current.Rows[0].Length);
+        Assert.Equal("1.0000625", draft.Current.Rows[1].Length);
+        Assert.False(draft.IsValid);
+        Assert.True(draft.Current.HasError(ManualDemandFieldPaths.RowLength(0)));
+        Assert.True(draft.Current.HasError(ManualDemandFieldPaths.RowLength(1)));
+
+        // Re-entering an exact cm value (1.0000625 cm = 16,001 internal units) while demand unit is cm
+        // replaces that row's source unit with cm and validates cleanly.
+        draft.SetRowLength(0, "10");
+        draft.SetRowLength(1, "1.0000625");
+        Assert.True(draft.IsValid);
+        Assert.Equal(16_001, draft.Problem!.Pieces[1].Length.InternalValue);
+    }
+
+    [Fact]
     public void Row_and_expanded_piece_caps_are_enforced_without_silent_truncation()
     {
         var strictLimits = new ServerLimits(new DemandLimits(maximumDemandRows: 2, maximumExpandedPieces: 5));
