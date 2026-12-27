@@ -221,6 +221,80 @@ public static class PostgresBarrierHelpers
     }
 
     /// <summary>
+    /// Checks immediately whether the specified PostgreSQL backend PID is still blocked waiting
+    /// to acquire the given 64-bit session advisory lock.
+    /// </summary>
+    public static async Task<bool> IsBackendWaitingOnAdvisoryLockAsync(
+        PostgresTestDatabase database,
+        int backendPid,
+        long advisoryLockKey,
+        CancellationToken cancellationToken = default)
+    {
+        await using var conn = await database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM pg_locks l
+                JOIN pg_database d ON d.oid = l.database
+                WHERE d.datname = current_database()
+                  AND l.pid = @backendPid
+                  AND l.locktype = 'advisory'
+                  AND l.granted = FALSE
+                  AND l.objsubid = 1
+                  AND l.classid = ((@lockKey >> 32) & 4294967295)::oid
+                  AND l.objid = (@lockKey & 4294967295)::oid
+            );
+            """;
+        cmd.Parameters.AddWithValue("backendPid", backendPid);
+        cmd.Parameters.AddWithValue("lockKey", advisoryLockKey);
+
+        return (bool)(await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) ?? false);
+    }
+
+    /// <summary>
+    /// Waits until at least <paramref name="expectedCount"/> distinct backends are blocked on PostgreSQL
+    /// INSERT conflict locks (<c>transactionid</c>, <c>tuple</c>, or <c>speculative token</c>) matching
+    /// the given query fragment.
+    /// </summary>
+    public static async Task WaitForInsertLockWaitCountAsync(
+        PostgresTestDatabase database,
+        string queryFragment,
+        int expectedCount,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        var deadline = DateTime.UtcNow.Add(timeout);
+        while (DateTime.UtcNow < deadline)
+        {
+            await using var conn = await database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT COUNT(*)
+                FROM pg_stat_activity
+                WHERE datname = current_database()
+                  AND pid <> pg_backend_pid()
+                  AND state = 'active'
+                  AND wait_event_type = 'Lock'
+                  AND wait_event IN ('transactionid', 'tuple', 'speculative token')
+                  AND query ILIKE @pattern;
+                """;
+            cmd.Parameters.AddWithValue("pattern", $"%{queryFragment}%");
+
+            var count = Convert.ToInt32(await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false));
+            if (count >= expectedCount)
+            {
+                return;
+            }
+
+            await Task.Delay(25, cancellationToken).ConfigureAwait(false);
+        }
+
+        throw new TimeoutException(
+            $"Timed out waiting for {expectedCount} PostgreSQL INSERT lock waiter(s) matching '{queryFragment}'.");
+    }
+
+    /// <summary>
     /// Waits until at least <paramref name="expectedCount"/> distinct backends are blocked on PostgreSQL
     /// row locks (<c>transactionid</c> or queued <c>tuple</c>) matching the given query fragment.
     /// </summary>

@@ -109,6 +109,9 @@ public sealed class CrashAndRestartRegressionTests
                     Assert.Equal(0, await preCrashCtx.JobResults.CountAsync(r => r.JobId == jobId));
                 }
 
+                Assert.True(
+                    await PostgresBarrierHelpers.IsBackendWaitingOnAdvisoryLockAsync(db, blockedBackendPid, lockKey),
+                    $"PG backend PID {blockedBackendPid} is no longer parked on advisory lock {lockKey} before killing Process #{process1Pid}.");
                 _output.WriteLine($"[TA-032 S1] Killing owned Process #1 PID={process1Pid} while PG backend PID={blockedBackendPid} is parked before job_results INSERT.");
                 await process1.KillCrashAsync();
                 Assert.True(process1.HasExited);
@@ -226,6 +229,9 @@ public sealed class CrashAndRestartRegressionTests
                     attempt1Id = attempt.AttemptId;
                 }
 
+                Assert.True(
+                    await PostgresBarrierHelpers.IsBackendWaitingOnAdvisoryLockAsync(db, blockedBackendPid, lockKey),
+                    $"PG backend PID {blockedBackendPid} is no longer parked on advisory lock {lockKey} before killing Process #{process1.ProcessId}.");
                 _output.WriteLine($"[TA-032 S2] Killing owned Process #1 PID={process1.ProcessId} (backend PID={blockedBackendPid}) after metered start committed.");
                 await process1.KillCrashAsync();
             }
@@ -389,6 +395,9 @@ public sealed class CrashAndRestartRegressionTests
                     Assert.Equal(SolverExecutionEvidence.Unknown, attempt3.ExecutionEvidence);
                 }
 
+                Assert.True(
+                    await PostgresBarrierHelpers.IsBackendWaitingOnAdvisoryLockAsync(db, blockedBackendPid, lockKey),
+                    $"PG backend PID {blockedBackendPid} is no longer parked on advisory lock {lockKey} before killing Process #{process1.ProcessId}.");
                 _output.WriteLine($"[TA-032 S3] Killing owned Process #1 PID={process1.ProcessId} on final attempt #3 ({attempt3Id:D}), backend PID={blockedBackendPid}.");
                 await process1.KillCrashAsync();
             }
@@ -491,6 +500,9 @@ public sealed class CrashAndRestartRegressionTests
                     Assert.Equal(0, await midCtx.JobUsageRecords.CountAsync(u => u.JobId == jobId));
                 }
 
+                Assert.True(
+                    await PostgresBarrierHelpers.IsBackendWaitingOnAdvisoryLockAsync(db, blockedBackendPid, lockKey),
+                    $"PG backend PID {blockedBackendPid} is no longer parked on advisory lock {lockKey} before killing Process #{process1.ProcessId}.");
                 _output.WriteLine($"[TA-032 S4] Killing owned Process #1 PID={process1.ProcessId} (backend PID={blockedBackendPid}) inside unstarted CommitComputationStartAsync.");
                 await process1.KillCrashAsync();
             }

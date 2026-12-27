@@ -45,61 +45,208 @@ public sealed class TransactionalRaceRegressionTests
         await using var factory = CreateWebFactory(db.ConnectionString, "race-submit-owner");
         using var client = factory.CreateClient();
 
-        // Sub-case A: 4 concurrent identical HTTP submissions produce exactly 1 accepted job and 3 replays.
-        const int identicalContenders = 4;
-        var identicalBarrier = new DeterministicCheckpointBarrier(identicalContenders);
-        var identicalPayload = BuildSubmitJson(pieceLengthMm: "48");
+        await using var coordinator = await db.OpenConnectionAsync();
 
-        var identicalTasks = Enumerable.Range(0, identicalContenders).Select(async _ =>
+        // Sub-case A: Park winner's AFTER INSERT transaction inside PostgreSQL so all 3 identical competitors
+        // genuinely collide on the unique idempotency_key index while the winner's transaction is open.
+        const long identicalLockKey = 35_030_2026_11L;
+        const string identicalTrigger = "tr_p130_pause_identical_insert";
+        const string identicalFunction = "fn_p130_pause_identical_insert";
+        var identicalLockHeld = false;
+        Task<(string? Location, JobSubmissionResponse Body)>[] identicalTasks = [];
+
+        try
         {
-            await identicalBarrier.SignalAndWaitAsync(WaitTimeout);
-            using var request = CreateSubmitRequest(identicalPayload, "race-identical-key");
-            using var response = await client.SendAsync(request);
-            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
-            var body = await ReadJsonAsync<JobSubmissionResponse>(response);
-            return (Location: response.Headers.Location?.OriginalString, Body: body);
-        }).ToArray();
+            await PostgresBarrierHelpers.InstallAdvisoryPauseTriggerAsync(
+                db,
+                "jobs",
+                identicalTrigger,
+                identicalFunction,
+                "AFTER INSERT",
+                identicalLockKey,
+                whenClause: "NEW.idempotency_key = 'race-identical-key'");
+            await PostgresBarrierHelpers.AcquireAdvisoryLockAsync(coordinator, identicalLockKey);
+            identicalLockHeld = true;
 
-        var identicalResults = await Task.WhenAll(identicalTasks);
-        var firstAccepted = Assert.Single(identicalResults, static r => !r.Body.IsIdempotentReplay);
-        var replays = identicalResults.Where(static r => r.Body.IsIdempotentReplay).ToArray();
-        Assert.Equal(identicalContenders - 1, replays.Length);
+            const int identicalCompetitors = 3;
+            var identicalPayload = BuildSubmitJson(pieceLengthMm: "48");
 
-        foreach (var replay in replays)
+            var winnerTask = Task.Run(async () =>
+            {
+                using var request = CreateSubmitRequest(identicalPayload, "race-identical-key");
+                using var response = await client.SendAsync(request);
+                Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+                var body = await ReadJsonAsync<JobSubmissionResponse>(response);
+                return (Location: response.Headers.Location?.OriginalString, Body: body);
+            });
+
+            var winnerBackendPid = await PostgresBarrierHelpers.WaitForAdvisoryLockWaiterAsync(db, identicalLockKey, WaitTimeout);
+
+            var competitorTasks = Enumerable.Range(0, identicalCompetitors).Select(_ => Task.Run(async () =>
+            {
+                using var request = CreateSubmitRequest(identicalPayload, "race-identical-key");
+                using var response = await client.SendAsync(request);
+                Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+                var body = await ReadJsonAsync<JobSubmissionResponse>(response);
+                return (Location: response.Headers.Location?.OriginalString, Body: body);
+            })).ToArray();
+
+            identicalTasks = [winnerTask, .. competitorTasks];
+
+            await PostgresBarrierHelpers.WaitForInsertLockWaitCountAsync(
+                db,
+                "INSERT INTO public.jobs",
+                identicalCompetitors,
+                WaitTimeout);
+            Assert.True(
+                await PostgresBarrierHelpers.IsBackendWaitingOnAdvisoryLockAsync(db, winnerBackendPid, identicalLockKey),
+                "Winner INSERT backend exited advisory lock before releasing the barrier.");
+
+            await PostgresBarrierHelpers.ReleaseAdvisoryLockAsync(coordinator, identicalLockKey);
+            identicalLockHeld = false;
+
+            var identicalResults = await Task.WhenAll(identicalTasks).WaitAsync(WaitTimeout);
+            var firstAccepted = Assert.Single(identicalResults, static r => !r.Body.IsIdempotentReplay);
+            var replays = identicalResults.Where(static r => r.Body.IsIdempotentReplay).ToArray();
+            Assert.Equal(identicalCompetitors, replays.Length);
+
+            foreach (var replay in replays)
+            {
+                Assert.Equal(firstAccepted.Body.JobId, replay.Body.JobId);
+                Assert.Equal(firstAccepted.Location, replay.Location);
+                Assert.Equal(firstAccepted.Body.CreatedAtUtc, replay.Body.CreatedAtUtc);
+            }
+        }
+        finally
         {
-            Assert.Equal(firstAccepted.Body.JobId, replay.Body.JobId);
-            Assert.Equal(firstAccepted.Location, replay.Location);
-            Assert.Equal(firstAccepted.Body.CreatedAtUtc, replay.Body.CreatedAtUtc);
+            if (identicalLockHeld)
+            {
+                try
+                {
+                    await PostgresBarrierHelpers.ReleaseAdvisoryLockAsync(coordinator, identicalLockKey);
+                }
+                catch
+                {
+                }
+            }
+
+            if (identicalTasks.Length > 0)
+            {
+                try
+                {
+                    await Task.WhenAll(identicalTasks).WaitAsync(WaitTimeout);
+                }
+                catch
+                {
+                }
+            }
+
+            try
+            {
+                await PostgresBarrierHelpers.DropTriggerAndFunctionAsync(db, "jobs", identicalTrigger, identicalFunction);
+            }
+            catch
+            {
+            }
         }
 
-        // Sub-case B: 2 concurrent conflicting HTTP submissions under the same key yield 1x 202 and 1x 409.
-        var conflictBarrier = new DeterministicCheckpointBarrier(2);
-        var payloadA = BuildSubmitJson(pieceLengthMm: "47");
-        var payloadB = BuildSubmitJson(pieceLengthMm: "49");
+        // Sub-case B: Park winner's AFTER INSERT transaction inside PostgreSQL so the conflicting payload
+        // genuinely blocks on the unique idempotency_key index and resolves to 409 idempotency_key_conflict.
+        const long conflictLockKey = 35_030_2026_12L;
+        const string conflictTrigger = "tr_p130_pause_conflict_insert";
+        const string conflictFunction = "fn_p130_pause_conflict_insert";
+        var conflictLockHeld = false;
+        Task<(HttpStatusCode Status, string RawBody)>[] conflictTasks = [];
 
-        var conflictTaskA = Task.Run(async () =>
+        try
         {
-            await conflictBarrier.SignalAndWaitAsync(WaitTimeout);
-            using var request = CreateSubmitRequest(payloadA, "race-conflict-key");
-            using var response = await client.SendAsync(request);
-            var raw = await response.Content.ReadAsStringAsync();
-            return (Status: response.StatusCode, RawBody: raw);
-        });
+            await PostgresBarrierHelpers.InstallAdvisoryPauseTriggerAsync(
+                db,
+                "jobs",
+                conflictTrigger,
+                conflictFunction,
+                "AFTER INSERT",
+                conflictLockKey,
+                whenClause: "NEW.idempotency_key = 'race-conflict-key'");
+            await PostgresBarrierHelpers.AcquireAdvisoryLockAsync(coordinator, conflictLockKey);
+            conflictLockHeld = true;
 
-        var conflictTaskB = Task.Run(async () =>
+            var payloadA = BuildSubmitJson(pieceLengthMm: "47");
+            var payloadB = BuildSubmitJson(pieceLengthMm: "49");
+
+            var conflictWinnerTask = Task.Run(async () =>
+            {
+                using var request = CreateSubmitRequest(payloadA, "race-conflict-key");
+                using var response = await client.SendAsync(request);
+                var raw = await response.Content.ReadAsStringAsync();
+                return (Status: response.StatusCode, RawBody: raw);
+            });
+
+            var conflictWinnerBackendPid = await PostgresBarrierHelpers.WaitForAdvisoryLockWaiterAsync(db, conflictLockKey, WaitTimeout);
+
+            var conflictCompetitorTask = Task.Run(async () =>
+            {
+                using var request = CreateSubmitRequest(payloadB, "race-conflict-key");
+                using var response = await client.SendAsync(request);
+                var raw = await response.Content.ReadAsStringAsync();
+                return (Status: response.StatusCode, RawBody: raw);
+            });
+
+            conflictTasks = [conflictWinnerTask, conflictCompetitorTask];
+
+            await PostgresBarrierHelpers.WaitForInsertLockWaitCountAsync(
+                db,
+                "INSERT INTO public.jobs",
+                1,
+                WaitTimeout);
+            Assert.True(
+                await PostgresBarrierHelpers.IsBackendWaitingOnAdvisoryLockAsync(db, conflictWinnerBackendPid, conflictLockKey),
+                "Conflict winner INSERT backend exited advisory lock before releasing the barrier.");
+
+            await PostgresBarrierHelpers.ReleaseAdvisoryLockAsync(coordinator, conflictLockKey);
+            conflictLockHeld = false;
+
+            var conflictResults = await Task.WhenAll(conflictTasks).WaitAsync(WaitTimeout);
+            var winnerResult = await conflictWinnerTask;
+            var competitorResult = await conflictCompetitorTask;
+            Assert.Equal(HttpStatusCode.Accepted, winnerResult.Status);
+            Assert.Equal(HttpStatusCode.Conflict, competitorResult.Status);
+            var problem = JsonSerializer.Deserialize<ApiProblemDetails>(competitorResult.RawBody, ApiJsonSerialization.StrictOptions)!;
+            Assert.Equal(ApiContractConstants.ErrorCodes.IdempotencyKeyConflict, problem.ErrorCode);
+            Assert.Equal(2, conflictResults.Length);
+        }
+        finally
         {
-            await conflictBarrier.SignalAndWaitAsync(WaitTimeout);
-            using var request = CreateSubmitRequest(payloadB, "race-conflict-key");
-            using var response = await client.SendAsync(request);
-            var raw = await response.Content.ReadAsStringAsync();
-            return (Status: response.StatusCode, RawBody: raw);
-        });
+            if (conflictLockHeld)
+            {
+                try
+                {
+                    await PostgresBarrierHelpers.ReleaseAdvisoryLockAsync(coordinator, conflictLockKey);
+                }
+                catch
+                {
+                }
+            }
 
-        var conflictResults = await Task.WhenAll(conflictTaskA, conflictTaskB);
-        Assert.Single(conflictResults, static r => r.Status == HttpStatusCode.Accepted);
-        var conflictResponse = Assert.Single(conflictResults, static r => r.Status == HttpStatusCode.Conflict);
-        var problem = JsonSerializer.Deserialize<ApiProblemDetails>(conflictResponse.RawBody, ApiJsonSerialization.StrictOptions)!;
-        Assert.Equal(ApiContractConstants.ErrorCodes.IdempotencyKeyConflict, problem.ErrorCode);
+            if (conflictTasks.Length > 0)
+            {
+                try
+                {
+                    await Task.WhenAll(conflictTasks).WaitAsync(WaitTimeout);
+                }
+                catch
+                {
+                }
+            }
+
+            try
+            {
+                await PostgresBarrierHelpers.DropTriggerAndFunctionAsync(db, "jobs", conflictTrigger, conflictFunction);
+            }
+            catch
+            {
+            }
+        }
 
         await using var verifyCtx = PersistedJobSeedBuilder.CreateDbContext(db);
         Assert.Equal(2, await verifyCtx.Jobs.CountAsync());
@@ -233,10 +380,12 @@ public sealed class TransactionalRaceRegressionTests
             await seed.SaveAsync(setupCtx);
         }
 
-        // Order A: Renew wins before expiry -> recovery sees live lease and leaves job intact.
+        // Order A: Queue renew (transactionid waiter) FIRST and recovery (tuple waiter, clock past original expiry) SECOND
+        // while coordinator holds public.jobs FOR UPDATE. Release lock -> renew commits first, recovery re-reads live lease.
         var renewClockA = new ControlledTimeProvider(new DateTimeOffset(leaseExpiry.AddSeconds(-1), TimeSpan.Zero));
+        var recoveryClockA = new ControlledTimeProvider(new DateTimeOffset(leaseExpiry.AddSeconds(1), TimeSpan.Zero));
         var leasePortA = new PostgreSqlJobExecutionLeasePort(db.DataSource, renewClockA);
-        var recoveryPortA = new PostgreSqlJobRecoveryPort(db.DataSource, new ControlledTimeProvider(new DateTimeOffset(leaseExpiry.AddSeconds(1), TimeSpan.Zero)));
+        var recoveryPortA = new PostgreSqlJobRecoveryPort(db.DataSource, recoveryClockA);
 
         await using (var lockScope = await db.BeginTransactionScopeAsync())
         {
@@ -248,16 +397,34 @@ public sealed class TransactionalRaceRegressionTests
                 ("jobId", jobId));
 
             var renewTaskA = leasePortA.RenewLeaseAsync(new RenewLeaseCommand(jobId, attemptId, initialFence, renewClockA.GetUtcNow().UtcDateTime));
-            await PostgresBarrierHelpers.WaitForLockWaitAsync(db, "transactionid", "FROM public.jobs", WaitTimeout);
+            await PostgresBarrierHelpers.WaitForRowLockWaitCountAsync(db, "FROM public.jobs", 1, WaitTimeout);
+
+            var recoveryTaskA = recoveryPortA.ReconcileExpiredLeaseAsync(jobId, recoveryClockA.GetUtcNow().UtcDateTime);
+            await PostgresBarrierHelpers.WaitForRowLockWaitCountAsync(db, "FROM public.jobs", 2, WaitTimeout);
+
             await lockScope.CommitAsync();
 
             var renewResultA = await renewTaskA.WaitAsync(WaitTimeout);
+            var recoveryResultA = await recoveryTaskA.WaitAsync(WaitTimeout);
             Assert.Equal(LeaseRenewalOutcome.Renewed, renewResultA.Outcome);
             Assert.True(renewResultA.LeaseExpiresAtUtc!.Value > leaseExpiry.AddSeconds(1));
+            Assert.Equal(ExpiredLeaseReconciliationOutcome.LiveLeaseStillActive, recoveryResultA.Outcome);
         }
 
-        var recoveryAfterRenew = await recoveryPortA.ReconcileExpiredLeaseAsync(jobId, leaseExpiry.AddSeconds(1));
-        Assert.Equal(ExpiredLeaseReconciliationOutcome.LiveLeaseStillActive, recoveryAfterRenew.Outcome);
+        await using (var midVerifyCtx = PersistedJobSeedBuilder.CreateDbContext(db))
+        {
+            var midJob = await midVerifyCtx.Jobs.AsNoTracking().SingleAsync(j => j.JobId == jobId);
+            Assert.Equal(JobStatus.Running, midJob.Status);
+            Assert.Equal(attemptId, midJob.ActiveAttemptId);
+            Assert.Equal(initialFence, midJob.FenceToken);
+
+            var midAttempt = await midVerifyCtx.JobAttempts.AsNoTracking().SingleAsync(a => a.JobId == jobId && a.AttemptId == attemptId);
+            Assert.Equal(AttemptStatus.Running, midAttempt.Status);
+            Assert.Null(midAttempt.ClosedAtUtc);
+
+            var midUsage = await midVerifyCtx.JobUsageRecords.AsNoTracking().SingleAsync(u => u.JobId == jobId);
+            Assert.Equal(JobStatus.Running, midUsage.Status);
+        }
 
         // Order B: Both renew and recovery block on public.jobs row lock and cross expiry together ->
         // strict single-winner serialization: renew is rejected, recovery schedules retry once.
