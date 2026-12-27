@@ -39,8 +39,8 @@ public sealed class JobSubmissionControlStateTests
         var keys = new Queue<string>(["key-1", "key-2"]);
         using var state = new JobSubmissionControlState(clock, keys.Dequeue);
 
-        var firstKey = state.BeginSubmit();
-        state.RecordSubmitUncertain(error, statusCode);
+        var firstKey = state.BeginSubmit(out var attempt1);
+        state.RecordSubmitUncertain(attempt1, error, statusCode);
 
         Assert.Equal(SubmissionPhase.SubmissionOutcomeUncertain, state.Current.SubmissionPhase);
         Assert.Equal(firstKey, state.Current.CurrentIdempotencyKey);
@@ -52,12 +52,13 @@ public sealed class JobSubmissionControlStateTests
             _ = state.StartNewSubmission();
         });
 
-        var retryKey = state.BeginSubmit();
+        var retryKey = state.BeginSubmit(out var attempt2);
         Assert.Equal(firstKey, retryKey);
+        Assert.NotEqual(attempt1, attempt2);
         Assert.Equal(2, state.Current.SubmitAttemptCount);
 
         var replaySnapshot = CreateSnapshot(Guid.NewGuid(), JobStatus.Queued, clock.GetUtcNow().UtcDateTime);
-        state.RecordSubmitAccepted(replaySnapshot, isReplay: true);
+        state.RecordSubmitAccepted(replaySnapshot, attempt2, isReplay: true);
         Assert.Equal(SubmissionPhase.Accepted, state.Current.SubmissionPhase);
         Assert.True(state.Current.LastSubmissionWasReplay);
         Assert.Equal(firstKey, state.Current.CurrentIdempotencyKey);
@@ -76,14 +77,37 @@ public sealed class JobSubmissionControlStateTests
             _ = state.AbandonUncertainAttemptAndResetKey();
         });
 
-        var firstKey = state.BeginSubmit();
-        state.RecordSubmitUncertain("Timeout", 503);
+        var firstKey = state.BeginSubmit(out var attempt1);
+        state.RecordSubmitUncertain(attempt1, "Timeout", 503);
 
         var resetKey = state.AbandonUncertainAttemptAndResetKey();
         Assert.NotEqual(firstKey, resetKey);
         Assert.Equal("key-2", resetKey);
         Assert.Equal(SubmissionPhase.Idle, state.Current.SubmissionPhase);
         Assert.False(state.IsEditingLocked);
+
+        // Late acceptance/rejection/conflict from the abandoned attempt must be ignored even after a new submit begins.
+        var lateJobId = Guid.NewGuid();
+        var newJobId = Guid.NewGuid();
+        var now = clock.GetUtcNow().UtcDateTime;
+        var secondKey = state.BeginSubmit(out var attempt2);
+        Assert.Equal("key-2", secondKey);
+        Assert.NotEqual(attempt1, attempt2);
+
+        state.RecordSubmitAccepted(CreateSnapshot(lateJobId, JobStatus.Queued, now), attempt1);
+        state.RecordSubmitValidationRejected(attempt1, "Late 400");
+        state.RecordSubmitConflict(attempt1, "Late 409");
+        state.RecordSubmitUncertain(attempt1, "Late 503", 503);
+
+        Assert.Equal(SubmissionPhase.Submitting, state.Current.SubmissionPhase);
+        Assert.Null(state.Current.ActiveJobId);
+        Assert.Equal("key-2", state.Current.CurrentIdempotencyKey);
+        Assert.Null(state.Current.LastErrorMessage);
+
+        state.RecordSubmitAccepted(CreateSnapshot(newJobId, JobStatus.Queued, now), attempt2);
+        Assert.Equal(SubmissionPhase.Accepted, state.Current.SubmissionPhase);
+        Assert.Equal(newJobId, state.Current.ActiveJobId);
+        Assert.Equal("key-2", state.Current.CurrentIdempotencyKey);
     }
 
     [Fact]
@@ -93,15 +117,15 @@ public sealed class JobSubmissionControlStateTests
         var keys = new Queue<string>(["key-1", "key-2"]);
         using var state = new JobSubmissionControlState(clock, keys.Dequeue);
 
-        var firstKey = state.BeginSubmit();
-        state.RecordSubmitValidationRejected("Invalid demand");
+        var firstKey = state.BeginSubmit(out var attempt1);
+        state.RecordSubmitValidationRejected(attempt1, "Invalid demand");
 
         Assert.Equal(SubmissionPhase.ValidationRejected, state.Current.SubmissionPhase);
         Assert.False(state.IsEditingLocked);
         Assert.Equal(firstKey, state.Current.CurrentIdempotencyKey);
 
-        Assert.Equal(firstKey, state.BeginSubmit());
-        state.RecordSubmitValidationRejected("Still invalid");
+        Assert.Equal(firstKey, state.BeginSubmit(out var attempt2));
+        state.RecordSubmitValidationRejected(attempt2, "Still invalid");
         Assert.Equal(firstKey, state.Current.CurrentIdempotencyKey);
 
         Assert.True(state.NotifyInputEdited());
@@ -116,8 +140,8 @@ public sealed class JobSubmissionControlStateTests
         var keys = new Queue<string>(["key-1", "key-2", "key-3"]);
         using var state = new JobSubmissionControlState(clock, keys.Dequeue);
 
-        var key1 = state.BeginSubmit();
-        state.RecordSubmitConflict("Key already used with a different request.");
+        var key1 = state.BeginSubmit(out var attempt1);
+        state.RecordSubmitConflict(attempt1, "Key already used with a different request.");
         Assert.Equal(SubmissionPhase.Conflict, state.Current.SubmissionPhase);
         Assert.True(state.IsEditingLocked);
         Assert.False(state.NotifyInputEdited());
@@ -127,13 +151,13 @@ public sealed class JobSubmissionControlStateTests
         Assert.Equal("key-2", key2);
         Assert.Equal(SubmissionPhase.Idle, state.Current.SubmissionPhase);
 
-        Assert.Equal(key2, state.BeginSubmit());
+        Assert.Equal(key2, state.BeginSubmit(out var attempt2));
         var terminalReplay = CreateSnapshot(
             Guid.NewGuid(),
             JobStatus.Succeeded,
             clock.GetUtcNow().UtcDateTime,
             JobTerminationReason.Completed);
-        state.RecordSubmitAccepted(terminalReplay, isReplay: true);
+        state.RecordSubmitAccepted(terminalReplay, attempt2, isReplay: true);
         Assert.Equal(PollingStatus.Stopped, state.Current.PollingStatus);
         Assert.Equal(PollingStopReason.TerminalState, state.Current.PollingStopReason);
         Assert.Equal(CancellationControlState.CompletedWithOtherTerminalState, state.Current.CancellationState);
@@ -152,8 +176,8 @@ public sealed class JobSubmissionControlStateTests
         using var state = new JobSubmissionControlState(clock);
         var jobId = Guid.NewGuid();
 
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime));
+        state.BeginSubmit(out var attempt);
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime), attempt);
         Assert.Equal(TimeSpan.FromSeconds(1), state.Current.NextPollDelay);
 
         for (var completedPolls = 1; completedPolls < 60; completedPolls++)
@@ -200,8 +224,8 @@ public sealed class JobSubmissionControlStateTests
         using var state = new JobSubmissionControlState(clock);
         var jobId = Guid.NewGuid();
 
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        state.BeginSubmit(out var attempt);
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime), attempt);
 
         clock.Advance(TimeSpan.FromMinutes(5));
         state.RecordPollSucceeded(
@@ -224,8 +248,8 @@ public sealed class JobSubmissionControlStateTests
         using var state = new JobSubmissionControlState(clock);
         var jobId = Guid.NewGuid();
 
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        state.BeginSubmit(out var attempt);
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime), attempt);
 
         for (var i = 1; i <= 25; i++)
         {
@@ -250,8 +274,8 @@ public sealed class JobSubmissionControlStateTests
         // Live pre-dispatch guard also blocks delayed execution after expiry.
         using var delayedState = new JobSubmissionControlState(clock);
         var delayedJobId = Guid.NewGuid();
-        delayedState.BeginSubmit();
-        delayedState.RecordSubmitAccepted(CreateSnapshot(delayedJobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime));
+        delayedState.BeginSubmit(out var delayedAttempt);
+        delayedState.RecordSubmitAccepted(CreateSnapshot(delayedJobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime), delayedAttempt);
         Assert.True(delayedState.TryBeginPollDispatch(out var pollToken));
         delayedState.RecordPollSucceeded(
             CreateSnapshot(delayedJobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime),
@@ -271,8 +295,8 @@ public sealed class JobSubmissionControlStateTests
         using var state = new JobSubmissionControlState(clock);
         var jobId = Guid.NewGuid();
 
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        state.BeginSubmit(out var attempt);
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime), attempt);
 
         var gen = state.CurrentTrackingGeneration;
         state.RecordPollTransientFailure(gen, "503", 503);
@@ -306,8 +330,8 @@ public sealed class JobSubmissionControlStateTests
         using var state = new JobSubmissionControlState(clock);
         var jobId = Guid.NewGuid();
 
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime));
+        state.BeginSubmit(out var attempt);
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime), attempt);
         state.RecordPollNonRetryableError(statusCode, state.CurrentTrackingGeneration, "Client error");
 
         Assert.Equal(PollingStatus.Stopped, state.Current.PollingStatus);
@@ -316,8 +340,8 @@ public sealed class JobSubmissionControlStateTests
         Assert.False(state.TriggerManualRefresh());
 
         using var disposedState = new JobSubmissionControlState(clock);
-        disposedState.BeginSubmit();
-        disposedState.RecordSubmitAccepted(CreateSnapshot(Guid.NewGuid(), JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        disposedState.BeginSubmit(out var disposedAttempt);
+        disposedState.RecordSubmitAccepted(CreateSnapshot(Guid.NewGuid(), JobStatus.Running, clock.GetUtcNow().UtcDateTime), disposedAttempt);
         disposedState.Dispose();
 
         Assert.True(disposedState.Current.IsDisposed);
@@ -333,8 +357,8 @@ public sealed class JobSubmissionControlStateTests
         using var state = new JobSubmissionControlState(clock);
         var jobId = Guid.NewGuid();
 
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        state.BeginSubmit(out var attempt);
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime), attempt);
 
         Assert.True(state.BeginCancelRequest(out var cancelToken1));
         Assert.Equal(CancellationControlState.RequestInFlight, state.Current.CancellationState);
@@ -383,8 +407,8 @@ public sealed class JobSubmissionControlStateTests
         using var state = new JobSubmissionControlState(clock);
         var jobId = Guid.NewGuid();
 
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime));
+        state.BeginSubmit(out var attempt1);
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime), attempt1);
         Assert.True(state.BeginCancelRequest(out var cancelToken));
         state.RecordCancelAccepted(
             cancelToken,
@@ -400,8 +424,8 @@ public sealed class JobSubmissionControlStateTests
 
         var otherJobId = Guid.NewGuid();
         state.StartNewSubmission();
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(otherJobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime));
+        state.BeginSubmit(out var attempt2);
+        state.RecordSubmitAccepted(CreateSnapshot(otherJobId, JobStatus.Queued, clock.GetUtcNow().UtcDateTime), attempt2);
         Assert.Throws<InvalidOperationException>(delegate
         {
             _ = state.RecordPollSucceeded(
@@ -423,8 +447,8 @@ public sealed class JobSubmissionControlStateTests
             now,
             pendingInterruption: new JobInterruption(JobInterruptionKind.Timeout, now));
 
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, now));
+        state.BeginSubmit(out var attempt);
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, now), attempt);
 
         // Cancel response returns a still-running snapshot where Timeout won first.
         Assert.True(state.BeginCancelRequest(out var cancelToken1));
@@ -442,14 +466,57 @@ public sealed class JobSubmissionControlStateTests
     }
 
     [Fact]
+    public void Snapshot_free_cancel_accepted_and_timeout_poll_converge_to_idle_in_both_orders()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        var now = clock.GetUtcNow().UtcDateTime;
+
+        // Ordering A: snapshot-free cancel accepted arrives first, then poll reports authoritative Timeout.
+        using var cancelFirst = new JobSubmissionControlState(clock);
+        var jobA = Guid.NewGuid();
+        var timeoutA = CreateSnapshot(
+            jobA,
+            JobStatus.Running,
+            now,
+            pendingInterruption: new JobInterruption(JobInterruptionKind.Timeout, now));
+        cancelFirst.BeginSubmit(out var attemptA);
+        cancelFirst.RecordSubmitAccepted(CreateSnapshot(jobA, JobStatus.Running, now), attemptA);
+        Assert.True(cancelFirst.BeginCancelRequest(out var cancelTokenA));
+        cancelFirst.RecordCancelAccepted(cancelTokenA);
+        Assert.Equal(CancellationControlState.PendingCancellation, cancelFirst.Current.CancellationState);
+
+        cancelFirst.RecordPollSucceeded(timeoutA, cancelFirst.CurrentTrackingGeneration);
+        Assert.True(cancelFirst.Current.HasPendingInterruption);
+        Assert.Equal(CancellationControlState.Idle, cancelFirst.Current.CancellationState);
+
+        // Ordering B: poll reports authoritative Timeout first, then snapshot-free cancel accepted arrives.
+        using var timeoutFirst = new JobSubmissionControlState(clock);
+        var jobB = Guid.NewGuid();
+        var timeoutB = CreateSnapshot(
+            jobB,
+            JobStatus.Running,
+            now,
+            pendingInterruption: new JobInterruption(JobInterruptionKind.Timeout, now));
+        timeoutFirst.BeginSubmit(out var attemptB);
+        timeoutFirst.RecordSubmitAccepted(CreateSnapshot(jobB, JobStatus.Running, now), attemptB);
+        timeoutFirst.RecordPollSucceeded(timeoutB, timeoutFirst.CurrentTrackingGeneration);
+        Assert.Equal(CancellationControlState.Idle, timeoutFirst.Current.CancellationState);
+
+        Assert.True(timeoutFirst.BeginCancelRequest(out var cancelTokenB));
+        timeoutFirst.RecordCancelAccepted(cancelTokenB);
+        Assert.True(timeoutFirst.Current.HasPendingInterruption);
+        Assert.Equal(CancellationControlState.Idle, timeoutFirst.Current.CancellationState);
+    }
+
+    [Fact]
     public void Overlapping_automatic_and_manual_poll_dispatches_cannot_exceed_60_polls()
     {
         var clock = new ManualTimeProvider(BaseTimeUtc);
         using var state = new JobSubmissionControlState(clock);
         var jobId = Guid.NewGuid();
 
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        state.BeginSubmit(out var attempt);
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime), attempt);
 
         for (var i = 1; i <= 59; i++)
         {
@@ -478,8 +545,8 @@ public sealed class JobSubmissionControlStateTests
         // Transient and non-retryable completion paths also release the in-flight reservation.
         using var releaseState = new JobSubmissionControlState(clock);
         var releaseJobId = Guid.NewGuid();
-        releaseState.BeginSubmit();
-        releaseState.RecordSubmitAccepted(CreateSnapshot(releaseJobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        releaseState.BeginSubmit(out var releaseAttempt);
+        releaseState.RecordSubmitAccepted(CreateSnapshot(releaseJobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime), releaseAttempt);
         Assert.True(releaseState.TryBeginPollDispatch(out var transientToken));
         releaseState.RecordPollTransientFailure(transientToken, "503", 503);
         Assert.False(releaseState.IsPollInFlight);
@@ -496,8 +563,8 @@ public sealed class JobSubmissionControlStateTests
         var jobId = Guid.NewGuid();
         var now = clock.GetUtcNow().UtcDateTime;
 
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, now));
+        state.BeginSubmit(out var attempt);
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, now), attempt);
         Assert.True(state.BeginCancelRequest(out var cancelToken));
 
         // Terminal poll wins before the in-flight cancel HTTP response returns.
@@ -535,8 +602,8 @@ public sealed class JobSubmissionControlStateTests
         using var state = new JobSubmissionControlState(clock);
         var jobId = Guid.NewGuid();
 
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime));
+        state.BeginSubmit(out var attempt);
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, clock.GetUtcNow().UtcDateTime), attempt);
 
         // Forward UTC jump alone (10 minutes) must not prematurely stop polling after only 10 real seconds.
         clock.Advance(TimeSpan.FromSeconds(10));
@@ -563,15 +630,15 @@ public sealed class JobSubmissionControlStateTests
         var jobAId = Guid.NewGuid();
         var jobBId = Guid.NewGuid();
 
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(jobAId, JobStatus.Running, now));
+        state.BeginSubmit(out var attemptA);
+        state.RecordSubmitAccepted(CreateSnapshot(jobAId, JobStatus.Running, now), attemptA);
         Assert.True(state.TryBeginPollDispatch(out var jobAPollToken));
         Assert.True(state.BeginCancelRequest(out var jobACancelToken));
 
         // User starts a new submission and job B is accepted with an in-flight poll of its own.
         state.StartNewSubmission();
-        state.BeginSubmit();
-        state.RecordSubmitAccepted(CreateSnapshot(jobBId, JobStatus.Running, now));
+        state.BeginSubmit(out var attemptB);
+        state.RecordSubmitAccepted(CreateSnapshot(jobBId, JobStatus.Running, now), attemptB);
         Assert.True(state.TryBeginPollDispatch(out var jobBPollToken));
         Assert.NotEqual(jobAPollToken, jobBPollToken);
         Assert.True(state.IsPollInFlight);

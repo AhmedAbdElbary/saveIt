@@ -124,6 +124,7 @@ public sealed class JobSubmissionControlState : IDisposable
     private JobStatus? _currentJobStatus;
     private JobTerminationReason? _committedTerminationReason;
     private bool _hasPendingInterruption;
+    private JobInterruptionKind? _observedPendingInterruptionKind;
 
     private PollingStatus _pollingStatus = PollingStatus.Idle;
     private PollingStopReason _pollingStopReason = PollingStopReason.None;
@@ -136,6 +137,7 @@ public sealed class JobSubmissionControlState : IDisposable
     private int? _lastPollStatusCode;
 
     private CancellationControlState _cancellationState = CancellationControlState.Idle;
+    private long _submitAttemptToken;
     private long _trackingGeneration;
     private string? _lastErrorMessage;
     private string? _lastCancelErrorMessage;
@@ -161,6 +163,15 @@ public sealed class JobSubmissionControlState : IDisposable
         get
         {
             return _current;
+        }
+    }
+
+    /// <summary>Monotonic fence token incremented on each submit attempt, abandonment, reset, or disposal.</summary>
+    public long CurrentSubmitAttemptToken
+    {
+        get
+        {
+            return _submitAttemptToken;
         }
     }
 
@@ -200,6 +211,15 @@ public sealed class JobSubmissionControlState : IDisposable
     /// </summary>
     public string BeginSubmit()
     {
+        return BeginSubmit(out _);
+    }
+
+    /// <summary>
+    /// Begins a submission attempt and returns the <paramref name="submitAttemptToken"/> fence token
+    /// that must be supplied when the submission request completes.
+    /// </summary>
+    public string BeginSubmit(out long submitAttemptToken)
+    {
         ThrowIfDisposed();
 
         if (_submissionPhase is not (SubmissionPhase.Idle
@@ -215,6 +235,8 @@ public sealed class JobSubmissionControlState : IDisposable
             _currentIdempotencyKey = GenerateValidatedKey();
         }
 
+        _submitAttemptToken++;
+        submitAttemptToken = _submitAttemptToken;
         _submissionPhase = SubmissionPhase.Submitting;
         _submitAttemptCount++;
         _lastSubmissionWasReplay = false;
@@ -224,11 +246,21 @@ public sealed class JobSubmissionControlState : IDisposable
         return _currentIdempotencyKey;
     }
 
-    /// <summary>Records an HTTP <c>202</c> acceptance or idempotent replay and starts bounded polling if non-terminal.</summary>
-    public JobSubmissionControlSnapshot RecordSubmitAccepted(JobStatusSnapshot snapshot, bool isReplay = false)
+    /// <summary>
+    /// Records an HTTP <c>202</c> acceptance or idempotent replay for <paramref name="submitAttemptToken"/>
+    /// and starts bounded polling if non-terminal. Obsolete attempts are ignored before phase checks.
+    /// </summary>
+    public JobSubmissionControlSnapshot RecordSubmitAccepted(
+        JobStatusSnapshot snapshot,
+        long submitAttemptToken,
+        bool isReplay = false)
     {
-        ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(snapshot);
+        if (_disposed || submitAttemptToken != _submitAttemptToken)
+        {
+            return _current;
+        }
+
         EnsurePhase(SubmissionPhase.Submitting, nameof(RecordSubmitAccepted));
 
         _submissionPhase = SubmissionPhase.Accepted;
@@ -241,6 +273,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _currentJobStatus = snapshot.Status;
         _committedTerminationReason = snapshot.CommittedTerminationReason;
         _hasPendingInterruption = snapshot.PendingInterruption is not null;
+        _observedPendingInterruptionKind = snapshot.PendingInterruption?.Kind;
         _pollCount = 0;
         _consecutiveTransientFailures = 0;
         _lastPollStatusCode = null;
@@ -269,10 +302,20 @@ public sealed class JobSubmissionControlState : IDisposable
         return Commit();
     }
 
-    /// <summary>Records a known HTTP <c>400</c> validation rejection (no job created); retains key until input is edited.</summary>
-    public JobSubmissionControlSnapshot RecordSubmitValidationRejected(string? errorMessage = null)
+    /// <summary>
+    /// Records a known HTTP <c>400</c> validation rejection (no job created) for
+    /// <paramref name="submitAttemptToken"/>; retains key until input is edited.
+    /// Obsolete attempts are ignored before phase checks.
+    /// </summary>
+    public JobSubmissionControlSnapshot RecordSubmitValidationRejected(
+        long submitAttemptToken,
+        string? errorMessage = null)
     {
-        ThrowIfDisposed();
+        if (_disposed || submitAttemptToken != _submitAttemptToken)
+        {
+            return _current;
+        }
+
         EnsurePhase(SubmissionPhase.Submitting, nameof(RecordSubmitValidationRejected));
 
         _submissionPhase = SubmissionPhase.ValidationRejected;
@@ -282,10 +325,20 @@ public sealed class JobSubmissionControlState : IDisposable
         return Commit();
     }
 
-    /// <summary>Records an HTTP <c>409</c> idempotency conflict; keeps key and edit lock until <see cref="StartNewSubmission"/>.</summary>
-    public JobSubmissionControlSnapshot RecordSubmitConflict(string? errorMessage = null)
+    /// <summary>
+    /// Records an HTTP <c>409</c> idempotency conflict for <paramref name="submitAttemptToken"/>;
+    /// keeps key and edit lock until <see cref="StartNewSubmission"/>.
+    /// Obsolete attempts are ignored before phase checks.
+    /// </summary>
+    public JobSubmissionControlSnapshot RecordSubmitConflict(
+        long submitAttemptToken,
+        string? errorMessage = null)
     {
-        ThrowIfDisposed();
+        if (_disposed || submitAttemptToken != _submitAttemptToken)
+        {
+            return _current;
+        }
+
         EnsurePhase(SubmissionPhase.Submitting, nameof(RecordSubmitConflict));
 
         _submissionPhase = SubmissionPhase.Conflict;
@@ -296,12 +349,20 @@ public sealed class JobSubmissionControlState : IDisposable
     }
 
     /// <summary>
-    /// Records an uncertain outcome (network failure, timeout, or HTTP <c>503</c>); retains the exact same
-    /// idempotency key and locks edits until settled or explicitly abandoned.
+    /// Records an uncertain outcome (network failure, timeout, or HTTP <c>503</c>) for
+    /// <paramref name="submitAttemptToken"/>; retains the exact same idempotency key and locks edits
+    /// until settled or explicitly abandoned. Obsolete attempts are ignored before phase checks.
     /// </summary>
-    public JobSubmissionControlSnapshot RecordSubmitUncertain(string? errorMessage = null, int? statusCode = null)
+    public JobSubmissionControlSnapshot RecordSubmitUncertain(
+        long submitAttemptToken,
+        string? errorMessage = null,
+        int? statusCode = null)
     {
-        ThrowIfDisposed();
+        if (_disposed || submitAttemptToken != _submitAttemptToken)
+        {
+            return _current;
+        }
+
         EnsurePhase(SubmissionPhase.Submitting, nameof(RecordSubmitUncertain));
 
         _submissionPhase = SubmissionPhase.SubmissionOutcomeUncertain;
@@ -342,6 +403,7 @@ public sealed class JobSubmissionControlState : IDisposable
         ThrowIfDisposed();
         if (_submissionPhase == SubmissionPhase.ValidationRejected)
         {
+            _submitAttemptToken++;
             _currentIdempotencyKey = GenerateValidatedKey();
             _submissionPhase = SubmissionPhase.Idle;
             _submitAttemptCount = 0;
@@ -638,12 +700,20 @@ public sealed class JobSubmissionControlState : IDisposable
             if (snapshot.PendingInterruption is { } interruption)
             {
                 _hasPendingInterruption = true;
+                _observedPendingInterruptionKind = interruption.Kind;
                 _cancellationState = interruption.Kind == JobInterruptionKind.Cancellation
                     ? CancellationControlState.PendingCancellation
                     : CancellationControlState.Idle;
                 _lastCancelErrorMessage = null;
                 return Commit();
             }
+        }
+
+        if (_observedPendingInterruptionKind == JobInterruptionKind.Timeout)
+        {
+            _cancellationState = CancellationControlState.Idle;
+            _lastCancelErrorMessage = null;
+            return Commit();
         }
 
         _hasPendingInterruption = true;
@@ -704,6 +774,7 @@ public sealed class JobSubmissionControlState : IDisposable
         }
 
         _disposed = true;
+        _submitAttemptToken++;
         _trackingGeneration++;
         _isPollInFlight = false;
         _isManualRefreshPending = false;
@@ -778,23 +849,27 @@ public sealed class JobSubmissionControlState : IDisposable
         _currentJobStatus = snapshot.Status;
         _committedTerminationReason = snapshot.CommittedTerminationReason;
 
-        if (snapshot.PendingInterruption is not null)
+        if (snapshot.PendingInterruption is { } interruption)
         {
             _hasPendingInterruption = true;
+            _observedPendingInterruptionKind = interruption.Kind;
         }
 
         if (IsTerminalStatus(snapshot.Status))
         {
             _cancellationState = MapTerminalCancellationState(snapshot.Status);
         }
-        else if (IsCancellationInterruption(snapshot.PendingInterruption))
+        else if (snapshot.PendingInterruption is { } pending)
         {
-            _cancellationState = CancellationControlState.PendingCancellation;
+            _cancellationState = pending.Kind == JobInterruptionKind.Cancellation
+                ? CancellationControlState.PendingCancellation
+                : CancellationControlState.Idle;
         }
     }
 
     private void ResetTrackingState()
     {
+        _submitAttemptToken++;
         _trackingGeneration++;
         _submitAttemptCount = 0;
         _lastSubmissionWasReplay = false;
@@ -803,6 +878,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _currentJobStatus = null;
         _committedTerminationReason = null;
         _hasPendingInterruption = false;
+        _observedPendingInterruptionKind = null;
         _pollingStatus = PollingStatus.Idle;
         _pollingStopReason = PollingStopReason.None;
         _pollingStartTimestamp = null;

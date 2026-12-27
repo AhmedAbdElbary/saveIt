@@ -100,6 +100,7 @@ public sealed class ManualDemandDraftTests
         draft.AddRow("L3", "10", "1");
         Assert.False(draft.IsValid);
         Assert.Equal(3, draft.Current.Rows.Count);
+        Assert.Equal(6, draft.Current.TotalExpandedPieces);
         Assert.True(draft.Current.HasError(ManualDemandFieldPaths.Demand));
     }
 

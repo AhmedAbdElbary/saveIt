@@ -440,6 +440,13 @@ public sealed class ManualDemandDraft
 
             if (i >= ServerLimits.Demand.MaximumDemandRows)
             {
+                if (TryParsePositiveQuantityValue(row.Quantity, out var extraQuantity))
+                {
+                    totalExpandedPieces = extraQuantity > long.MaxValue - totalExpandedPieces
+                        ? long.MaxValue
+                        : totalExpandedPieces + extraQuantity;
+                }
+
                 continue;
             }
 
@@ -647,6 +654,25 @@ public sealed class ManualDemandDraft
             errors.Add(new ManualDemandFieldError(fieldPath, "Length must be greater than 0 and at most 10 km."));
             return false;
         }
+    }
+
+    private static bool TryParsePositiveQuantityValue(string raw, out long value)
+    {
+        value = 0;
+        if (raw.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var character in raw)
+        {
+            if (character is < '0' or > '9')
+            {
+                return false;
+            }
+        }
+
+        return long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value > 0;
     }
 
     private static bool TryParseQuantity(
