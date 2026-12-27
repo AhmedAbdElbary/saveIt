@@ -1,0 +1,445 @@
+@using System.Globalization
+@using CuttingOptimizer.Application.Jobs
+@using CuttingOptimizer.Shared.Contracts.V1
+
+<section class="saveit-control-panel"
+         aria-label="Submission and job status"
+         data-job-control-panel="true"
+         data-submission-phase="@State.SubmissionPhase"
+         data-polling-status="@State.PollingStatus"
+         data-polling-stop-reason="@State.PollingStopReason"
+         data-cancellation-state="@State.CancellationState"
+         data-job-status="@(State.CurrentJobStatus?.ToString() ?? string.Empty)"
+         data-job-id="@(State.ActiveJobId?.ToString("D") ?? string.Empty)"
+         data-idempotency-key="@(State.CurrentIdempotencyKey ?? string.Empty)"
+         data-is-replay="@(State.LastSubmissionWasReplay ? "true" : "false")"
+         data-submit-status-code="@(State.LastSubmitStatusCode?.ToString(CultureInfo.InvariantCulture) ?? string.Empty)">
+
+    <div class="saveit-control-stack">
+        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Info"
+                                  Title="In-memory session only"
+                                  Subtitle="In-memory session only — reloading discards unsubmitted draft and unconfirmed key. Submitted jobs remain durably persisted on the server." />
+
+        <div class="saveit-control-card">
+            <h2 class="saveit-control-heading">Submission &amp; idempotency</h2>
+
+            <dl class="saveit-control-meta">
+                <div class="saveit-control-meta-item">
+                    <dt>Active Idempotency-Key</dt>
+                    <dd>
+                        @if (string.IsNullOrEmpty(State.CurrentIdempotencyKey))
+                        {
+                            <span class="saveit-control-muted" data-idempotency-key-display="true">Generated on first submit</span>
+                        }
+                        else
+                        {
+                            <code class="saveit-mono" data-idempotency-key-display="true">@State.CurrentIdempotencyKey</code>
+                        }
+                    </dd>
+                </div>
+                <div class="saveit-control-meta-item">
+                    <dt>Submission phase</dt>
+                    <dd data-submission-phase-label="true">@FormatSubmissionPhase(State.SubmissionPhase)</dd>
+                </div>
+                <div class="saveit-control-meta-item">
+                    <dt>Submit attempts</dt>
+                    <dd>@State.SubmitAttemptCount.ToString(CultureInfo.InvariantCulture)</dd>
+                </div>
+                @if (State.LastSubmitStatusCode.HasValue)
+                {
+                    <div class="saveit-control-meta-item">
+                        <dt>Last submit status</dt>
+                        <dd>@State.LastSubmitStatusCode.Value.ToString(CultureInfo.InvariantCulture)</dd>
+                    </div>
+                }
+            </dl>
+
+            @if (State.SubmissionPhase == SubmissionPhase.ValidationRejected)
+            {
+                <div data-submit-validation-error="true">
+                    <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                              Title="Submission rejected (validation failed)">
+                        <span>@(State.LastErrorMessage ?? "Fix the highlighted fields before submitting. No job was created.")</span>
+                        @if (ValidationErrors is { Count: > 0 })
+                        {
+                            <ul class="saveit-control-error-list">
+                                @foreach (var err in ValidationErrors)
+                                {
+                                    <li><strong>@err.Field</strong>: @err.Message</li>
+                                }
+                            </ul>
+                        }
+                    </CarbonInlineNotification>
+                </div>
+            }
+            else if (State.SubmissionPhase == SubmissionPhase.SubmissionOutcomeUncertain)
+            {
+                <div data-submit-uncertain="true">
+                    <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Warning"
+                                              Title="@BuildUncertainTitle(State.LastSubmitStatusCode)"
+                                              Subtitle="@BuildUncertainSubtitle(State.LastErrorMessage)" />
+                </div>
+            }
+            else if (State.SubmissionPhase == SubmissionPhase.Conflict)
+            {
+                <div data-submit-conflict="true">
+                    <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                              Title="Idempotency-Key conflict (409)"
+                                              Subtitle="@(State.LastErrorMessage ?? "This Idempotency-Key was previously used with a different request payload. Start a new submission to rotate to a fresh key.")" />
+                </div>
+            }
+            else if (State.SubmissionPhase == SubmissionPhase.Accepted && State.ActiveJobId is { } acceptedJobId)
+            {
+                <div data-submit-accepted="true">
+                    <CarbonInlineNotification Kind="@(State.LastSubmissionWasReplay ? CarbonInlineNotification.CarbonNotificationKind.Info : CarbonInlineNotification.CarbonNotificationKind.Success)"
+                                              Title="@(State.LastSubmissionWasReplay ? "Existing job returned (idempotent replay)" : "Job durably accepted (202)")">
+                        <p class="saveit-control-inline-text">
+                            Job ID: <code class="saveit-mono">@acceptedJobId.ToString("D")</code>
+                        </p>
+                        @if (State.LastSubmissionWasReplay)
+                        {
+                            <p class="saveit-control-inline-text" data-replay-notice="true">
+                                No duplicate job was created; tracking the previously accepted job for this Idempotency-Key.
+                            </p>
+                        }
+                        <p class="saveit-control-inline-text">
+                            <a class="cds--link saveit-job-detail-link"
+                               href="@($"/jobs/{acceptedJobId:D}")"
+                               data-view-saved-job="true">
+                                View saved result &amp; usage
+                            </a>
+                        </p>
+                    </CarbonInlineNotification>
+                </div>
+            }
+
+            <div class="saveit-control-actions">
+                @if (State.SubmissionPhase is SubmissionPhase.Idle or SubmissionPhase.ValidationRejected or SubmissionPhase.Submitting)
+                {
+                    <CarbonButton Kind="CarbonButton.CarbonButtonKind.Primary"
+                                  Disabled="@(IsSubmitting || State.SubmissionPhase == SubmissionPhase.Submitting)"
+                                  data-submit-job="true"
+                                  OnClick="OnSubmit">
+                        @(IsSubmitting || State.SubmissionPhase == SubmissionPhase.Submitting ? "Submitting..." : "Submit job")
+                    </CarbonButton>
+                }
+                else if (State.SubmissionPhase == SubmissionPhase.SubmissionOutcomeUncertain)
+                {
+                    <CarbonButton Kind="CarbonButton.CarbonButtonKind.Primary"
+                                  Disabled="@IsSubmitting"
+                                  data-retry-same-key="true"
+                                  OnClick="OnRetrySameKey">
+                        @(IsSubmitting ? "Retrying..." : "Retry same key")
+                    </CarbonButton>
+
+                    <CarbonButton Kind="CarbonButton.CarbonButtonKind.Danger"
+                                  Disabled="@IsSubmitting"
+                                  data-abandon-uncertain="true"
+                                  OnClick="OnAbandonUncertain">
+                        Abandon uncertain attempt &amp; reset key
+                    </CarbonButton>
+                }
+                else if (State.SubmissionPhase is SubmissionPhase.Accepted or SubmissionPhase.Conflict)
+                {
+                    <CarbonButton Kind="CarbonButton.CarbonButtonKind.Secondary"
+                                  Disabled="@IsSubmitting"
+                                  data-new-submission="true"
+                                  OnClick="OnStartNewSubmission">
+                        Start new submission
+                    </CarbonButton>
+                }
+            </div>
+        </div>
+
+        @if (State.ActiveJobId is { } activeJobId)
+        {
+            var statusText = State.CurrentJobStatus?.ToString() ?? "Unknown";
+            var isTerminal = IsTerminalJobStatus(State.CurrentJobStatus);
+            var canRefresh = CanManualRefresh();
+            var canCancel = !isTerminal
+                && State.CancellationState is not (CancellationControlState.RequestInFlight or CancellationControlState.PendingCancellation);
+
+            <div class="saveit-control-card" data-active-job-card="true">
+                <h2 class="saveit-control-heading">Job status &amp; control</h2>
+
+                <div class="saveit-control-status-row">
+                    <span class="saveit-status-badge @JobDisplayFormatting.ResolveStatusCssClass(statusText)"
+                          data-active-job-status="@statusText">
+                        <CarbonIcon Name="@JobDisplayFormatting.ResolveStatusIcon(statusText)" Size="16" />
+                        <span>@statusText</span>
+                    </span>
+                    <a class="cds--link saveit-job-detail-link"
+                       href="@($"/jobs/{activeJobId:D}")"
+                       data-active-job-link="true">
+                        View saved result &amp; usage
+                    </a>
+                </div>
+
+                <dl class="saveit-control-meta">
+                    <div class="saveit-control-meta-item">
+                        <dt>Polling schedule</dt>
+                        <dd>1s × 10 → 2s × 15 → 5s (max 5 min / 60 polls / 3 transient failures)</dd>
+                    </div>
+                    <div class="saveit-control-meta-item">
+                        <dt>Polling state</dt>
+                        <dd data-polling-state-label="true">@FormatPollingState(State)</dd>
+                    </div>
+                    <div class="saveit-control-meta-item">
+                        <dt>Polls completed</dt>
+                        <dd data-poll-count="true">@State.PollCount.ToString(CultureInfo.InvariantCulture) / @JobPollingPolicy.MaxPolls.ToString(CultureInfo.InvariantCulture)</dd>
+                    </div>
+                    <div class="saveit-control-meta-item">
+                        <dt>Committed termination reason</dt>
+                        <dd>@(State.CommittedTerminationReason?.ToString() ?? "None")</dd>
+                    </div>
+                    @if (State.ConsecutiveTransientFailures > 0)
+                    {
+                        <div class="saveit-control-meta-item">
+                            <dt>Consecutive transient failures</dt>
+                            <dd>@State.ConsecutiveTransientFailures.ToString(CultureInfo.InvariantCulture) / @JobPollingPolicy.MaxConsecutiveTransientFailures.ToString(CultureInfo.InvariantCulture)</dd>
+                        </div>
+                    }
+                    @if (State.NextPollDelay is { } nextDelay && State.PollingStatus == PollingStatus.Active)
+                    {
+                        <div class="saveit-control-meta-item">
+                            <dt>Next poll delay</dt>
+                            <dd>@nextDelay.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture) s</dd>
+                        </div>
+                    }
+                </dl>
+
+                @if (State.PollingStatus == PollingStatus.PausedByCap)
+                {
+                    <div data-polling-paused="true">
+                        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Warning"
+                                                  Title="Automatic polling paused"
+                                                  Subtitle="@FormatPollingPauseMessage(State.PollingStopReason)" />
+                    </div>
+                }
+                else if (State.PollingStatus == PollingStatus.Stopped && State.PollingStopReason == PollingStopReason.NonRetryableClientError)
+                {
+                    <div data-polling-error="true">
+                        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                                  Title="@($"Polling stopped ({State.LastPollStatusCode})")"
+                                                  Subtitle="@(State.LastErrorMessage ?? "The server rejected the status request with a non-retryable client error.")" />
+                    </div>
+                }
+
+                @if (!isTerminal && State.CancellationState == CancellationControlState.RequestInFlight)
+                {
+                    <div data-cancel-state="request-in-flight">
+                        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Info"
+                                                  Title="Cancel requested"
+                                                  Subtitle="Sending cancellation request to the server. The job is not yet Cancelled until durably recorded and committed." />
+                    </div>
+                }
+                else if (!isTerminal && State.CancellationState == CancellationControlState.PendingCancellation)
+                {
+                    <div data-cancel-state="pending-cancellation">
+                        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Warning"
+                                                  Title="Pending cancellation"
+                                                  Subtitle="@BuildPendingInterruptionText("Cancellation", PendingInterruptionRecordedAtUtc)" />
+                    </div>
+                }
+                else if (!isTerminal && HasPendingTimeout)
+                {
+                    <div data-cancel-state="pending-timeout">
+                        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Warning"
+                                                  Title="Pending timeout"
+                                                  Subtitle="@BuildPendingInterruptionText("Timeout", PendingInterruptionRecordedAtUtc)" />
+                    </div>
+                }
+                else if (State.CancellationState == CancellationControlState.CompletedAsCancelled)
+                {
+                    <div data-cancel-state="committed-cancelled">
+                        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Warning"
+                                                  Title="Committed Cancelled"
+                                                  Subtitle="The job reached the committed terminal status Cancelled. Open the saved job page to inspect any retained plan and usage audit." />
+                    </div>
+                }
+                else if (State.CancellationState == CancellationControlState.CompletedWithOtherTerminalState && State.CurrentJobStatus.HasValue)
+                {
+                    <div data-cancel-state="committed-terminal-other">
+                        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Info"
+                                                  Title="@($"Committed terminal status: {State.CurrentJobStatus.Value}")"
+                                                  Subtitle="This committed terminal outcome is immutable and cannot be overwritten by a subsequent cancellation request." />
+                    </div>
+                }
+
+                @if (!isTerminal && !string.IsNullOrWhiteSpace(State.LastCancelErrorMessage))
+                {
+                    <div data-cancel-error="true">
+                        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                                  Title="Cancellation request failed"
+                                                  Subtitle="@State.LastCancelErrorMessage" />
+                    </div>
+                }
+
+                <div class="saveit-control-actions">
+                    <CarbonButton Kind="CarbonButton.CarbonButtonKind.Secondary"
+                                  Size="CarbonButton.CarbonButtonSize.Small"
+                                  Disabled="@(!canRefresh)"
+                                  data-refresh-status="true"
+                                  OnClick="OnRefreshStatus">
+                        @(IsRefreshing || State.IsManualRefreshPending ? "Refreshing..." : "Refresh status")
+                    </CarbonButton>
+
+                    @if (!isTerminal)
+                    {
+                        <CarbonButton Kind="CarbonButton.CarbonButtonKind.Danger"
+                                      Size="CarbonButton.CarbonButtonSize.Small"
+                                      Disabled="@(!canCancel || IsCancelling)"
+                                      data-cancel-job="true"
+                                      OnClick="OnCancel">
+                            @(IsCancelling || State.CancellationState == CancellationControlState.RequestInFlight ? "Cancelling..." : "Cancel")
+                        </CarbonButton>
+                    }
+                </div>
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public required JobSubmissionControlSnapshot State { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<ApiFieldError>? ValidationErrors { get; set; }
+
+    [Parameter]
+    public bool IsSubmitting { get; set; }
+
+    [Parameter]
+    public bool IsRefreshing { get; set; }
+
+    [Parameter]
+    public bool IsCancelling { get; set; }
+
+    [Parameter]
+    public bool HasPendingTimeout { get; set; }
+
+    [Parameter]
+    public DateTime? PendingInterruptionRecordedAtUtc { get; set; }
+
+    [Parameter]
+    public EventCallback OnSubmit { get; set; }
+
+    [Parameter]
+    public EventCallback OnRetrySameKey { get; set; }
+
+    [Parameter]
+    public EventCallback OnAbandonUncertain { get; set; }
+
+    [Parameter]
+    public EventCallback OnStartNewSubmission { get; set; }
+
+    [Parameter]
+    public EventCallback OnRefreshStatus { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private static bool IsTerminalJobStatus(JobStatus? status)
+    {
+        return status is JobStatus.Succeeded or JobStatus.Failed or JobStatus.Cancelled or JobStatus.TimedOut;
+    }
+
+    private static string FormatSubmissionPhase(SubmissionPhase phase)
+    {
+        return phase switch
+        {
+            SubmissionPhase.Idle => "Idle (ready to submit)",
+            SubmissionPhase.Submitting => "Submitting",
+            SubmissionPhase.SubmissionOutcomeUncertain => "Uncertain outcome (key retained, inputs locked)",
+            SubmissionPhase.Accepted => "Accepted",
+            SubmissionPhase.ValidationRejected => "Validation rejected (400)",
+            SubmissionPhase.Conflict => "Conflict (409)",
+            _ => phase.ToString()
+        };
+    }
+
+    private static string BuildUncertainTitle(int? statusCode)
+    {
+        return statusCode.HasValue
+            ? $"Submission outcome uncertain ({statusCode.Value})"
+            : "Submission outcome uncertain";
+    }
+
+    private static string BuildUncertainSubtitle(string? errorMessage)
+    {
+        var detail = string.IsNullOrWhiteSpace(errorMessage)
+            ? "The server response could not be confirmed."
+            : errorMessage;
+        return $"{detail} Inputs are locked and the same Idempotency-Key is retained. Retry with the same key to confirm safely without duplicating jobs, or explicitly abandon to rotate the key.";
+    }
+
+    private static string FormatPollingState(JobSubmissionControlSnapshot state)
+    {
+        return state.PollingStatus switch
+        {
+            PollingStatus.Idle => "Idle",
+            PollingStatus.Active => "Active",
+            PollingStatus.PausedByCap => $"Paused ({FormatStopReason(state.PollingStopReason)})",
+            PollingStatus.Stopped => $"Stopped ({FormatStopReason(state.PollingStopReason)})",
+            _ => state.PollingStatus.ToString()
+        };
+    }
+
+    private static string FormatStopReason(PollingStopReason reason)
+    {
+        return reason switch
+        {
+            PollingStopReason.TerminalState => "terminal state reached",
+            PollingStopReason.ElapsedTimeLimitReached => "5-minute limit reached",
+            PollingStopReason.PollCountLimitReached => "60-poll limit reached",
+            PollingStopReason.ConsecutiveTransientFailuresReached => "3 consecutive transient failures",
+            PollingStopReason.NonRetryableClientError => "non-retryable client error",
+            PollingStopReason.Disposed => "page closed",
+            _ => "none"
+        };
+    }
+
+    private static string FormatPollingPauseMessage(PollingStopReason reason)
+    {
+        return reason switch
+        {
+            PollingStopReason.ConsecutiveTransientFailuresReached =>
+                "Automatic polling paused after 3 consecutive transient failures. Use Refresh status to reset the transient failure counter and try again.",
+            PollingStopReason.PollCountLimitReached =>
+                "Automatic polling stopped after reaching the 60-poll limit. Open the saved job page to inspect its latest status.",
+            PollingStopReason.ElapsedTimeLimitReached =>
+                "Automatic polling stopped after reaching the 5-minute limit. Open the saved job page to inspect its latest status.",
+            _ => "Automatic polling paused."
+        };
+    }
+
+    private static string BuildPendingInterruptionText(string kind, DateTime? recordedAtUtc)
+    {
+        var timestamp = recordedAtUtc.HasValue
+            ? $" Recorded at {JobDisplayFormatting.FormatUtc(recordedAtUtc.Value)}."
+            : string.Empty;
+        return $"{kind} has been durably recorded and is pending worker convergence.{timestamp} The job is not yet in a committed terminal state.";
+    }
+
+    private bool CanManualRefresh()
+    {
+        if (IsRefreshing || State.IsManualRefreshPending || State.PollingStatus == PollingStatus.Stopped)
+        {
+            return false;
+        }
+
+        if (State.PollCount >= JobPollingPolicy.MaxPolls || State.PollingElapsed >= JobPollingPolicy.MaxTotalElapsed)
+        {
+            return false;
+        }
+
+        if (State.PollingStatus == PollingStatus.PausedByCap
+            && State.PollingStopReason != PollingStopReason.ConsecutiveTransientFailuresReached)
+        {
+            return false;
+        }
+
+        return true;
+    }
+}

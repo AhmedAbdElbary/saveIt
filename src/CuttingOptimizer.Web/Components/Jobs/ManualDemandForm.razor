@@ -1,0 +1,410 @@
+@using System.Globalization
+@using CuttingOptimizer.Application.Jobs
+@implements IDisposable
+
+@{
+    var snapshot = _snapshot;
+    var unitSuffix = GetUnitSuffix(snapshot.DemandUnit);
+    var demandLevelError = snapshot.GetFieldError(ManualDemandFieldPaths.Demand);
+    var settingsLinkError = snapshot.GetFieldError(ManualDemandFieldPaths.Settings);
+}
+
+<section class="saveit-demand-root"
+         aria-label="Manual demand entry"
+         data-demand-form="true"
+         data-demand-valid="@(snapshot.IsValid ? "true" : "false")"
+         data-demand-locked="@(Disabled ? "true" : "false")"
+         data-input-revision="@snapshot.InputRevision">
+    <div class="saveit-demand-stack">
+        @if (Disabled)
+        {
+            <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Warning"
+                                      Role="status"
+                                      Title="Demand inputs are locked"
+                                      Subtitle="Inputs cannot be edited while submission is in flight, uncertain, accepted, or conflicted so the Idempotency-Key always matches its request." />
+        }
+
+        @if (!string.IsNullOrWhiteSpace(demandLevelError) && (ShowAllErrors || snapshot.Rows.Count > 0))
+        {
+            <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                      Title="Demand validation error"
+                                      Subtitle="@demandLevelError" />
+        }
+
+        @if (!string.IsNullOrWhiteSpace(settingsLinkError) && ShowAllErrors)
+        {
+            <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Warning"
+                                      Title="Valid settings required"
+                                      Subtitle="@settingsLinkError" />
+        }
+
+        <fieldset class="saveit-demand-fieldset" disabled="@Disabled">
+            <legend class="saveit-demand-legend">Material group and demand unit</legend>
+            <div class="saveit-demand-grid">
+                <CarbonTextInput Id="demand-material"
+                                 Name="material"
+                                 Label="Material (required)"
+                                 Type="text"
+                                 Value="@snapshot.Material"
+                                 ValueChanged="@(value => HandleHeaderEditAsync(ManualDemandFieldPaths.Material, value, Draft.SetMaterial))"
+                                 UpdateOnInput="true"
+                                 Required="true"
+                                 Autocomplete="off"
+                                 HelperText="Compatible material group for this job."
+                                 ErrorText="@GetVisibleHeaderError(snapshot, ManualDemandFieldPaths.Material)"
+                                 OnBlur="@(_ => MarkHeaderTouched(ManualDemandFieldPaths.Material))" />
+
+                <CarbonTextInput Id="demand-profile"
+                                 Name="profile"
+                                 Label="Profile (required)"
+                                 Type="text"
+                                 Value="@snapshot.Profile"
+                                 ValueChanged="@(value => HandleHeaderEditAsync(ManualDemandFieldPaths.Profile, value, Draft.SetProfile))"
+                                 UpdateOnInput="true"
+                                 Required="true"
+                                 Autocomplete="off"
+                                 HelperText="Compatible profile/cross-section for this job."
+                                 ErrorText="@GetVisibleHeaderError(snapshot, ManualDemandFieldPaths.Profile)"
+                                 OnBlur="@(_ => MarkHeaderTouched(ManualDemandFieldPaths.Profile))" />
+
+                <CarbonSelect Id="demand-unit"
+                              Name="demandUnit"
+                              Label="Demand length unit (required)"
+                              Value="@snapshot.DemandUnit"
+                              ValueChanged="@(value => HandleHeaderEditAsync(ManualDemandFieldPaths.DemandUnit, value, Draft.SetDemandUnit))"
+                              Required="true"
+                              HelperText="Independent of settings unit. Switching converts valid row lengths losslessly; invalid text is preserved for correction."
+                              ErrorText="@GetVisibleHeaderError(snapshot, ManualDemandFieldPaths.DemandUnit)"
+                              OnBlur="@(_ => MarkHeaderTouched(ManualDemandFieldPaths.DemandUnit))">
+                    <option value="" disabled="@(snapshot.DemandUnit.Length > 0)">Select a demand unit</option>
+                    <option value="mm">Millimeters (mm)</option>
+                    <option value="cm">Centimeters (cm)</option>
+                    <option value="m">Meters (m)</option>
+                </CarbonSelect>
+            </div>
+        </fieldset>
+
+        <fieldset class="saveit-demand-fieldset" disabled="@Disabled">
+            <legend class="saveit-demand-legend">Demand rows</legend>
+
+            <div class="saveit-demand-summary-bar" role="status" aria-live="polite" data-demand-summary="true">
+                <span>
+                    Rows: <strong>@snapshot.Rows.Count.ToString("N0", CultureInfo.InvariantCulture)</strong> /
+                    @snapshot.ServerLimits.Demand.MaximumDemandRows.ToString("N0", CultureInfo.InvariantCulture)
+                </span>
+                <span>
+                    Expanded pieces: <strong>@snapshot.TotalExpandedPieces.ToString("N0", CultureInfo.InvariantCulture)</strong> /
+                    @snapshot.ServerLimits.Demand.MaximumExpandedPieces.ToString("N0", CultureInfo.InvariantCulture)
+                </span>
+            </div>
+
+            @if (snapshot.Rows.Count == 0)
+            {
+                <p class="saveit-demand-empty-hint" data-demand-empty="true">
+                    No demand rows yet. Add at least one required piece row to submit a job.
+                </p>
+            }
+            else
+            {
+                <div class="saveit-demand-rows" data-demand-rows="true">
+                    @foreach (var row in snapshot.Rows)
+                    {
+                        var rowIndex = row.Index;
+                        var rowId = row.RowId;
+                        <div class="saveit-demand-row"
+                             @key="rowId"
+                             data-demand-row-index="@rowIndex"
+                             data-demand-row-id="@rowId">
+                            <div class="saveit-demand-row-header">
+                                <span class="saveit-demand-row-label">Row @(rowIndex + 1)</span>
+                                <CarbonButton Kind="CarbonButton.CarbonButtonKind.Ghost"
+                                              Size="CarbonButton.CarbonButtonSize.Small"
+                                              Disabled="@Disabled"
+                                              aria-label="@($"Remove demand row {rowIndex + 1}")"
+                                              data-remove-demand-row="@rowIndex"
+                                              OnClick="@(_ => HandleRemoveRowAsync(rowIndex, rowId))">
+                                    Remove
+                                </CarbonButton>
+                            </div>
+
+                            <div class="saveit-demand-row-fields">
+                                <CarbonTextInput Id="@($"demand-row-{rowId}-line-id")"
+                                                 Name="@($"demand[{rowIndex}].lineId")"
+                                                 Label="Line ID (required)"
+                                                 Type="text"
+                                                 Value="@row.LineId"
+                                                 ValueChanged="@(value => HandleRowLineIdAsync(rowIndex, rowId, value))"
+                                                 UpdateOnInput="true"
+                                                 Required="true"
+                                                 Autocomplete="off"
+                                                 ErrorText="@GetVisibleRowError(snapshot, rowId, rowIndex, ManualDemandFieldPaths.RowLineId(rowIndex), "lineId", row.LineId)"
+                                                 OnBlur="@(_ => MarkRowFieldTouched(rowId, "lineId"))" />
+
+                                <CarbonTextInput Id="@($"demand-row-{rowId}-length")"
+                                                 Name="@($"demand[{rowIndex}].length")"
+                                                 Label="@FormatLengthLabel("Length (required)", unitSuffix)"
+                                                 Type="text"
+                                                 Value="@row.Length"
+                                                 ValueChanged="@(value => HandleRowLengthAsync(rowIndex, rowId, value))"
+                                                 UpdateOnInput="true"
+                                                 Required="true"
+                                                 Autocomplete="off"
+                                                 inputmode="decimal"
+                                                 ErrorText="@GetVisibleRowError(snapshot, rowId, rowIndex, ManualDemandFieldPaths.RowLength(rowIndex), "length", row.Length)"
+                                                 OnBlur="@(_ => MarkRowFieldTouched(rowId, "length"))" />
+
+                                <CarbonTextInput Id="@($"demand-row-{rowId}-quantity")"
+                                                 Name="@($"demand[{rowIndex}].quantity")"
+                                                 Label="Quantity (required)"
+                                                 Type="text"
+                                                 Value="@row.Quantity"
+                                                 ValueChanged="@(value => HandleRowQuantityAsync(rowIndex, rowId, value))"
+                                                 UpdateOnInput="true"
+                                                 Required="true"
+                                                 Autocomplete="off"
+                                                 inputmode="numeric"
+                                                 ErrorText="@GetVisibleRowError(snapshot, rowId, rowIndex, ManualDemandFieldPaths.RowQuantity(rowIndex), "quantity", row.Quantity)"
+                                                 OnBlur="@(_ => MarkRowFieldTouched(rowId, "quantity"))" />
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+
+            <div class="saveit-demand-actions">
+                <CarbonButton Kind="CarbonButton.CarbonButtonKind.Secondary"
+                              Size="CarbonButton.CarbonButtonSize.Small"
+                              Disabled="@Disabled"
+                              data-add-demand-row="true"
+                              OnClick="HandleAddRowAsync">
+                    Add row
+                </CarbonButton>
+            </div>
+        </fieldset>
+    </div>
+</section>
+
+@code {
+    private readonly HashSet<string> _touchedHeaderFields = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _touchedRowFields = new(StringComparer.Ordinal);
+    private ManualDemandDraft? _subscribedDraft;
+    private ManualDemandSnapshot _snapshot = null!;
+    private bool _disposed;
+
+    [Parameter, EditorRequired]
+    public required ManualDemandDraft Draft { get; set; }
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public bool ShowAllErrors { get; set; }
+
+    [Parameter]
+    public EventCallback OnEdited { get; set; }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        UnsubscribeDraft();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(_subscribedDraft, Draft))
+        {
+            UnsubscribeDraft();
+            _subscribedDraft = Draft;
+            _subscribedDraft.Changed += HandleExternalDraftChanged;
+            _touchedHeaderFields.Clear();
+            _touchedRowFields.Clear();
+        }
+
+        _snapshot = Draft.Current;
+    }
+
+    private static string GetUnitSuffix(string rawUnit)
+    {
+        return rawUnit is "mm" or "cm" or "m" ? rawUnit : string.Empty;
+    }
+
+    private static string FormatLengthLabel(string baseLabel, string unitSuffix)
+    {
+        return unitSuffix.Length == 0 ? baseLabel : $"{baseLabel} [{unitSuffix}]";
+    }
+
+    private static string RowFieldKey(long rowId, string fieldName)
+    {
+        return $"{rowId}:{fieldName}";
+    }
+
+    private void UnsubscribeDraft()
+    {
+        if (_subscribedDraft is not null)
+        {
+            _subscribedDraft.Changed -= HandleExternalDraftChanged;
+            _subscribedDraft = null;
+        }
+    }
+
+    private void HandleExternalDraftChanged(ManualDemandSnapshot snapshot)
+    {
+        _snapshot = snapshot;
+        if (!_disposed)
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task HandleHeaderEditAsync(
+        string fieldPath,
+        string? value,
+        Func<string?, ManualDemandSnapshot> setter)
+    {
+        if (Disabled)
+        {
+            return;
+        }
+
+        _touchedHeaderFields.Add(fieldPath);
+        _snapshot = setter(value);
+        if (OnEdited.HasDelegate)
+        {
+            await OnEdited.InvokeAsync();
+        }
+    }
+
+    private async Task HandleRowLineIdAsync(int index, long rowId, string? value)
+    {
+        if (Disabled)
+        {
+            return;
+        }
+
+        _touchedRowFields.Add(RowFieldKey(rowId, "lineId"));
+        _snapshot = Draft.SetRowLineId(index, value);
+        if (OnEdited.HasDelegate)
+        {
+            await OnEdited.InvokeAsync();
+        }
+    }
+
+    private async Task HandleRowLengthAsync(int index, long rowId, string? value)
+    {
+        if (Disabled)
+        {
+            return;
+        }
+
+        _touchedRowFields.Add(RowFieldKey(rowId, "length"));
+        _snapshot = Draft.SetRowLength(index, value);
+        if (OnEdited.HasDelegate)
+        {
+            await OnEdited.InvokeAsync();
+        }
+    }
+
+    private async Task HandleRowQuantityAsync(int index, long rowId, string? value)
+    {
+        if (Disabled)
+        {
+            return;
+        }
+
+        _touchedRowFields.Add(RowFieldKey(rowId, "quantity"));
+        _snapshot = Draft.SetRowQuantity(index, value);
+        if (OnEdited.HasDelegate)
+        {
+            await OnEdited.InvokeAsync();
+        }
+    }
+
+    private async Task HandleAddRowAsync()
+    {
+        if (Disabled)
+        {
+            return;
+        }
+
+        _snapshot = Draft.AddRow();
+        if (OnEdited.HasDelegate)
+        {
+            await OnEdited.InvokeAsync();
+        }
+    }
+
+    private async Task HandleRemoveRowAsync(int index, long rowId)
+    {
+        if (Disabled)
+        {
+            return;
+        }
+
+        _touchedRowFields.Remove(RowFieldKey(rowId, "lineId"));
+        _touchedRowFields.Remove(RowFieldKey(rowId, "length"));
+        _touchedRowFields.Remove(RowFieldKey(rowId, "quantity"));
+        _snapshot = Draft.RemoveRow(index);
+        if (OnEdited.HasDelegate)
+        {
+            await OnEdited.InvokeAsync();
+        }
+    }
+
+    private void MarkHeaderTouched(string fieldPath)
+    {
+        _touchedHeaderFields.Add(fieldPath);
+        StateHasChanged();
+    }
+
+    private void MarkRowFieldTouched(long rowId, string fieldName)
+    {
+        _touchedRowFields.Add(RowFieldKey(rowId, fieldName));
+        StateHasChanged();
+    }
+
+    private string? GetVisibleHeaderError(ManualDemandSnapshot snapshot, string fieldPath)
+    {
+        var error = snapshot.GetFieldError(fieldPath);
+        if (string.IsNullOrWhiteSpace(error))
+        {
+            return null;
+        }
+
+        if (ShowAllErrors || _touchedHeaderFields.Contains(fieldPath))
+        {
+            return error;
+        }
+
+        var rawValue = fieldPath switch
+        {
+            ManualDemandFieldPaths.Material => snapshot.Material,
+            ManualDemandFieldPaths.Profile => snapshot.Profile,
+            ManualDemandFieldPaths.DemandUnit => snapshot.DemandUnit,
+            _ => string.Empty
+        };
+
+        return rawValue.Length > 0 ? error : null;
+    }
+
+    private string? GetVisibleRowError(
+        ManualDemandSnapshot snapshot,
+        long rowId,
+        int rowIndex,
+        string fieldPath,
+        string fieldName,
+        string rawValue)
+    {
+        var error = snapshot.GetFieldError(fieldPath);
+        if (string.IsNullOrWhiteSpace(error))
+        {
+            return null;
+        }
+
+        if (ShowAllErrors || _touchedRowFields.Contains(RowFieldKey(rowId, fieldName)) || rawValue.Length > 0)
+        {
+            return error;
+        }
+
+        return null;
+    }
+}

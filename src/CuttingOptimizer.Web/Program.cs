@@ -4,6 +4,7 @@ using CuttingOptimizer.Persistence;
 using CuttingOptimizer.Web.Components;
 using CuttingOptimizer.Web.Configuration;
 using CuttingOptimizer.Web.Http;
+using CuttingOptimizer.Web.Jobs;
 using CuttingOptimizer.Web.Workers;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,6 +15,7 @@ builder.Services.AddApiV1Boundary();
 builder.Services.AddPreviewEvaluation();
 builder.Services.AddCutSheetReporting();
 builder.Services.AddSingleton<IPortableSettingsSerializer, PortableSettingsJsonSerializer>();
+builder.Services.AddScoped<JobControlService>();
 
 var connectionString = Program.ResolveConnectionString(builder.Configuration);
 if (!string.IsNullOrWhiteSpace(connectionString))
