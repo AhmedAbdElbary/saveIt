@@ -517,6 +517,39 @@ affected ticket: [P1-24 / #25](https://github.com/AhmedAbdElbary/saveIt/issues/2
   `PreviewEndpointTests` implement and verify this contract. UI rendering
   remains scoped to [P1-24 / #25](https://github.com/AhmedAbdElbary/saveIt/issues/25).
 
+## TA-030 contract and approval evidence
+
+Owner: [P1-28 / #33](https://github.com/AhmedAbdElbary/saveIt/issues/33);
+affected ticket: [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34).
+
+- Approval evidence: User explicitly approved the `TA-030` PDF rendering
+  caching, resource bounds, download headers, and redacted error-code policy
+  prior to implementing [P1-28 / #33](https://github.com/AhmedAbdElbary/saveIt/issues/33).
+- Approved policy:
+  1. **No server-side PDF byte cache:** Render fresh from the committed
+     historical snapshot on every request and emit `Cache-Control: no-store`.
+  2. **Separate startup-validated bounds (`ReportRenderingOptions`):**
+     Distinct from `OptimizationLimits`, with defaults
+     `MaxConcurrentRenders = 2`, `AcquireWaitTimeout = 2s`,
+     `RenderTimeout = 10s`, and `MaxPdfBytes = 26_214_400` (25 MiB).
+  3. **Safe download headers and output validation:** Return
+     `Content-Type: application/pdf`,
+     `Content-Disposition: attachment; filename="cut-sheet-{jobId:D}.pdf"`
+     (via `CutSheetPdfDocument.BuildSuggestedFileName(jobId)`),
+     `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store` only after
+     verifying non-empty output within `MaxPdfBytes` starting with `%PDF-`.
+  4. **Redacted Problem Details error codes (`ApiContractConstants.ErrorCodes`):**
+     `500 report_rendering_failed` (on `CutSheetRenderingException`, uncovered
+     glyphs, native/font failures, or invalid/oversized PDF output),
+     `504 report_render_timeout` (cooperative render timeout caught before
+     global exception mapping so `ApiProblemDetailsMapper.IsPersistenceUnavailable`
+     never misclassifies it as `503 persistence_unavailable`), and
+     `503 report_renderer_busy` (concurrency semaphore acquire wait timeout).
+- Follow-through: `JobCutSheetReportService`, `ReportRenderingOptions`,
+  `ReportEndpoints` (`GET /api/v1/jobs/{id}/report.pdf`),
+  `ApiContractConstants.ErrorCodes`, `JobCutSheetReportServiceTests`, and
+  `ReportEndpointsIntegrationTests`.
+
 ## Execution clarifications approved 2026-12-15
 
 The user explicitly approved these decisions individually during the ticket
@@ -656,7 +689,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-027 | [P1-25 / #31](https://github.com/AhmedAbdElbary/saveIt/issues/31) | Browser polling/backoff and in-session idempotency-key retention details are settled. | Pending approval | Confirm bounded polling and safe retry behavior; an uncertain submission must not silently receive a new key. |
 | TA-028 | [P1-26 / #29](https://github.com/AhmedAbdElbary/saveIt/issues/29); [P1-28 / #33](https://github.com/AhmedAbdElbary/saveIt/issues/33), [P1-29 / #28](https://github.com/AhmedAbdElbary/saveIt/issues/28) | A PDF endpoint automatically supplies the result page's download action. | Invalid assumption | Give the UI action an explicit owner and dependency; verify it in the browser journey instead of leaving verification work to implement it. |
 | TA-029 | [P1-27 / #32](https://github.com/AhmedAbdElbary/saveIt/issues/32) | The chosen bundled font covers all accepted text and required Linux native assets already load. | Pending verification | User approved IBM Plex Sans (`@ibm/plex-sans@1.3.6`, Regular + Bold, SIL OFL-1.1) embedded with `OFL-1.1.txt` / `THIRD-PARTY-NOTICES.md`, no host-font fallback, and explicit `CutSheetRenderingException` naming uncovered Unicode code points (`2026-12-22 08:26 UTC`). Verified on Windows (`SkiaCutSheetPdfRendererTests`: 10/10 passed, including Extended Latin/Cyrillic/Greek extraction and CJK `U+92FC` rejection). Linux `ubuntu-24.04` native-asset loading and font-free semantic PDF verification pending PR CI run. |
-| TA-030 | [P1-28 / #33](https://github.com/AhmedAbdElbary/saveIt/issues/33); [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34) | PDF cache/resource limits are implied by the solver deadline. | Pending approval | Decide any additional report bounds/caching explicitly in scope; do not claim a solver budget constrains rendering. |
+| TA-030 | [P1-28 / #33](https://github.com/AhmedAbdElbary/saveIt/issues/33); [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34) | PDF cache/resource limits are implied by the solver deadline. | Approved | User approved TA-030 policy for [#33](https://github.com/AhmedAbdElbary/saveIt/issues/33): no server-side PDF byte cache (`Cache-Control: no-store`), separate startup-validated `ReportRenderingOptions` (`MaxConcurrentRenders = 2`, `AcquireWaitTimeout = 2s`, `RenderTimeout = 10s`, `MaxPdfBytes = 25 MiB`), safe download headers with non-empty/`%PDF-` output verification, and redacted Problem Details codes (`500 report_rendering_failed`, `504 report_render_timeout`, `503 report_renderer_busy`). See [TA-030 contract and approval evidence](#ta-030-contract-and-approval-evidence). |
 | TA-031 | [P1-29 / #28](https://github.com/AhmedAbdElbary/saveIt/issues/28); [P1-22 / #23](https://github.com/AhmedAbdElbary/saveIt/issues/23) | Automated accessibility thresholds, fixtures/selectors, and test readiness are completely specified. | Approved | User approved on 2026-12-22 07:45–07:50 UTC for `#23` baseline: zero axe-core violations across `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` (all impacts) via `Deque.AxeCore.Playwright` in `CuttingOptimizer.IntegrationTests`, plus keyboard, skip-link, focus-visible, `aria-invalid`/`aria-describedby`, non-color cue, and zero-CDN/external-request checks. Full-journey fixtures/selectors for `P1-29 / #28` remain pending that ticket's scope. |
 | TA-032 | [P1-30 / #35](https://github.com/AhmedAbdElbary/saveIt/issues/35) | Fault hooks and process/transaction barriers can be inferred from happy-path tests. | Pending approval | Define deterministic safe fault points and real rollback/restart scenarios; no broad process termination or production-data tests. |
 | TA-033 | [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34) | Approved starting ceilings are already proven throughput or memory guarantees. | Invalid assumption | Measure and report actual workloads/outcomes; additional resource/pass thresholds need approval, not silent escalation. |

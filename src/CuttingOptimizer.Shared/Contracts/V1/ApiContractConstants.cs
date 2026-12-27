@@ -22,7 +22,10 @@ public static class ApiContractConstants
             JobNotFound = "job_not_found", ResultNotAvailable = "result_not_available",
             IdempotencyKeyConflict = "idempotency_key_conflict", JobNotTerminal = "job_not_terminal",
             JobStateConflict = "job_state_conflict", PayloadTooLarge = "payload_too_large",
-            PersistenceUnavailable = "persistence_unavailable";
+            PersistenceUnavailable = "persistence_unavailable",
+            ReportRenderingFailed = "report_rendering_failed",
+            ReportRenderTimeout = "report_render_timeout",
+            ReportRendererBusy = "report_renderer_busy";
     }
 
     /// <summary>Stable field-level error codes attached to validation Problem Details.</summary>
