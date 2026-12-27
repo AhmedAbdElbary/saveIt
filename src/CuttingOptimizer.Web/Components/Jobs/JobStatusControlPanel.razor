@@ -117,7 +117,7 @@
                 @if (State.SubmissionPhase is SubmissionPhase.Idle or SubmissionPhase.ValidationRejected or SubmissionPhase.Submitting)
                 {
                     <CarbonButton Kind="CarbonButton.CarbonButtonKind.Primary"
-                                  Disabled="@(IsSubmitting || State.SubmissionPhase == SubmissionPhase.Submitting)"
+                                  Disabled="@(IsSubmitting || IsImportingSettings || State.SubmissionPhase == SubmissionPhase.Submitting)"
                                   data-submit-job="true"
                                   OnClick="OnSubmit">
                         @(IsSubmitting || State.SubmissionPhase == SubmissionPhase.Submitting ? "Submitting..." : "Submit job")
@@ -126,14 +126,14 @@
                 else if (State.SubmissionPhase == SubmissionPhase.SubmissionOutcomeUncertain)
                 {
                     <CarbonButton Kind="CarbonButton.CarbonButtonKind.Primary"
-                                  Disabled="@IsSubmitting"
+                                  Disabled="@(IsSubmitting || IsImportingSettings)"
                                   data-retry-same-key="true"
                                   OnClick="OnRetrySameKey">
                         @(IsSubmitting ? "Retrying..." : "Retry same key")
                     </CarbonButton>
 
                     <CarbonButton Kind="CarbonButton.CarbonButtonKind.Danger"
-                                  Disabled="@IsSubmitting"
+                                  Disabled="@(IsSubmitting || IsImportingSettings)"
                                   data-abandon-uncertain="true"
                                   OnClick="OnAbandonUncertain">
                         Abandon uncertain attempt &amp; reset key
@@ -142,7 +142,7 @@
                 else if (State.SubmissionPhase is SubmissionPhase.Accepted or SubmissionPhase.Conflict)
                 {
                     <CarbonButton Kind="CarbonButton.CarbonButtonKind.Secondary"
-                                  Disabled="@IsSubmitting"
+                                  Disabled="@(IsSubmitting || IsImportingSettings)"
                                   data-new-submission="true"
                                   OnClick="OnStartNewSubmission">
                         Start new submission
@@ -309,6 +309,9 @@
 
     [Parameter]
     public bool IsSubmitting { get; set; }
+
+    [Parameter]
+    public bool IsImportingSettings { get; set; }
 
     [Parameter]
     public bool IsRefreshing { get; set; }

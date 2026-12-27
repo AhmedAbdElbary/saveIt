@@ -394,6 +394,66 @@ public sealed class SubmitJobBrowserTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Late_cancel_response_from_previous_job_does_not_leak_pending_timeout_onto_new_job()
+    {
+        await using var db = await _pgFixture.CreateDatabaseAsync();
+        await PersistedJobSeedBuilder.ApplyMigrationsAsync(db);
+
+        var cancelGate = new GatedCancelState();
+        await using var host = StartKestrelHost(
+            db.ConnectionString,
+            enableWorker: false,
+            configureServices: services =>
+            {
+                DecorateJobCancellationPort(services, inner =>
+                {
+                    return new GatedJobCancellationPort(inner, cancelGate);
+                });
+            });
+
+        await using var context = await _browser!.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 900 }
+        });
+        var page = await context.NewPageAsync();
+        var tracker = AttachTracking(page, host.BaseUrl);
+
+        // Submit Job 1 and start a cancellation request that blocks on cancelGate.
+        await OpenSubmitJobPageAsync(page, host.BaseUrl);
+        await FillMinimalValidFormAsync(page);
+        await page.Locator("[data-submit-job='true']").ClickAsync();
+        await Assertions.Expect(page.Locator("[data-submit-accepted='true']")).ToBeVisibleAsync();
+
+        var panel = page.Locator("[data-job-control-panel='true']");
+        var job1Id = Guid.ParseExact((await panel.GetAttributeAsync("data-job-id"))!, "D");
+        cancelGate.ArmForJob(job1Id);
+
+        await page.Locator("[data-cancel-job='true']").ClickAsync();
+        await cancelGate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // While Job 1's cancellation is in flight, start a new submission and submit Job 2.
+        await page.Locator("[data-new-submission='true']").ClickAsync();
+        await Assertions.Expect(panel).ToHaveAttributeAsync("data-submission-phase", "Idle");
+        await page.Locator("[data-submit-job='true']").ClickAsync();
+        await Assertions.Expect(page.Locator("[data-submit-accepted='true']")).ToBeVisibleAsync();
+        var job2Id = Guid.ParseExact((await panel.GetAttributeAsync("data-job-id"))!, "D");
+        Assert.NotEqual(job1Id, job2Id);
+
+        // Release Job 1's delayed response carrying a pending timeout interruption.
+        cancelGate.ReleaseWithPendingTimeout(job1Id);
+        await page.Locator("[data-refresh-status='true']").ClickAsync();
+        await Assertions.Expect(page.Locator("[data-active-job-status='Queued']")).ToBeVisibleAsync();
+
+        // Job 2 must NOT inherit Job 1's pending-timeout banner and its Cancel button must remain usable.
+        Assert.Equal(0, await page.Locator("[data-cancel-state='pending-timeout']").CountAsync());
+        await Assertions.Expect(page.Locator("[data-cancel-job='true']")).ToBeEnabledAsync();
+        await page.Locator("[data-cancel-job='true']").ClickAsync();
+        await Assertions.Expect(page.Locator("[data-cancel-state='committed-cancelled']")).ToBeVisibleAsync();
+
+        tracker.AssertClean();
+    }
+
+    [Fact]
     public async Task Keyboard_navigation_320px_reflow_and_a11y_pass_on_submit_job_page()
     {
         await using var db = await _pgFixture.CreateDatabaseAsync();
@@ -472,6 +532,38 @@ public sealed class SubmitJobBrowserTests : IAsyncLifetime
                     else
                     {
                         inner = (IJobSubmissionPort)ActivatorUtilities.CreateInstance(provider, descriptor.ImplementationType!);
+                    }
+
+                    return decorator(inner);
+                },
+                descriptor.Lifetime));
+        }
+    }
+
+    private static void DecorateJobCancellationPort(
+        IServiceCollection services,
+        Func<IJobCancellationPort, IJobCancellationPort> decorator)
+    {
+        var descriptors = services.Where(static d => d.ServiceType == typeof(IJobCancellationPort)).ToList();
+        foreach (var descriptor in descriptors)
+        {
+            services.Remove(descriptor);
+            services.Add(ServiceDescriptor.Describe(
+                typeof(IJobCancellationPort),
+                provider =>
+                {
+                    IJobCancellationPort inner;
+                    if (descriptor.ImplementationInstance is IJobCancellationPort instance)
+                    {
+                        inner = instance;
+                    }
+                    else if (descriptor.ImplementationFactory is not null)
+                    {
+                        inner = (IJobCancellationPort)descriptor.ImplementationFactory(provider);
+                    }
+                    else
+                    {
+                        inner = (IJobCancellationPort)ActivatorUtilities.CreateInstance(provider, descriptor.ImplementationType!);
                     }
 
                     return decorator(inner);
@@ -627,6 +719,76 @@ public sealed class SubmitJobBrowserTests : IAsyncLifetime
             }
 
             return await _inner.AcceptAsync(command, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private sealed class GatedCancelState
+    {
+        private Guid _gatedJobId;
+        private readonly TaskCompletionSource<InterruptionRecordResult> _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void ArmForJob(Guid jobId)
+        {
+            _gatedJobId = jobId;
+        }
+
+        public bool ShouldGate(Guid jobId)
+        {
+            return _gatedJobId != Guid.Empty && _gatedJobId == jobId;
+        }
+
+        public Task<InterruptionRecordResult> WaitForReleaseAsync()
+        {
+            Entered.TrySetResult();
+            return _release.Task;
+        }
+
+        public void ReleaseWithPendingTimeout(Guid jobId)
+        {
+            var timeoutSnapshot = new JobStatusSnapshot(
+                jobId,
+                PersistedJobSeedBuilder.DefaultOwner,
+                JobStatus.Running,
+                new JobInterruption(JobInterruptionKind.Timeout, BaseTimeUtc.AddMinutes(2)),
+                null,
+                null,
+                null,
+                true,
+                1,
+                false,
+                BaseTimeUtc,
+                BaseTimeUtc.AddMinutes(2),
+                null);
+            _release.TrySetResult(new InterruptionRecordResult(
+                InterruptionRecordOutcome.InterruptionRecordedPending,
+                timeoutSnapshot));
+        }
+    }
+
+    private sealed class GatedJobCancellationPort : IJobCancellationPort
+    {
+        private readonly IJobCancellationPort _inner;
+        private readonly GatedCancelState _state;
+
+        public GatedJobCancellationPort(IJobCancellationPort inner, GatedCancelState state)
+        {
+            _inner = inner;
+            _state = state;
+        }
+
+        public Task<InterruptionRecordResult> RequestCancellationAsync(
+            Guid jobId,
+            DateTime utcNow,
+            CancellationToken cancellationToken = default)
+        {
+            if (_state.ShouldGate(jobId))
+            {
+                return _state.WaitForReleaseAsync();
+            }
+
+            return _inner.RequestCancellationAsync(jobId, utcNow, cancellationToken);
         }
     }
 

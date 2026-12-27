@@ -41,7 +41,8 @@
                                       OnDraftChanged="HandleSettingsDraftChangedAsync">
                             <ActionsContent>
                                 <SettingsFileActions Draft="_settingsDraft"
-                                                     Serializer="PortableSettingsSerializer" />
+                                                     Serializer="PortableSettingsSerializer"
+                                                     ImportingChanged="HandleSettingsImportingChanged" />
                             </ActionsContent>
                         </SettingsForm>
                     </fieldset>
@@ -60,6 +61,7 @@
                 <JobStatusControlPanel State="controlSnapshot"
                                        ValidationErrors="_lastValidationErrors"
                                        IsSubmitting="_isSubmitting"
+                                       IsImportingSettings="_isImportingSettings"
                                        IsRefreshing="_isRefreshing"
                                        IsCancelling="_isCancelling"
                                        HasPendingTimeout="_hasPendingTimeout"
@@ -87,9 +89,11 @@
     private bool _hasPendingTimeout;
     private DateTime? _pendingInterruptionRecordedAtUtc;
     private bool _showAllErrors;
+    private bool _isImportingSettings;
     private bool _isSubmitting;
     private bool _isRefreshing;
     private bool _isCancelling;
+    private long _inFlightCancelGeneration;
     private bool _isInteractive;
     private bool _disposed;
 
@@ -168,6 +172,17 @@
         return Task.CompletedTask;
     }
 
+    private void HandleSettingsImportingChanged(bool isImporting)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _isImportingSettings = isImporting;
+        StateHasChanged();
+    }
+
     private void HandleDemandEdited()
     {
         if (_disposed || _controlState is null || _controlState.IsEditingLocked)
@@ -181,7 +196,7 @@
 
     private async Task HandleSubmitAsync()
     {
-        if (_disposed || _isSubmitting || _settingsDraft is null || _demandDraft is null || _controlState is null)
+        if (_disposed || _isSubmitting || _isImportingSettings || _settingsDraft is null || _demandDraft is null || _controlState is null)
         {
             return;
         }
@@ -211,7 +226,7 @@
                 idempotencyKey,
                 _lifetimeCts.Token);
 
-            if (_disposed)
+            if (_disposed || submitToken != _controlState.CurrentSubmitAttemptToken)
             {
                 return;
             }
@@ -261,7 +276,7 @@
 
     private async Task HandleAbandonUncertain()
     {
-        if (_disposed || _isSubmitting || _controlState is null)
+        if (_disposed || _isSubmitting || _isImportingSettings || _controlState is null)
         {
             return;
         }
@@ -274,12 +289,15 @@
         await StopPollLoopAsync();
         ClearObservedInterruption();
         _lastValidationErrors = null;
+        _isRefreshing = false;
+        _isCancelling = false;
+        _inFlightCancelGeneration = 0;
         _controlState.AbandonUncertainAttemptAndResetKey();
     }
 
     private async Task HandleStartNewSubmission()
     {
-        if (_disposed || _isSubmitting || _controlState is null)
+        if (_disposed || _isSubmitting || _isImportingSettings || _controlState is null)
         {
             return;
         }
@@ -293,6 +311,9 @@
         ClearObservedInterruption();
         _lastValidationErrors = null;
         _showAllErrors = false;
+        _isRefreshing = false;
+        _isCancelling = false;
+        _inFlightCancelGeneration = 0;
         _controlState.StartNewSubmission();
     }
 
@@ -328,11 +349,13 @@
             return;
         }
 
+        var expectedGeneration = _controlState.CurrentTrackingGeneration;
         _isCancelling = true;
+        _inFlightCancelGeneration = expectedGeneration;
         try
         {
             var result = await JobControlService.RequestCancellationAsync(jobId, _lifetimeCts.Token);
-            if (_disposed)
+            if (_disposed || _controlState.CurrentTrackingGeneration != expectedGeneration)
             {
                 return;
             }
@@ -358,7 +381,12 @@
         }
         finally
         {
-            _isCancelling = false;
+            if (_inFlightCancelGeneration == expectedGeneration)
+            {
+                _isCancelling = false;
+                _inFlightCancelGeneration = 0;
+            }
+
             if (!_disposed)
             {
                 StateHasChanged();
@@ -450,11 +478,14 @@
                     await Task.Delay(delay, _timeProvider, cancellationToken);
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
+
                 pollToken = 0;
                 jobId = Guid.Empty;
+                long expectedGeneration = 0;
                 await InvokeAsync(() =>
                 {
-                    if (_disposed || _controlState is null)
+                    if (_disposed || cancellationToken.IsCancellationRequested || _controlState is null)
                     {
                         return;
                     }
@@ -462,13 +493,14 @@
                     if (_controlState.TryBeginPollDispatch(out pollToken) && _controlState.Current.ActiveJobId is { } id)
                     {
                         jobId = id;
+                        expectedGeneration = _controlState.CurrentTrackingGeneration;
                         shouldDispatch = true;
                         _isRefreshing = true;
                         StateHasChanged();
                     }
                 });
 
-                if (!shouldDispatch)
+                if (!shouldDispatch || cancellationToken.IsCancellationRequested)
                 {
                     break;
                 }
@@ -484,7 +516,10 @@
                     {
                         await InvokeAsync(() =>
                         {
-                            _isRefreshing = false;
+                            if (!_disposed && _controlState is not null && _controlState.CurrentTrackingGeneration == expectedGeneration)
+                            {
+                                _isRefreshing = false;
+                            }
                         });
                     }
                 }
@@ -497,7 +532,7 @@
                 var continuePolling = false;
                 await InvokeAsync(() =>
                 {
-                    if (_disposed || _controlState is null)
+                    if (_disposed || cancellationToken.IsCancellationRequested || _controlState is null || _controlState.CurrentTrackingGeneration != expectedGeneration)
                     {
                         return;
                     }
