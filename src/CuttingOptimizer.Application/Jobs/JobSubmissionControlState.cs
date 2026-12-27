@@ -139,6 +139,8 @@ public sealed class JobSubmissionControlState : IDisposable
     private int? _lastPollStatusCode;
 
     private CancellationControlState _cancellationState = CancellationControlState.Idle;
+    private long _nextCancelToken;
+    private long _activeCancelToken;
     private long _submitAttemptToken;
     private long _trackingGeneration;
     private string? _lastErrorMessage;
@@ -282,6 +284,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _activePollToken = 0;
         _isPollInFlight = false;
         _isManualRefreshPending = false;
+        _activeCancelToken = 0;
 
         if (IsTerminalStatus(snapshot.Status))
         {
@@ -646,13 +649,13 @@ public sealed class JobSubmissionControlState : IDisposable
     }
 
     /// <summary>
-    /// Begins a cancellation request for the active non-terminal job and returns the
-    /// <paramref name="trackingGeneration"/> fence token that must be supplied when the request completes.
+    /// Begins a cancellation request for the active non-terminal job and returns a unique
+    /// per-attempt <paramref name="cancelToken"/> fence token that must be supplied when the request completes.
     /// </summary>
-    public bool BeginCancelRequest(out long trackingGeneration)
+    public bool BeginCancelRequest(out long cancelToken)
     {
         ThrowIfDisposed();
-        trackingGeneration = 0;
+        cancelToken = 0;
         if (!_activeJobId.HasValue)
         {
             throw new InvalidOperationException("Cannot request cancellation without an active job.");
@@ -671,23 +674,29 @@ public sealed class JobSubmissionControlState : IDisposable
 
         _cancellationState = CancellationControlState.RequestInFlight;
         _lastCancelErrorMessage = null;
-        trackingGeneration = _trackingGeneration;
+        _activeCancelToken = ++_nextCancelToken;
+        cancelToken = _activeCancelToken;
         Commit();
         return true;
     }
 
     /// <summary>
-    /// Records cancellation acceptance for <paramref name="trackingGeneration"/> without overwriting
-    /// any already-committed terminal outcome. Obsolete generations are ignored.
+    /// Records cancellation acceptance for <paramref name="cancelToken"/> without overwriting
+    /// any already-committed terminal outcome. Obsolete or already-consumed tokens are ignored.
     /// </summary>
     public JobSubmissionControlSnapshot RecordCancelAccepted(
-        long trackingGeneration,
+        long cancelToken,
         JobStatusSnapshot? snapshot = null)
     {
-        if (_disposed || trackingGeneration != _trackingGeneration || !_activeJobId.HasValue)
+        if (_disposed
+            || !_activeJobId.HasValue
+            || cancelToken <= 0
+            || cancelToken != _activeCancelToken)
         {
             return _current;
         }
+
+        _activeCancelToken = 0;
 
         if (_currentJobStatus.HasValue && IsTerminalStatus(_currentJobStatus.Value))
         {
@@ -734,19 +743,24 @@ public sealed class JobSubmissionControlState : IDisposable
     }
 
     /// <summary>
-    /// Records a failed cancellation request for <paramref name="trackingGeneration"/> without overwriting
+    /// Records a failed cancellation request for <paramref name="cancelToken"/> without overwriting
     /// any committed terminal outcome or downgrading an already-observed pending cancellation.
-    /// Obsolete generations are ignored.
+    /// Obsolete or already-consumed tokens are ignored.
     /// </summary>
     public JobSubmissionControlSnapshot RecordCancelFailed(
-        long trackingGeneration,
+        long cancelToken,
         string? errorMessage = null,
         JobStatusSnapshot? authoritativeSnapshot = null)
     {
-        if (_disposed || trackingGeneration != _trackingGeneration || !_activeJobId.HasValue)
+        if (_disposed
+            || !_activeJobId.HasValue
+            || cancelToken <= 0
+            || cancelToken != _activeCancelToken)
         {
             return _current;
         }
+
+        _activeCancelToken = 0;
 
         if (_currentJobStatus.HasValue && IsTerminalStatus(_currentJobStatus.Value))
         {
@@ -789,6 +803,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _submitAttemptToken++;
         _trackingGeneration++;
         _activePollToken = 0;
+        _activeCancelToken = 0;
         _isPollInFlight = false;
         _isManualRefreshPending = false;
         _nextPollDelay = null;
@@ -870,6 +885,7 @@ public sealed class JobSubmissionControlState : IDisposable
 
         if (IsTerminalStatus(snapshot.Status))
         {
+            _activeCancelToken = 0;
             _cancellationState = MapTerminalCancellationState(snapshot.Status);
         }
         else if (snapshot.PendingInterruption is { } pending)
@@ -902,6 +918,7 @@ public sealed class JobSubmissionControlState : IDisposable
         _isPollInFlight = false;
         _isManualRefreshPending = false;
         _lastPollStatusCode = null;
+        _activeCancelToken = 0;
         _cancellationState = CancellationControlState.Idle;
         _lastErrorMessage = null;
         _lastCancelErrorMessage = null;

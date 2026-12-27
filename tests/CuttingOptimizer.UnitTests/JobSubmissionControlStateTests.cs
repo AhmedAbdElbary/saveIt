@@ -733,6 +733,42 @@ public sealed class JobSubmissionControlStateTests
         Assert.Equal(0, state.Current.ConsecutiveTransientFailures);
     }
 
+    [Fact]
+    public void Late_cancel_callbacks_from_previous_attempt_on_same_job_are_ignored()
+    {
+        var clock = new ManualTimeProvider(BaseTimeUtc);
+        using var state = new JobSubmissionControlState(clock);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var jobId = Guid.NewGuid();
+
+        state.BeginSubmit(out var attempt);
+        state.RecordSubmitAccepted(CreateSnapshot(jobId, JobStatus.Running, now), attempt);
+
+        Assert.True(state.BeginCancelRequest(out var cancelToken1));
+        state.RecordCancelFailed(cancelToken1, "Cancel 1 timed out");
+        Assert.Equal(CancellationControlState.Idle, state.Current.CancellationState);
+
+        // Retry cancellation on the same job receives a distinct token.
+        Assert.True(state.BeginCancelRequest(out var cancelToken2));
+        Assert.NotEqual(cancelToken1, cancelToken2);
+        Assert.Equal(CancellationControlState.RequestInFlight, state.Current.CancellationState);
+
+        // Late failure and acceptance from attempt #1 must not affect attempt #2's in-flight state.
+        state.RecordCancelFailed(cancelToken1, "Late fail 1");
+        state.RecordCancelAccepted(cancelToken1);
+        Assert.Equal(CancellationControlState.RequestInFlight, state.Current.CancellationState);
+        Assert.False(state.Current.HasPendingInterruption);
+        Assert.False(state.BeginCancelRequest());
+
+        // Attempt #2 completes normally and consumes its token so replay is also ignored.
+        state.RecordCancelAccepted(cancelToken2);
+        Assert.Equal(CancellationControlState.PendingCancellation, state.Current.CancellationState);
+        Assert.True(state.Current.HasPendingInterruption);
+
+        state.RecordCancelFailed(cancelToken2, "Replayed failure");
+        Assert.Equal(CancellationControlState.PendingCancellation, state.Current.CancellationState);
+    }
+
     private static JobStatusSnapshot CreateSnapshot(
         Guid jobId,
         JobStatus status,
