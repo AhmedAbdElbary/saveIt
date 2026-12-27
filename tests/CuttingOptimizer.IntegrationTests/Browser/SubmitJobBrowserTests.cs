@@ -484,6 +484,26 @@ public sealed class SubmitJobBrowserTests : IAsyncLifetime
         var focusedAfterTab = await page.EvaluateAsync<string>("() => document.activeElement?.id ?? ''");
         Assert.Equal("settings-stock-length", focusedAfterTab);
 
+        // Removing a demand row restores focus to the neighboring row's Remove button, then Add row when empty.
+        await page.Locator("#demand-add-row").ClickAsync();
+        await page.Locator("#demand-add-row").ClickAsync();
+        await Assertions.Expect(page.Locator("[data-demand-row-index]")).ToHaveCountAsync(2);
+        var secondRowRemoveId = await page.Locator("[data-remove-demand-row='1']").GetAttributeAsync("id");
+        Assert.False(string.IsNullOrWhiteSpace(secondRowRemoveId));
+        await page.Locator("[data-remove-demand-row='0']").FocusAsync();
+        await page.Keyboard.PressAsync("Enter");
+        await Assertions.Expect(page.Locator("[data-demand-row-index]")).ToHaveCountAsync(1);
+        await page.WaitForFunctionAsync(
+            "expectedId => document.activeElement?.id === expectedId",
+            secondRowRemoveId,
+            new PageWaitForFunctionOptions { Timeout = 5_000 });
+        await page.Keyboard.PressAsync("Enter");
+        await Assertions.Expect(page.Locator("[data-demand-row-index]")).ToHaveCountAsync(0);
+        await page.WaitForFunctionAsync(
+            "() => document.activeElement?.id === 'demand-add-row'",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 5_000 });
+
         await AssertNoAxeViolationsAsync(page, "/jobs/new (1280x900)");
 
         // 320px reflow check with zero horizontal overflow.

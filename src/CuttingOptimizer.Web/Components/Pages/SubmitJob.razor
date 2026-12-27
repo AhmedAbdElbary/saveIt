@@ -91,6 +91,7 @@
     private bool _showAllErrors;
     private bool _isImportingSettings;
     private bool _isSubmitting;
+    private bool _isResetting;
     private bool _isRefreshing;
     private bool _isCancelling;
     private long _inFlightCancelGeneration;
@@ -276,7 +277,7 @@
 
     private async Task HandleAbandonUncertain()
     {
-        if (_disposed || _isSubmitting || _isImportingSettings || _controlState is null)
+        if (_disposed || _isSubmitting || _isResetting || _isImportingSettings || _controlState is null)
         {
             return;
         }
@@ -286,18 +287,27 @@
             return;
         }
 
-        await StopPollLoopAsync();
-        ClearObservedInterruption();
-        _lastValidationErrors = null;
-        _isRefreshing = false;
-        _isCancelling = false;
-        _inFlightCancelGeneration = 0;
-        _controlState.AbandonUncertainAttemptAndResetKey();
+        _isResetting = true;
+        try
+        {
+            // Reset state before awaiting poll shutdown so overlapping clicks cannot re-enter in the old phase.
+            ClearObservedInterruption();
+            _lastValidationErrors = null;
+            _isRefreshing = false;
+            _isCancelling = false;
+            _inFlightCancelGeneration = 0;
+            _controlState.AbandonUncertainAttemptAndResetKey();
+            await StopPollLoopAsync();
+        }
+        finally
+        {
+            _isResetting = false;
+        }
     }
 
     private async Task HandleStartNewSubmission()
     {
-        if (_disposed || _isSubmitting || _isImportingSettings || _controlState is null)
+        if (_disposed || _isSubmitting || _isResetting || _isImportingSettings || _controlState is null)
         {
             return;
         }
@@ -307,14 +317,23 @@
             return;
         }
 
-        await StopPollLoopAsync();
-        ClearObservedInterruption();
-        _lastValidationErrors = null;
-        _showAllErrors = false;
-        _isRefreshing = false;
-        _isCancelling = false;
-        _inFlightCancelGeneration = 0;
-        _controlState.StartNewSubmission();
+        _isResetting = true;
+        try
+        {
+            // Reset state before awaiting poll shutdown so overlapping clicks cannot throw InvalidOperationException.
+            ClearObservedInterruption();
+            _lastValidationErrors = null;
+            _showAllErrors = false;
+            _isRefreshing = false;
+            _isCancelling = false;
+            _inFlightCancelGeneration = 0;
+            _controlState.StartNewSubmission();
+            await StopPollLoopAsync();
+        }
+        finally
+        {
+            _isResetting = false;
+        }
     }
 
     private async Task HandleRefreshStatusAsync()
@@ -512,15 +531,25 @@
                 }
                 finally
                 {
-                    if (!_disposed && !cancellationToken.IsCancellationRequested)
+                    if (!_disposed)
                     {
-                        await InvokeAsync(() =>
+                        try
                         {
-                            if (!_disposed && _controlState is not null && _controlState.CurrentTrackingGeneration == expectedGeneration)
+                            await InvokeAsync(() =>
                             {
-                                _isRefreshing = false;
-                            }
-                        });
+                                if (!_disposed && _controlState is not null && _controlState.CurrentTrackingGeneration == expectedGeneration)
+                                {
+                                    _isRefreshing = false;
+                                    StateHasChanged();
+                                }
+                            });
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                        }
+                        catch (InvalidOperationException)
+                        {
+                        }
                     }
                 }
 

@@ -1,6 +1,7 @@
 @using System.Globalization
 @using CuttingOptimizer.Application.Jobs
-@implements IDisposable
+@implements IAsyncDisposable
+@inject IJSRuntime JSRuntime
 
 @{
     var snapshot = _snapshot;
@@ -117,7 +118,8 @@
                              data-demand-row-id="@rowId">
                             <div class="saveit-demand-row-header">
                                 <span class="saveit-demand-row-label">Row @(rowIndex + 1)</span>
-                                <CarbonButton Kind="CarbonButton.CarbonButtonKind.Ghost"
+                                <CarbonButton id="@($"demand-row-{rowId}-remove")"
+                                              Kind="CarbonButton.CarbonButtonKind.Ghost"
                                               Size="CarbonButton.CarbonButtonSize.Small"
                                               Disabled="@Disabled"
                                               aria-label="@($"Remove demand row {rowIndex + 1}")"
@@ -172,7 +174,8 @@
             }
 
             <div class="saveit-demand-actions">
-                <CarbonButton Kind="CarbonButton.CarbonButtonKind.Secondary"
+                <CarbonButton id="demand-add-row"
+                              Kind="CarbonButton.CarbonButtonKind.Secondary"
                               Size="CarbonButton.CarbonButtonSize.Small"
                               Disabled="@Disabled"
                               data-add-demand-row="true"
@@ -185,8 +188,14 @@
 </section>
 
 @code {
+    private const string FocusModulePath = "./Components/Jobs/ManualDemandForm.razor.js";
+    private const string AddRowButtonId = "demand-add-row";
+
     private readonly HashSet<string> _touchedHeaderFields = new(StringComparer.Ordinal);
     private readonly HashSet<string> _touchedRowFields = new(StringComparer.Ordinal);
+    private readonly CancellationTokenSource _lifetimeCts = new();
+    private IJSObjectReference? _focusModule;
+    private string? _pendingFocusElementId;
     private ManualDemandDraft? _subscribedDraft;
     private ManualDemandSnapshot _snapshot = null!;
     private bool _disposed;
@@ -203,10 +212,55 @@
     [Parameter]
     public EventCallback OnEdited { get; set; }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         _disposed = true;
         UnsubscribeDraft();
+
+        try
+        {
+            await _lifetimeCts.CancelAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        if (_focusModule is not null)
+        {
+            try
+            {
+                await _focusModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            _focusModule = null;
+        }
+
+        _lifetimeCts.Dispose();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_pendingFocusElementId is not { } elementId || _disposed)
+        {
+            return;
+        }
+
+        _pendingFocusElementId = null;
+        await RestoreFocusAsync(elementId);
     }
 
     protected override void OnParametersSet()
@@ -344,9 +398,43 @@
         _touchedRowFields.Remove(RowFieldKey(rowId, "length"));
         _touchedRowFields.Remove(RowFieldKey(rowId, "quantity"));
         _snapshot = Draft.RemoveRow(index);
+        if (_snapshot.Rows.Count == 0)
+        {
+            _pendingFocusElementId = AddRowButtonId;
+        }
+        else
+        {
+            var neighborIndex = index < _snapshot.Rows.Count ? index : _snapshot.Rows.Count - 1;
+            _pendingFocusElementId = $"demand-row-{_snapshot.Rows[neighborIndex].RowId}-remove";
+        }
+
         if (OnEdited.HasDelegate)
         {
             await OnEdited.InvokeAsync();
+        }
+    }
+
+    private async Task RestoreFocusAsync(string elementId)
+    {
+        try
+        {
+            _focusModule ??= await JSRuntime.InvokeAsync<IJSObjectReference>(
+                "import",
+                _lifetimeCts.Token,
+                FocusModulePath);
+            await _focusModule.InvokeVoidAsync("restoreFocusIfLost", _lifetimeCts.Token, elementId);
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+        }
+        catch (ObjectDisposedException) when (_disposed)
+        {
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
         }
     }
 
