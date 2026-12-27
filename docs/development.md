@@ -672,3 +672,32 @@ without modifying any out-of-scope files.
 
 Hosted Linux CI (`build-and-test`, `browser-and-a11y`, and `pages.yml`) was not
 executed locally and awaits pull-request publication.
+
+## Capacity and stopping-budget measurements (P1-31 / #34)
+
+Heavy full-cap measurement tests (`1,000` rows, `10,000` expanded pieces,
+`1,000,000` evaluation budget, `1 MiB` portable settings round-trip, and
+multi-bar SkiaSharp PDF rendering) are tagged with
+`[Trait("Category", "Capacity")]`. Default CI (`build-and-test` in
+`.github/workflows/ci.yml`) excludes both browser and capacity runs via:
+
+```powershell
+dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --filter "Category!=Browser&Category!=Capacity" --verbosity minimal
+```
+
+Run the heavy capacity and stopping-budget tests reproducibly with:
+
+```powershell
+dotnet test tests/CuttingOptimizer.UnitTests/CuttingOptimizer.UnitTests.csproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~CapacityAndStoppingBudgetTests" --logger "console;verbosity=detailed"
+dotnet test tests/CuttingOptimizer.IntegrationTests/CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~CapacityAndStoppingIntegrationTests|Category=Capacity" --logger "console;verbosity=detailed"
+```
+
+Automated assertions check deterministic invariants only (exact caps,
+`EvaluationsUsed <= WorkBudget`, `TA-009` precedence, material balance, single
+active solver, `25`/pass recovery, `5s` finalization budget, `TA-030` PDF
+bounds, and `PdfPig` semantic checks) rather than brittle wall-clock or memory
+thresholds. Note that `CuttingOptimizer.Web` reads its PostgreSQL 18 connection
+string from `ConnectionStrings:CuttingOptimizer` (not `DefaultConnection`,
+which appears in the historical P1-11 note above). See
+[capacity-and-stopping-report.md](capacity-and-stopping-report.md) for recorded
+host specs, actual measurements, and limitations.
