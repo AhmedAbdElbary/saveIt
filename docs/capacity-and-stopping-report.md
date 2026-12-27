@@ -9,7 +9,7 @@ This report records reproducible boundary verification and actual observed measu
 | Field | Value |
 | --- | --- |
 | Base commit SHA (`develop`) | `57fe9dc107fc5ab2d9a190149dfe35a990df0db4` (originally branched from `3dd50bd7a804e15d1660d890a2dcfec37f2d67eb`) |
-| Tested feature commit SHA | `88e96cebad7fcdd08cf29d2f7c962c685c926ced` (branch `feature/34-capacity-stopping-measurements`; all unit, architecture, and integration capacity suites re-run on this exact state) |
+| Tested feature commit SHA | `c89134ac4fec0e15d3657085463195f52b4132af` (branch `feature/34-capacity-stopping-measurements`; all unit, architecture, and integration capacity suites re-run on this exact state) |
 | Issue | [P1-31 / #34](https://github.com/AhmedAbdElbary/saveIt/issues/34) |
 | Operating system | Microsoft Windows 11 Pro `10.0.26300` (64-bit) |
 | CPU | Intel(R) Core(TM) i7-10750H @ 2.60 GHz (6 cores / 12 logical processors) |
@@ -37,14 +37,14 @@ This report records reproducible boundary verification and actual observed measu
 
 | Workload | Key metrics observed |
 | --- | --- |
-| Unit full-cap (`1,000` rows × `10` = `10,000` expanded pieces, `1,000,000` eval budget, `10s` ceiling) | `createMs=6`, `solveMs=477`, `evaluationsUsed=1,000,000`, `termination=WorkBudgetExhausted`, `hasPlan=True`, `usedBars=10,000`, `discardedUnits=48,000,000`, `reusableUnits=90,432,000,000`, `allocatedBytes=126,442,904` (~120.6 MiB), `gc0=21`, `gc1=3`, `gc2=2` |
-| Unit eval exhaustion (`40` rows × `3` = `120` expanded pieces, `WasteThenBars`, `1,000,000` eval budget) | `solveMs=1,575`, `evaluationsUsed=1,000,000`, `termination=WorkBudgetExhausted`, `usedBars=29`, `discardedUnits=556,800`, `allocatedBytes=283,330,744` (~270.2 MiB), `gc0=46`, `gc1=2`, `gc2=1` |
-| Integration full-cap (`POST /api/v1/jobs` + real PG 18 + `DurableJobWorker`, `1,000` rows × `10`) | `payloadBytes=48,298`, `submitMs=127`, `endToEndMs=2,859`, `status=Succeeded`, `committedReason=WorkBudgetExhausted`, `rawReason=WorkBudgetExhausted`, `hasPlan=True`, `workingSetBeforeBytes=237,846,528` (~226.8 MiB), `workingSetAfterBytes=276,828,160` (~264.0 MiB), `gc0=29`, `gc1=8`, `gc2=2` |
-| Active cancellation checkpoint (`POST /api/v1/jobs/{id}/cancel` during blocked solve) | `cancelToTerminalMs=5,125` (observed on the approved 5-second `LeaseRenewalInterval` renewal tick; committed `Cancelled`, `IsUsageEligible=true`) |
-| SkiaSharp PDF multi-bar (`50` bars × `10` = `500` pieces, `PdfPig` verified) | `renderMs=683`, `pdfBytes=392,082` (~382.9 KiB), `pages=53`, `allocatedBytes=5,799,296` (~5.5 MiB) |
-| HTTP PDF endpoint — small saved job (`GET /api/v1/jobs/{id}/report.pdf` through PG 18) | `httpSmallPdfMs=417`, `httpSmallPdfBytes=195,778` (~191.2 KiB), `httpSmallPdfPages=2`, `Cache-Control: no-store` |
-| HTTP PDF endpoint — persisted 50-bar/500-piece job (`GET /api/v1/jobs/{id}/report.pdf` through PG 18, `PdfPig` verified) | `httpLargePdfMs=426`, `httpLargePdfBytes=392,082` (~382.9 KiB), `httpLargePdfPages=53`, `Cache-Control: no-store` |
-| Portable settings exact `1 MiB` (`1,048,576` B) import/export | `importMs=28`, `importAllocatedBytes=28,112` (~27.5 KiB), `exportMs=3`, `exportBytes=316` |
+| Unit full-cap (`1,000` rows × `10` = `10,000` expanded pieces, `1,000,000` eval budget, `10s` ceiling) | `createMs=5`, `solveMs=455`, `evaluationsUsed=1,000,000`, `termination=WorkBudgetExhausted`, `hasPlan=True`, `usedBars=10,000`, `discardedUnits=48,000,000`, `reusableUnits=90,432,000,000`, `allocatedBytes=126,443,000` (~120.6 MiB), `gc0=21`, `gc1=3`, `gc2=2` |
+| Unit eval exhaustion (`40` rows × `3` = `120` expanded pieces, `WasteThenBars`, `1,000,000` eval budget) | `solveMs=1,311`, `evaluationsUsed=1,000,000`, `termination=WorkBudgetExhausted`, `usedBars=29`, `discardedUnits=556,800`, `allocatedBytes=283,295,560` (~270.2 MiB), `gc0=46`, `gc1=2`, `gc2=1` |
+| Integration full-cap (`POST /api/v1/jobs` + real PG 18 + `DurableJobWorker`, `1,000` rows × `10`) | `payloadBytes=48,298`, `submitMs=125`, `endToEndMs=2,124`, `status=Succeeded`, `committedReason=WorkBudgetExhausted`, `rawReason=WorkBudgetExhausted`, `hasPlan=True`, `workingSetBeforeBytes=234,696,704` (~223.8 MiB), `workingSetAfterBytes=277,188,608` (~264.3 MiB), `gc0=29`, `gc1=8`, `gc2=2` |
+| Active cancellation checkpoint (`POST /api/v1/jobs/{id}/cancel` during blocked solve) | `cancelToTerminalMs=5,096` (observed on the approved 5-second `LeaseRenewalInterval` renewal tick; committed `Cancelled`, `IsUsageEligible=true`) |
+| SkiaSharp PDF multi-bar (`50` bars × `10` = `500` pieces, `PdfPig` verified) | `renderMs=451`, `pdfBytes=392,082` (~382.9 KiB), `pages=53`, `allocatedBytes=5,770,704` (~5.5 MiB) |
+| HTTP PDF endpoint — small saved job (`GET /api/v1/jobs/{id}/report.pdf` through PG 18) | `httpSmallPdfMs=249`, `httpSmallPdfBytes=195,843` (~191.3 KiB), `httpSmallPdfPages=2`, `Cache-Control: no-store` |
+| HTTP PDF endpoint — persisted 50-bar/500-piece job (`GET /api/v1/jobs/{id}/report.pdf` through PG 18, `PdfPig` verified) | `httpLargePdfMs=300`, `httpLargePdfBytes=392,082` (~382.9 KiB), `httpLargePdfPages=53`, `Cache-Control: no-store` |
+| Portable settings exact `1 MiB` (`1,048,576` B) import/export | `importMs=17`, `importAllocatedBytes=48,696` (~47.6 KiB), `exportMs=1`, `exportBytes=316` |
 
 ## Invariant verification summary (`TA-033`)
 
@@ -74,7 +74,7 @@ dotnet test tests/CuttingOptimizer.IntegrationTests/CuttingOptimizer.Integration
 
 ## Results recorded for this run
 
-- `CuttingOptimizer.ArchitectureTests`: **10 passed, 0 failed, 0 skipped** (`5.64 s`, run on `88e96ce`).
-- `CapacityAndStoppingBudgetTests` (UnitTests, includes 2 `Category=Capacity` tests): **8 passed, 0 failed, 0 skipped** (`5.39 s`, run on `88e96ce`).
-- `CapacityAndStoppingIntegrationTests` + `Category=Capacity` (IntegrationTests, real PG 18 Testcontainers + `PdfPig`): **10 passed, 0 failed, 0 skipped** (`46.16 s`, run on `88e96ce`).
-- **Known gaps:** Linux (`ubuntu-24.04`) capacity timings and `libSkiaSharp.so` rendering were not executed locally; hosted PR CI remains responsible for Linux verification. No additional throughput/memory CI thresholds were added (`TA-033`).
+- `CuttingOptimizer.ArchitectureTests`: **10 passed, 0 failed, 0 skipped** (`4.30 s`, run on `c89134a`).
+- `CapacityAndStoppingBudgetTests` (UnitTests, includes 2 `Category=Capacity` tests): **8 passed, 0 failed, 0 skipped** (`3.79 s`, run on `c89134a`).
+- `CapacityAndStoppingIntegrationTests` + `Category=Capacity` (IntegrationTests, real PG 18 Testcontainers + `PdfPig`): **10 passed, 0 failed, 0 skipped** (`32.07 s`, run on `c89134a`).
+- **Known gaps:** `Category=Capacity` is excluded from default PR CI (`build-and-test` runs `--filter "Category!=Browser&Category!=Capacity"`). Consequently, Linux (`ubuntu-24.04`) `Category=Capacity` timings remain manual/unexecuted until run explicitly on Linux. Hosted PR CI still executes the non-capacity tests (including `libSkiaSharp.so` rendering in non-capacity integration tests). No additional throughput/memory CI thresholds were added (`TA-033`).
