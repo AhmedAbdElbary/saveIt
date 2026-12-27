@@ -97,13 +97,18 @@ public sealed class FullStackBrowserHostFixture : IAsyncLifetime
         bool enableWorker = true,
         IReadOnlyDictionary<string, string?>? configOverrides = null,
         Action<IServiceCollection>? configureServices = null,
+        bool applyMigrations = true,
         CancellationToken cancellationToken = default)
     {
         var pgFixture = EnsurePostgreSql();
         var database = await pgFixture.CreateDatabaseAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         try
         {
-            await PersistedJobSeedBuilder.ApplyMigrationsAsync(database, cancellationToken).ConfigureAwait(false);
+            if (applyMigrations)
+            {
+                await PersistedJobSeedBuilder.ApplyMigrationsAsync(database, cancellationToken).ConfigureAwait(false);
+            }
+
             var factory = new RealKestrelFactory(
                 database.ConnectionString,
                 enableWorker,

@@ -29,6 +29,10 @@ internal static class BrowserTestSupport
         {
             tracker.RecordResponse(response.Url, response.Status, response.Request.ResourceType);
         };
+        page.RequestFailed += (_, request) =>
+        {
+            tracker.RecordRequestFailed(request.Url, request.ResourceType, request.Failure);
+        };
         page.PageError += (_, error) =>
         {
             tracker.PageErrors.Add(error);
@@ -320,6 +324,22 @@ internal static class BrowserTestSupport
             }
         }
 
+        public void RecordRequestFailed(string url, string resourceType, string? failure)
+        {
+            if (!IsTrackedAssetResourceType(resourceType))
+            {
+                return;
+            }
+
+            if (_allowReportFailures && IsReportPdfUrl(url))
+            {
+                return;
+            }
+
+            var reason = string.IsNullOrWhiteSpace(failure) ? "failed" : failure;
+            FailedAssets.Add($"{reason} ({resourceType}) {url}");
+        }
+
         public void RecordConsoleError(string text, string? location)
         {
             if (_allowReportFailures && IsExpectedFetchErrorConsoleMessage(text, location))
@@ -344,6 +364,15 @@ internal static class BrowserTestSupport
             Assert.True(
                 ConsoleErrors.Count == 0,
                 "Browser console errors: " + string.Join("; ", ConsoleErrors));
+        }
+
+        private static bool IsTrackedAssetResourceType(string resourceType)
+        {
+            return string.Equals(resourceType, "stylesheet", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(resourceType, "script", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(resourceType, "font", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(resourceType, "image", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(resourceType, "other", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsReportPdfUrl(string url)

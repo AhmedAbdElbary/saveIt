@@ -388,6 +388,7 @@ public sealed class FullJourneyBrowserTests : IClassFixture<FullStackBrowserHost
             page,
             $"{session.BaseUrl}/jobs",
             "[data-jobs-page='true'][data-interactive='true']");
+        await Assertions.Expect(page.Locator($"[data-job-row-id='{succeededSeed.Job.JobId:D}']")).ToBeVisibleAsync();
         await BrowserTestSupport.AssertNoHorizontalOverflowAsync(page, $"/jobs ({label})");
         await BrowserTestSupport.AssertNoAxeViolationsAsync(page, $"/jobs ({label})");
 
@@ -395,6 +396,9 @@ public sealed class FullJourneyBrowserTests : IClassFixture<FullStackBrowserHost
             page,
             $"{session.BaseUrl}/jobs/{succeededSeed.Job.JobId:D}",
             "[data-job-detail-page='true'][data-interactive='true']");
+        await Assertions.Expect(page.Locator("[data-job-status-card='true']")).ToHaveAttributeAsync("data-job-status", "Succeeded");
+        await Assertions.Expect(page.Locator("[data-job-result-section='true']")).ToBeVisibleAsync();
+        await Assertions.Expect(page.Locator("[data-usage-audit-section='true']")).ToBeVisibleAsync();
         await BrowserTestSupport.AssertNoHorizontalOverflowAsync(page, $"/jobs/{{id}} ({label})");
         await BrowserTestSupport.AssertNoAxeViolationsAsync(page, $"/jobs/{{id}} ({label})");
 
@@ -513,6 +517,43 @@ public sealed class FullJourneyBrowserTests : IClassFixture<FullStackBrowserHost
         Assert.Equal(0, await page.Locator("[data-job-status-card='true']").CountAsync());
         Assert.Equal(0, await page.Locator("[data-job-result-section='true']").CountAsync());
         await BrowserTestSupport.AssertNoAxeViolationsAsync(page, "/jobs/{id} (503 Persistence unavailable)");
+
+        tracker.AssertClean();
+    }
+
+    [Fact]
+    public async Task Configured_db_query_failure_ui_presents_accessible_alert_without_false_success()
+    {
+        // Isolated PostgreSQL 18 database without migrations so real queries fail deterministically.
+        await using var session = await _fixture.StartIsolatedAsync(enableWorker: false, applyMigrations: false);
+        await using var context = await _fixture.Browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 900 }
+        });
+        var page = await context.NewPageAsync();
+        var tracker = BrowserTestSupport.AttachTracking(page, session.BaseUrl);
+
+        await BrowserTestSupport.OpenInteractivePageAsync(
+            page,
+            $"{session.BaseUrl}/jobs",
+            "[data-jobs-page='true'][data-interactive='true']");
+        var jobsError = page.Locator("[data-jobs-error='true']");
+        await Assertions.Expect(jobsError).ToBeVisibleAsync();
+        await Assertions.Expect(jobsError.Locator("[role='alert']")).ToBeVisibleAsync();
+        Assert.Equal(0, await page.Locator("[data-jobs-empty='true']").CountAsync());
+        Assert.Equal(0, await page.Locator("[data-job-row-id]").CountAsync());
+        await BrowserTestSupport.AssertNoAxeViolationsAsync(page, "/jobs (configured DB query failure)");
+
+        await BrowserTestSupport.OpenInteractivePageAsync(
+            page,
+            $"{session.BaseUrl}/jobs/{Guid.NewGuid():D}",
+            "[data-job-detail-page='true'][data-interactive='true']");
+        var detailError = page.Locator("[data-job-load-error='true']");
+        await Assertions.Expect(detailError).ToBeVisibleAsync();
+        await Assertions.Expect(detailError.Locator("[role='alert']")).ToBeVisibleAsync();
+        Assert.Equal(0, await page.Locator("[data-job-status-card='true']").CountAsync());
+        Assert.Equal(0, await page.Locator("[data-job-result-section='true']").CountAsync());
+        await BrowserTestSupport.AssertNoAxeViolationsAsync(page, "/jobs/{id} (configured DB query failure)");
 
         tracker.AssertClean();
     }

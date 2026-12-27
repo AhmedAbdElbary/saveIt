@@ -136,44 +136,51 @@ public sealed class SettingsPreviewCoordinatorTests
     public async Task Out_of_order_async_responses_from_older_draft_revision_are_discarded()
     {
         var evaluator = new PreviewEvaluator();
-        var pending = new Dictionary<long, TaskCompletionSource<CreationResult<PreviewEvaluationResult>>>();
-        var requests = new List<PreviewEvaluationRequest>();
+        var pending = new List<(PreviewEvaluationRequest Request, TaskCompletionSource<CreationResult<PreviewEvaluationResult>> Tcs)>();
+        var stateChanges = 0;
 
         var draft = new SettingsDraftController();
         using var coordinator = new SettingsPreviewCoordinator(
             draft,
             (request, _) =>
             {
-                requests.Add(request);
                 var tcs = new TaskCompletionSource<CreationResult<PreviewEvaluationResult>>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
-                pending[request.InputRevision] = tcs;
+                pending.Add((request, tcs));
                 return tcs.Task;
             });
+        coordinator.StateChanged += _ =>
+        {
+            Interlocked.Increment(ref stateChanges);
+        };
 
         ApplyValidMmDraft(draft, stockLength: "100", bladeWidth: "3", kerfMode: "ActualCut", minReusable: "10");
         var rev1 = draft.InputRevision;
+        var rev1Task = coordinator.RefreshAsync();
 
         draft.SetStockLength("200");
         var rev2 = draft.InputRevision;
+        var rev2Task = coordinator.RefreshAsync();
         Assert.True(rev2 > rev1);
-        Assert.True(pending.ContainsKey(rev1));
-        Assert.True(pending.ContainsKey(rev2));
 
-        // Complete newer revision (rev2) first.
-        var rev2Result = evaluator.Evaluate(requests.First(r => r.InputRevision == rev2));
-        pending[rev2].SetResult(rev2Result);
-        await WaitUntilAsync(() => coordinator.Current.Status == SettingsPreviewStatus.Ready);
+        var rev1Entry = pending.Last(p => p.Request.InputRevision == rev1);
+        var rev2Entry = pending.Last(p => p.Request.InputRevision == rev2);
+
+        // Complete newer revision (rev2) first and await the coordinator task.
+        rev2Entry.Tcs.SetResult(evaluator.Evaluate(rev2Entry.Request));
+        await rev2Task;
+        var stateChangesAfterRev2 = Volatile.Read(ref stateChanges);
+        Assert.Equal(SettingsPreviewStatus.Ready, coordinator.Current.Status);
         Assert.Equal(rev2, coordinator.Current.CurrentResult!.InputRevision);
         Assert.Equal(
             LengthOperations.Parse("200", LengthUnit.Millimeter, allowZero: false).InternalValue,
             coordinator.Current.CurrentResult.Bar.StockLength.InternalValue);
 
-        // Complete older revision (rev1) afterwards — MUST be discarded.
-        var rev1Result = evaluator.Evaluate(requests.First(r => r.InputRevision == rev1));
-        pending[rev1].SetResult(rev1Result);
-        await Task.Delay(50);
+        // Complete older revision (rev1) afterwards and await its coordinator task — MUST be discarded without firing StateChanged.
+        rev1Entry.Tcs.SetResult(evaluator.Evaluate(rev1Entry.Request));
+        await rev1Task;
 
+        Assert.Equal(stateChangesAfterRev2, Volatile.Read(ref stateChanges));
         Assert.Equal(SettingsPreviewStatus.Ready, coordinator.Current.Status);
         Assert.Equal(rev2, coordinator.Current.CurrentResult!.InputRevision);
         Assert.Equal(
@@ -186,6 +193,7 @@ public sealed class SettingsPreviewCoordinatorTests
     {
         var evaluator = new PreviewEvaluator();
         var pending = new List<(PreviewEvaluationRequest Request, TaskCompletionSource<CreationResult<PreviewEvaluationResult>> Tcs)>();
+        var stateChanges = 0;
 
         var draft = new SettingsDraftController();
         using var coordinator = new SettingsPreviewCoordinator(
@@ -197,26 +205,34 @@ public sealed class SettingsPreviewCoordinatorTests
                 pending.Add((request, tcs));
                 return tcs.Task;
             });
+        coordinator.StateChanged += _ =>
+        {
+            Interlocked.Increment(ref stateChanges);
+        };
 
         ApplyValidMmDraft(draft, stockLength: "100", bladeWidth: "3", kerfMode: "ActualCut", minReusable: "10");
         var draftRevision = draft.InputRevision;
+        var olderTask = coordinator.RefreshAsync();
+        var olderEntry = pending[^1];
 
         var sampleSwitchTask = coordinator.SelectSampleAsync(PreviewSamplePresets.NearEndBoundaryId);
-        Assert.Equal(2, pending.Count);
-        Assert.Equal(draftRevision, pending[0].Request.InputRevision);
-        Assert.Equal(draftRevision, pending[1].Request.InputRevision);
+        var newerEntry = pending[^1];
+        Assert.Equal(draftRevision, olderEntry.Request.InputRevision);
+        Assert.Equal(draftRevision, newerEntry.Request.InputRevision);
 
-        // Resolve second sample request (near-end 99 mm) first.
-        pending[1].Tcs.SetResult(evaluator.Evaluate(pending[1].Request));
+        // Resolve second sample request (near-end 99 mm) first and await its coordinator task.
+        newerEntry.Tcs.SetResult(evaluator.Evaluate(newerEntry.Request));
         await sampleSwitchTask;
+        var stateChangesAfterNewer = Volatile.Read(ref stateChanges);
         Assert.Equal(SettingsPreviewStatus.Ready, coordinator.Current.Status);
         Assert.Equal(PreviewSamplePresets.NearEndBoundaryId, coordinator.Current.SelectedSample.Id);
         Assert.Single(coordinator.Current.CurrentResult!.SampleDemand);
 
-        // Late completion of first sample request (exact-fit 48/49 mm) MUST be discarded.
-        pending[0].Tcs.SetResult(evaluator.Evaluate(pending[0].Request));
-        await Task.Delay(50);
+        // Late completion of first sample request (exact-fit 48/49 mm) MUST be discarded without firing StateChanged.
+        olderEntry.Tcs.SetResult(evaluator.Evaluate(olderEntry.Request));
+        await olderTask;
 
+        Assert.Equal(stateChangesAfterNewer, Volatile.Read(ref stateChanges));
         Assert.Equal(PreviewSamplePresets.NearEndBoundaryId, coordinator.Current.SelectedSample.Id);
         Assert.Single(coordinator.Current.CurrentResult!.SampleDemand);
         Assert.Equal(PreviewEvaluationStatus.Infeasible, coordinator.Current.CurrentResult.EvaluationStatus);
