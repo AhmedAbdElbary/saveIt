@@ -3,6 +3,7 @@
 [![CI](https://github.com/AhmedAbdElbary/saveIt/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/AhmedAbdElbary/saveIt/actions/workflows/ci.yml)
 [![Pages verification](https://github.com/AhmedAbdElbary/saveIt/actions/workflows/pages.yml/badge.svg?branch=develop)](https://github.com/AhmedAbdElbary/saveIt/actions/workflows/pages.yml)
 [![.NET 10](https://img.shields.io/badge/.NET-10-512BD4)](global.json)
+[![Architecture diagram](https://gitdiagram.com/diagram-badge.svg)](https://gitdiagram.com/ahmedabdelbary/saveit?utm_source=readme&utm_medium=badge)
 
 **Plan one-dimensional cuts and account for every millimeter of stock.** Enter the
 lengths and quantities you need, then compare how blade width, end trims and
