@@ -386,9 +386,16 @@ authentication technology and flows remain to be selected in Phase 2.
 
 ## 12. Details intentionally left for implementation design
 
-The walkthrough settled architecture and scope, not every operational default.
-The following remain explicit implementation-design tasks, to be resolved before
-their dependent acceptance gate:
+> **Status (`2026-12-28`):** All Phase 1 scoped design decisions listed below
+> are now settled, implemented, and accepted (`#37` / `TA-035`, `QD-052`). See
+> the [Ticket assumptions register](ticket-assumptions-register.md) for each
+> approved contract, the [Phase 1 acceptance matrix](phase-1-acceptance-matrix.md)
+> for verification evidence, and the [Phase 1 handoff](phase-1-handoff.md) for
+> approved post-Phase 1 residual limitations.
+
+The original walkthrough settled architecture and scope, not every operational
+default. The items below are retained as historical traceability of the
+implementation-design tasks resolved before Phase 1 acceptance:
 
 - TA-010/012/013/016: remaining API envelopes, paging, keys, errors, lifecycle
   evidence, storage layout and transaction predicates.

@@ -14,15 +14,18 @@ bar and separates recoverable material from waste.
 | | Standalone browser | Hosted application |
 |---|---|---|
 | Runtime | Blazor WebAssembly, static files | ASP.NET Core, interactive server-side Blazor |
-| Available today | Settings, live preview, demand entry, local optimization, cancellation and printable cut sheets | Settings, file import/export and live preview at `/settings`; `POST /api/v1/preview` |
-| Data lifetime | In memory until reload. Export settings or print results to keep them. | PostgreSQL adapters exist, but the end-to-end job workflow is still in development. |
+| Available today | Settings, live preview, demand entry, local optimization, cancellation and printable cut sheets ([live on GitHub Pages](https://ahmedabdelbary.github.io/saveIt/)) | Settings & live preview (`/settings`), `/api/v1/preview`, durable background jobs (`/jobs/new`, `/jobs`, `/jobs/{id}`, `/api/v1/jobs`), saved-result SkiaSharp PDF cut sheets (`/report.pdf`), usage tracking (`/usage`), cancellation, and single-host Docker Compose deployment |
+| Data lifetime | In memory until reload. Export settings or print results to keep them. | PostgreSQL 18 durable job persistence, attempt leases, crash recovery, and immutable historical result/settings snapshots |
 | Intended use | Run a complete calculation without an application server or database | Trusted internal deployment, not a public multi-user service |
 
 ## Quick start
 
-Use the [`develop` branch](https://github.com/AhmedAbdElbary/saveIt/tree/develop)
+Use the **[live standalone browser app on GitHub Pages](https://ahmedabdelbary.github.io/saveIt/)**
+with no installation required.
+
+To run the standalone edition locally, use the [`develop` branch](https://github.com/AhmedAbdElbary/saveIt/tree/develop)
 and the exact [.NET SDK pinned in `global.json`](global.json). From the repository
-root, run the standalone edition in PowerShell:
+root, run in PowerShell:
 
 ```powershell
 dotnet restore .\src\CuttingOptimizer.Web.Wasm --locked-mode
@@ -33,6 +36,9 @@ Open **[the local workspace](http://127.0.0.1:5187/)**. The settings preview use
 illustrative demand; it does not run the optimizer. Enter your own rows under
 **Demand**, select **Optimize locally**, then **Print cut sheet / Save as PDF**.
 Printing includes every bar, not just the current page.
+
+To run the hosted application with PostgreSQL 18, durable background jobs, and
+saved-result PDF reports, follow the [single-host Docker Compose runbook](docs/deployment-and-recovery.md).
 
 ## Worked example
 
@@ -110,11 +116,16 @@ flowchart TB
 - **Browser boundary:** WASM compiles the same [settings serializer source](src/CuttingOptimizer.Infrastructure/Configuration/PortableSettingsJsonSerializer.cs)
   without referencing the Infrastructure assembly. It uses the browser print
   dialog, not the server PDF renderer. Local runs create no durable jobs or usage records.
-- **Hosted boundary:** [Persistence](src/CuttingOptimizer.Persistence) implements
-  migrations, idempotent submission, execution leases, metered start and read
-  queries. The [Web host](src/CuttingOptimizer.Web/Program.cs) does not yet expose
-  a complete job API. Worker execution, atomic finalization, recovery, job
-  controls and saved-result PDF delivery remain on the [roadmap](docs/phase-1-implementation-plan.md).
+- **Hosted boundary:** Phase 1 is complete and accepted (`2026-12-28`, `#37` /
+  `TA-035`). The [Web host](src/CuttingOptimizer.Web/Program.cs) exposes the full
+  `/api/v1` job, preview, cancellation, usage, and saved-result PDF API alongside
+  the interactive Carbon Blazor UI (`/settings`, `/jobs/new`, `/jobs`,
+  `/jobs/{id}`). `DurableJobWorker` coordinates PostgreSQL 18 leases, metered
+  start, atomic terminal finalization, crash recovery, and bounded retries,
+  packaged for restricted single-host deployment via Docker Compose. See the
+  [deployment and recovery runbook](docs/deployment-and-recovery.md),
+  [Phase 1 acceptance matrix](docs/phase-1-acceptance-matrix.md), and
+  [Phase 1 handoff](docs/phase-1-handoff.md).
 
 ## Technical specifications
 
@@ -168,9 +179,9 @@ dotnet test .\tests\CuttingOptimizer.ArchitectureTests -c Release --no-build --n
 | [Unit tests](tests/CuttingOptimizer.UnitTests) | Physical invariants, worked examples, deterministic search and interruption behavior |
 | [Architecture tests](tests/CuttingOptimizer.ArchitectureTests) | Project references, compiled layer boundaries and the serializer source exception |
 | [Integration tests](tests/CuttingOptimizer.IntegrationTests) | ASP.NET Core, PostgreSQL 18 via Docker/Testcontainers, PDF output, Playwright Chromium and axe accessibility checks |
-| [Pages workflow](.github/workflows/pages.yml) | Static publishing at `/` and `/saveIt/`, deep-link reloads and browser workflows. Live deployment requires manual dispatch. |
+| [Pages workflow](.github/workflows/pages.yml) | Static publishing at `/` and `/saveIt/`, deep-link reloads and browser workflows. Live deployment runs automatically on pushes to `develop` and `main`, plus manual `workflow_dispatch`. |
 
 See [developer setup](docs/development.md) for the full test environment and
 [branch and review policy](docs/repository-branch-and-review-policy.md) before contributing.
 
-**Design references:** [Architecture and roadmap](docs/architecture-decisions-and-roadmap.md) · [UI and accessibility](docs/ui-design-and-settings-preview.md) · [Decision register](docs/ticket-assumptions-register.md) · [Agent guide](AGENTS.md)
+**Design references:** [Architecture and roadmap](docs/architecture-decisions-and-roadmap.md) · [UI and accessibility](docs/ui-design-and-settings-preview.md) · [Deployment and recovery](docs/deployment-and-recovery.md) · [Phase 1 acceptance matrix](docs/phase-1-acceptance-matrix.md) · [Phase 1 handoff](docs/phase-1-handoff.md) · [Decision register](docs/ticket-assumptions-register.md) · [Agent guide](AGENTS.md)
