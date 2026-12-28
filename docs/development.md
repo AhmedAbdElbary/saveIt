@@ -798,8 +798,8 @@ Hosted Linux `ubuntu-24.04` CI verification runs on the pull request.
 See [phase-1-acceptance-matrix.md](phase-1-acceptance-matrix.md) for full
 requirement-to-PR/commit/test traceability and
 [phase-1-handoff.md](phase-1-handoff.md) for the operational readiness summary,
-residual limitations, and proposed `AGENTS.md` synchronization diff (awaiting
-explicit user confirmation).
+accepted residual limitations, and applied `AGENTS.md` synchronization record
+(`2026-12-28`, `QD-052`).
 
 ### Verification on `c7bd80d` (`origin/develop`, 2026-12-28)
 

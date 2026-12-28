@@ -125,9 +125,14 @@ If saving fails, report the failure explicitly.
 
 ## Documentation authority and current project state
 
-The repository contains the .NET 10 solution and its eight production projects and
-three test projects. The bounded optimizer and standalone browser workflow are
-distinct from hosted job processing. Recheck the checkout before making claims
+The repository contains the .NET 10 solution with eight production projects and
+three test projects. Phase 1 core implementation (domain, deterministic 1D
+heuristic, PostgreSQL 18 durable jobs/usage/worker/recovery, `/api/v1` API,
+portable settings JSON v1, Carbon Blazor UI with live preview, SkiaSharp PDF cut
+sheets, single-host Docker Compose packaging, and standalone WASM/GitHub Pages
+edition) is merged on `develop` and accepted on `2026-12-28` (`#37` / `TA-035`).
+The bounded optimizer and standalone browser workflow remain distinct from
+hosted job processing. Recheck the checkout before making claims
 about capabilities; update this statement as later work is accepted.
 
 | Document | Responsibility |
@@ -140,6 +145,12 @@ about capabilities; update this statement as later work is accepted.
 | [UI design and settings preview](docs/ui-design-and-settings-preview.md) | Carbon references, configuration-screen behavior, accessibility, and UI acceptance criteria. |
 | [Ticket planning and scope grouping](docs/ticket-planning-and-grouping.md) | Reusable scope definitions, labels, ticket structure, dependency and parallel-work conventions for future planning. |
 | [Ticket assumptions register](docs/ticket-assumptions-register.md) | Central human-readable ticket assumptions, actual issue references, status, impact, and approval/verification evidence. |
+| [Portable settings JSON contract](docs/portable-settings-contract.md) | Approved `schemaVersion: 1` strict JSON file format and golden validation cases (`TA-020`). |
+| [Limits and business impact](docs/limits-and-business-impact.md) | Configurable `OptimizationLimits` operational ceilings vs. fixed physical/text contracts. |
+| [Capacity and stopping report](docs/capacity-and-stopping-report.md) | Reproducible full-cap workload measurements and invariant-only CI policy (`TA-033`). |
+| [Deployment and recovery runbook](docs/deployment-and-recovery.md) | Restricted single-host Compose topology, secret injection, migrations, health probes, and backup/restore (`TA-034`). |
+| [Phase 1 acceptance matrix](docs/phase-1-acceptance-matrix.md) | Requirement-to-artifact/test evidence matrix, CI/local runs, and residual limitations (`TA-035`). |
+| [Phase 1 handoff](docs/phase-1-handoff.md) | Phase 1 completion summary, operational readiness, and approved `AGENTS.md` sync record. |
 | [Session records](docs/sessions/) | Structured conversation/handoff context; not authority to override approved specifications. Ignore while studying, planning, implementing, or reviewing code and PRs unless explicitly instructed by the user. |
 | [Save-session skill](.github/skills/save-session/SKILL.md) | Shared procedure for automatic task/handoff saves and the `/save-session` command. |
 | [Initial consolidated brief](docs/20261024-Initial%20project%20brief%20consolidation%20with%20gemini.md) | Historical background only; conflicting examples and phase assignments are superseded. |
@@ -343,7 +354,7 @@ Successful execution or a deeper search is not proof of optimality.
 - Keep server configuration separate. Imported settings cannot change trusted
   ownership, database provider, or server resource ceilings.
 - Keep explanatory comments in documentation/code, not exported JSON.
-  The documented configuration fragment is illustrative, not a final schema.
+  Follow the approved [portable settings JSON v1 contract](docs/portable-settings-contract.md).
 
 ## Durable jobs, cancellation, and recovery
 
@@ -375,7 +386,7 @@ Successful execution or a deeper search is not proof of optimality.
   passes validation. Preserve interrupted status and make no optimality claim.
 - The first durably recorded interruption wins between cancellation and timeout.
   Use increasing fences and durable compare-and-swap claims; exact SQL remains
-  scoped to the persistence tickets.
+  implemented in `CuttingOptimizer.Persistence` (`TA-016`).
 
 ## Authoritative usage and billing boundary
 
@@ -506,13 +517,17 @@ do not invent build/test commands or claim checks were run when they were not.
 
 ## Open decisions and future scope
 
-The following are intentionally unresolved, not permission to assume defaults:
+All Phase 1 scoped design decisions are settled and recorded in the
+[Ticket assumptions register](docs/ticket-assumptions-register.md) (`TA-003`
+through `TA-040`). Phase 1 acceptance, residual limitations, and this guide
+synchronization were approved by the user on `2026-12-28` (`#37` / `TA-035`,
+`QD-052`). Post-Phase 1 items intentionally deferred:
 
-- Candidate counting, move enumeration, checkpoints and algorithm version.
-- Remaining HTTP envelopes, machine codes, paging and key constraints.
-- Lifecycle evidence, SQL predicates, crash reconciliation and budget expiry.
-- Portable schema and migrations, file transfer, preview details, Carbon theme,
-  browser polling, PDF assets/layout and report resource policy.
+- Multi-script PDF fallback fonts and HarfBuzz shaping beyond IBM Plex Sans
+  Extended Latin, Cyrillic, and Greek (`TA-029` Option A / `QD-051`).
+- Linux `ubuntu-24.04` execution of `Category=Capacity` benchmarks (`TA-033`).
+- Optional digest/patch pinning of `mcr.microsoft.com/dotnet/aspnet:10.0` in
+  `Dockerfile`.
 
 Use the [approved baseline](docs/phase-1-implementation-plan.md#approved-product-and-technical-baseline)
 for the settled heuristic, limits, retry schedule, retention and API fields.

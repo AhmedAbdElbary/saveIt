@@ -1,6 +1,6 @@
 # Phase 1 handoff summary (P1-33 / #37)
 
-> **Status:** Complete verification recorded against `origin/develop` (`c7bd80d79dca53d2ea93c08f01421e961f03a0db`). All automated checks (**977/977** on both hosted Linux CI and local Windows) and the isolated `docker compose -p saveit-accept-p133` full journey passed. Final sign-off awaits explicit user approval of residual limitations (§3) and the proposed `AGENTS.md` diff (§4).
+> **Status:** Complete verification **and explicit user acceptance** recorded against `origin/develop` (`c7bd80d79dca53d2ea93c08f01421e961f03a0db`). All automated checks (**977/977** on both hosted Linux CI and local Windows) and the isolated `docker compose -p saveit-accept-p133` full journey passed. On `2026-12-28`, the user explicitly approved all 6 Phase 1 residual limitations (§3, `TA-035` / `QD-052`) and authorized applying the `AGENTS.md` synchronization diff (§4).
 
 ## 1. Completion summary
 
@@ -28,9 +28,9 @@ See [Phase 1 acceptance matrix](phase-1-acceptance-matrix.md) for the complete r
 - **Integrated Compose journey (`-p saveit-accept-p133`):** **PASS** (`2026-12-28T12:18:36Z–12:20:12Z`) — `--no-cache` build (`sha256:aadc108e2705f8082980a58bc57229867021b2af6e6849b0644b2374e6c5f2fc`), loopback `127.0.0.1:18080`, `0` PostgreSQL host ports, `1` replica, idempotent double `--migrate`, `/health/live` + `/health/ready` `200`, bad `Host` `400`, side-effect-free `/api/v1/preview`, job submit/replay/`409` conflict/`Succeeded`/result/usage, `193,299`-byte `IBMPlexSans` PDF (`PdfPig`-verified), idempotent pre-start cancellation (`isEligible=false`, `attempts=[]`), restart recovery, `pg_dump`/`pg_restore` parity (`job_attempts=1 | job_results=1 | job_usage_records=1 | jobs=2`), and clean `down -v` teardown. See [acceptance matrix §3](phase-1-acceptance-matrix.md#3-isolated-docker-compose-full-journey-verification--p-saveit-accept-p133).
 - **Security / scope gate:** Phase 1 **remains strictly internal single-owner**. Do **not** expose port `8080` or `5432` publicly. Public authentication, RBAC, TLS termination, and user-scoped isolation are mandatory Phase 2 prerequisites.
 
-## 3. Residual limitations requiring explicit user acceptance
+## 3. Residual limitations (approved by user on `2026-12-28`, `QD-052`)
 
-Please confirm acceptance of the following Phase 1 boundaries before closing `#37`:
+The user explicitly accepted all six Phase 1 residual limitations below on `2026-12-28` (`TA-035`):
 
 1. **PDF Unicode script boundary (`TA-029` Option A, `QD-051`, `#86`):** Bundled IBM Plex Sans Regular + Bold (SIL OFL-1.1) supports Extended Latin, Cyrillic, and Greek only; uncovered code points (e.g., CJK `U+92FC`) fail explicitly with `CutSheetRenderingException` (`500 report_rendering_failed`). Multi-script fallback fonts and HarfBuzz shaping remain post-Phase 1.
 2. **Initial-load `<h1>` replacement on SignalR hydration (`#86`):** `Routes.razor` renders `<FocusOnNavigate Selector="h1" />` only when `Accept` contains `blazor-enhanced-nav=on` so full-page loads keep `.cds--skip-to-content` as the first `Tab` stop. `@rendermode InteractiveServer` pages replace prerendered `<h1>` elements when the SignalR circuit attaches; focus-to-`<h1>` applies to enhanced client-side navigations only.
@@ -39,9 +39,9 @@ Please confirm acceptance of the following Phase 1 boundaries before closing `#3
 5. **Cooperative deadlines (`QD-006`, `TA-017`):** Deadlines are checked cooperatively at `TA-009` checkpoints (plus separate `5s` validation/finalization budget); no process-isolation hard kill.
 6. **Floating runtime patch tag (`TA-004`, advisory):** `Dockerfile` pins the build SDK (`mcr.microsoft.com/dotnet/sdk:10.0.403`) while the runtime stage uses `mcr.microsoft.com/dotnet/aspnet:10.0` (digest/patch pinning deferred as an optional hardening improvement).
 
-## 4. Proposed `AGENTS.md` synchronization diff (NOT applied — awaiting user confirmation)
+## 4. Applied `AGENTS.md` synchronization diff (approved by user on `2026-12-28`, `QD-052`)
 
-Per `AGENTS.md` ("Keep this file synchronized, with user confirmation"), `AGENTS.md` was **not** modified in this change. Below is the exact proposed diff for user approval:
+Per `AGENTS.md` ("Keep this file synchronized, with user confirmation"), the user explicitly approved applying the synchronization diff below on `2026-12-28`. `AGENTS.md` has been updated in this PR (`#104`) with the acceptance status noted (`2026-12-28`, `#37` / `TA-035`, `QD-052`):
 
 ```diff
 --- a/AGENTS.md
@@ -73,7 +73,7 @@ Per `AGENTS.md` ("Keep this file synchronized, with user confirmation"), `AGENTS
 +| [Capacity and stopping report](docs/capacity-and-stopping-report.md) | Reproducible full-cap workload measurements and invariant-only CI policy (`TA-033`). |
 +| [Deployment and recovery runbook](docs/deployment-and-recovery.md) | Restricted single-host Compose topology, secret injection, migrations, health probes, and backup/restore (`TA-034`). |
 +| [Phase 1 acceptance matrix](docs/phase-1-acceptance-matrix.md) | Requirement-to-artifact/test evidence matrix, CI/local runs, and residual limitations (`TA-035`). |
-+| [Phase 1 handoff](docs/phase-1-handoff.md) | Phase 1 completion summary, operational readiness, and proposed `AGENTS.md` sync diff. |
++| [Phase 1 handoff](docs/phase-1-handoff.md) | Phase 1 completion summary, operational readiness, and approved `AGENTS.md` sync record. |
  | [Session records](docs/sessions/) | Structured conversation/handoff context; not authority to override approved specifications. Ignore while studying, planning, implementing, or reviewing code and PRs unless explicitly instructed by the user. |
  | [Save-session skill](.github/skills/save-session/SKILL.md) | Shared procedure for automatic task/handoff saves and the `/save-session` command. |
  | [Initial consolidated brief](docs/20261024-Initial%20project%20brief%20consolidation%20with%20gemini.md) | Historical background only; conflicting examples and phase assignments are superseded. |
@@ -108,8 +108,9 @@ Per `AGENTS.md` ("Keep this file synchronized, with user confirmation"), `AGENTS
 -  browser polling, PDF assets/layout and report resource policy.
 +All Phase 1 scoped design decisions are settled and recorded in the
 +[Ticket assumptions register](docs/ticket-assumptions-register.md) (`TA-003`
-+through `TA-040`). Phase 1 acceptance and residual-limitation sign-off remain
-+tracked under `#37` (`TA-035`). Post-Phase 1 items intentionally deferred:
++through `TA-040`). Phase 1 acceptance, residual limitations, and this guide
++synchronization were approved by the user on `2026-12-28` (`#37` / `TA-035`,
++`QD-052`). Post-Phase 1 items intentionally deferred:
 +
 +- Multi-script PDF fallback fonts and HarfBuzz shaping beyond IBM Plex Sans
 +  Extended Latin, Cyrillic, and Greek (`TA-029` Option A / `QD-051`).
@@ -123,9 +124,10 @@ Per `AGENTS.md` ("Keep this file synchronized, with user confirmation"), `AGENTS
 
 > **Also noted (separate minor drift, untouched here):** `docs/architecture-decisions-and-roadmap.md` §12 ("Details intentionally left for implementation design") and `docs/phase-1-implementation-plan.md` ("Visual roadmap by execution track", last updated at `0baa45b`) retain historical pre-integration snapshots. They can be refreshed alongside `AGENTS.md` once the user confirms the synchronization scope.
 
-## 5. Pending actions to close `#37`
+## 5. Final sign-off status (`#37`)
 
-All automated and isolated Compose verifications are complete. Remaining user-owned approvals before closing `#37`:
+All Phase 1 acceptance actions are complete:
 
-1. Explicit acceptance of residual limitations listed in §3 (`TA-035`).
-2. Explicit confirmation before applying the proposed `AGENTS.md` synchronization diff in §4.
+1. Automated CI + local Windows PG 18 / Playwright verification (**977/977** passed) and isolated `docker compose -p saveit-accept-p133` full journey: **Verified** (`2026-12-28`).
+2. All 6 residual limitations listed in §3 (`TA-035` / `QD-052`): **Approved by user** (`2026-12-28`).
+3. `AGENTS.md` synchronization diff in §4: **Approved and applied** (`2026-12-28`).
