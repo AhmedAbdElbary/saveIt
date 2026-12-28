@@ -128,10 +128,6 @@ flowchart TB
   [Phase 1 acceptance matrix](docs/phase-1-acceptance-matrix.md), and
   [Phase 1 handoff](docs/phase-1-handoff.md).
 
-### Hosted job execution flow
-
-[![Architecture diagram of ahmedabdelbary/saveit](https://gitdiagram.com/ahmedabdelbary/saveit/diagram.png)](https://gitdiagram.com/ahmedabdelbary/saveit?utm_source=readme&utm_medium=picture)
-
 ## Technical specifications
 
 | Area | Contract |
