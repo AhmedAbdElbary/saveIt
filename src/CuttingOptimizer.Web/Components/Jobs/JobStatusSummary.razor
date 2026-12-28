@@ -1,0 +1,244 @@
+@using CuttingOptimizer.Application.Jobs
+@using CuttingOptimizer.Shared.Contracts.V1
+
+<section class="saveit-job-card"
+         aria-labelledby="job-status-heading"
+         data-job-status-card="true"
+         data-job-status="@Status.Status"
+         data-has-retained-plan="@(Status.HasRetainedPlan ? "true" : "false")">
+    <div class="saveit-job-card__header">
+        <h2 id="job-status-heading" class="saveit-job-card__heading">Job status and configuration</h2>
+        <span class="saveit-status-badge @JobDisplayFormatting.ResolveStatusCssClass(Status.Status)"
+              data-status-badge="true">
+            <CarbonIcon Name="@JobDisplayFormatting.ResolveStatusIcon(Status.Status)" Size="16" />
+            <span>@JobDisplayFormatting.FormatStatusDisplay(Status.Status, Status.HasRetainedPlan)</span>
+        </span>
+    </div>
+
+    @if (IsInterruptedWithPlan)
+    {
+        <div class="saveit-job-card__banner" data-interrupted-retained-banner="true">
+            <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Warning"
+                                      Title="Interrupted — retained valid plan (not a succeeded completed job)"
+                                      Subtitle="The job did not complete as Succeeded, but the retained incumbent plan fulfilled all demand and passed validation with no optimality guarantee." />
+        </div>
+    }
+    else if (IsTerminalWithoutPlan)
+    {
+        <div class="saveit-job-card__banner" data-terminal-no-plan-banner="true">
+            <CarbonInlineNotification Kind="@ResolveNoPlanNotificationKind()"
+                                      Title="@ResolveNoPlanTitle()"
+                                      Subtitle="@ResolveNoPlanSubtitle()" />
+        </div>
+    }
+    else if (!JobDisplayFormatting.IsTerminalStatus(Status.Status))
+    {
+        <div class="saveit-job-card__banner" data-non-terminal-banner="true">
+            <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Info"
+                                      Title="Job is still in progress"
+                                      Subtitle="No committed result is available until the job reaches a terminal state. Use Refresh status to check persisted progress." />
+        </div>
+    }
+
+    <dl class="saveit-meta-grid">
+        <div>
+            <dt>Job ID</dt>
+            <dd class="saveit-mono">@Status.JobId.ToString("D")</dd>
+        </div>
+        <div>
+            <dt>Status</dt>
+            <dd>@Status.Status</dd>
+        </div>
+        <div>
+            <dt>Committed termination reason</dt>
+            <dd data-termination-reason="true">@JobDisplayFormatting.FormatOrNone(Status.TerminationReason)</dd>
+        </div>
+        <div>
+            <dt>Raw solver termination reason</dt>
+            <dd data-solver-termination-reason="true">@JobDisplayFormatting.FormatOrNone(Status.SolverTerminationReason)</dd>
+        </div>
+        <div>
+            <dt>Failure reason</dt>
+            <dd data-failure-reason="true">@JobDisplayFormatting.FormatOrNone(Status.FailureReason)</dd>
+        </div>
+        <div>
+            <dt>Retained plan</dt>
+            <dd data-retained-plan-flag="true">@(Status.HasRetainedPlan ? "Yes (validated plan saved)" : "No")</dd>
+        </div>
+        <div>
+            <dt>Attempts</dt>
+            <dd>@Status.AttemptCount</dd>
+        </div>
+        <div>
+            <dt>Created</dt>
+            <dd>@JobDisplayFormatting.FormatUtc(Status.CreatedAtUtc)</dd>
+        </div>
+        <div>
+            <dt>Last updated</dt>
+            <dd>@JobDisplayFormatting.FormatUtc(Status.UpdatedAtUtc)</dd>
+        </div>
+        <div>
+            <dt>Completed</dt>
+            <dd>@JobDisplayFormatting.FormatOptionalUtc(Status.CompletedAtUtc)</dd>
+        </div>
+        @if (Status.CancellationRequestedAtUtc.HasValue)
+        {
+            <div>
+                <dt>Cancellation requested</dt>
+                <dd>@JobDisplayFormatting.FormatUtc(Status.CancellationRequestedAtUtc.Value)</dd>
+            </div>
+        }
+        @if (Result is not null)
+        {
+            <div>
+                <dt>Optimality</dt>
+                <dd data-optimality-proven="true">@JobDisplayFormatting.FormatOptimalityProven(Result.OptimalityProven)</dd>
+            </div>
+            <div>
+                <dt>Algorithm</dt>
+                <dd data-algorithm-info="true">@JobDisplayFormatting.FormatAlgorithm(Result.AlgorithmName, Result.AlgorithmVersion)</dd>
+            </div>
+            <div>
+                <dt>Material / Profile</dt>
+                <dd>@Result.Material / @Result.Profile</dd>
+            </div>
+        }
+        else if (Usage is not null)
+        {
+            <div>
+                <dt>Algorithm</dt>
+                <dd data-algorithm-info="true">@JobDisplayFormatting.FormatAlgorithm(Usage.AlgorithmName, Usage.AlgorithmVersion)</dd>
+            </div>
+        }
+    </dl>
+
+    @if (Result is not null)
+    {
+        <div class="saveit-subpanel" data-effective-settings="true">
+            <h3 class="saveit-subpanel__heading">Effective settings snapshot (immutable)</h3>
+            <p class="saveit-subpanel__note">
+                These historical settings were persisted with the job and are unaffected by later changes on the Settings page.
+            </p>
+            <dl class="saveit-meta-grid">
+                <div>
+                    <dt>Display unit</dt>
+                    <dd>@Result.EffectiveSettings.Unit</dd>
+                </div>
+                <div>
+                    <dt>Stock length</dt>
+                    <dd>@Result.EffectiveSettings.StockLength.DisplayValue @Result.EffectiveSettings.Unit</dd>
+                </div>
+                <div>
+                    <dt>Blade width</dt>
+                    <dd>@Result.EffectiveSettings.BladeWidth.DisplayValue @Result.EffectiveSettings.Unit</dd>
+                </div>
+                <div>
+                    <dt>Kerf accounting mode</dt>
+                    <dd>@JobDisplayFormatting.FormatKerfMode(Result.EffectiveSettings.KerfAccountingMode)</dd>
+                </div>
+                <div>
+                    <dt>Actual-cut boundary policy</dt>
+                    <dd>@JobDisplayFormatting.FormatBoundaryPolicy(Result.EffectiveSettings.ActualCutBoundaryPolicy)</dd>
+                </div>
+                <div>
+                    <dt>Start trim</dt>
+                    <dd>@Result.EffectiveSettings.StartTrim.DisplayValue @Result.EffectiveSettings.Unit</dd>
+                </div>
+                <div>
+                    <dt>End trim</dt>
+                    <dd>@Result.EffectiveSettings.EndTrim.DisplayValue @Result.EffectiveSettings.Unit</dd>
+                </div>
+                <div>
+                    <dt>Minimum reusable remnant</dt>
+                    <dd>@Result.EffectiveSettings.MinReusableRemnant.DisplayValue @Result.EffectiveSettings.Unit</dd>
+                </div>
+                <div>
+                    <dt>Objective</dt>
+                    <dd>@JobDisplayFormatting.FormatObjective(Result.EffectiveSettings.Objective)</dd>
+                </div>
+            </dl>
+        </div>
+
+        <div class="saveit-subpanel" data-effective-limits="true">
+            <h3 class="saveit-subpanel__heading">Effective execution limits</h3>
+            <dl class="saveit-meta-grid">
+                <div>
+                    <dt>Candidate evaluations budget</dt>
+                    <dd>@Result.EffectiveLimits.CandidateEvaluations.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)</dd>
+                </div>
+                <div>
+                    <dt>Execution time budget</dt>
+                    <dd>@JobDisplayFormatting.FormatExecutionLimitTime(Result.EffectiveLimits.ExecutionTime)</dd>
+                </div>
+            </dl>
+        </div>
+    }
+    else if (Usage is not null)
+    {
+        <div class="saveit-subpanel" data-effective-limits="true">
+            <h3 class="saveit-subpanel__heading">Effective execution limits</h3>
+            <dl class="saveit-meta-grid">
+                <div>
+                    <dt>Candidate evaluations budget</dt>
+                    <dd>@Usage.EffectiveLimits.CandidateEvaluations.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)</dd>
+                </div>
+                <div>
+                    <dt>Execution time budget</dt>
+                    <dd>@JobDisplayFormatting.FormatExecutionLimitTime(Usage.EffectiveLimits.ExecutionTime)</dd>
+                </div>
+            </dl>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public required JobStatusResponse Status { get; set; }
+
+    [Parameter]
+    public JobResultResponse? Result { get; set; }
+
+    [Parameter]
+    public JobUsageAuditResponse? Usage { get; set; }
+
+    private bool IsInterruptedWithPlan
+    {
+        get
+        {
+            return JobDisplayFormatting.IsInterruptedStatus(Status.Status) && Status.HasRetainedPlan;
+        }
+    }
+
+    private bool IsTerminalWithoutPlan
+    {
+        get
+        {
+            return JobDisplayFormatting.IsTerminalStatus(Status.Status) && !Status.HasRetainedPlan;
+        }
+    }
+
+    private CarbonInlineNotification.CarbonNotificationKind ResolveNoPlanNotificationKind()
+    {
+        if (string.Equals(Status.Status, nameof(JobStatus.Failed), StringComparison.Ordinal))
+        {
+            return CarbonInlineNotification.CarbonNotificationKind.Error;
+        }
+
+        return CarbonInlineNotification.CarbonNotificationKind.Warning;
+    }
+
+    private string ResolveNoPlanTitle()
+    {
+        return $"Terminal state ({Status.Status}) without retained plan";
+    }
+
+    private string ResolveNoPlanSubtitle()
+    {
+        if (!string.IsNullOrWhiteSpace(Status.FailureReason))
+        {
+            return $"No validated cutting plan was retained. Failure reason: {Status.FailureReason}.";
+        }
+
+        return "This job reached a terminal state without retaining a validated cutting plan.";
+    }
+}

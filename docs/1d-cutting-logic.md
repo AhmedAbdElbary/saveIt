@@ -6,11 +6,17 @@ It specifies intended behavior, not an implemented solver or final API schema.
 
 ## Quantities and usable stock
 
-Convert declared input units exactly into scaled integers: 100 internal units
-equal 1 mm. Reject unsupported precision, out-of-range values, and arithmetic
-overflow; do not silently round. Piece lengths are positive, quantities are
-positive integers, and kerf/trim/remnant-threshold values are non-negative.
-Supported unit names and numeric bounds remain implementation-design tasks.
+Convert declared mm/cm/m input units exactly into checked signed 64-bit
+integers: 1,600 internal values equal 1 mm (one value is 0.000625 mm). An
+individual length is bounded inclusively at 10 km. Reject values that do not
+map exactly to this grid, values outside the range, and arithmetic overflow;
+do not silently round. Piece lengths are positive, quantities are positive
+integers, and kerf/trim/remnant-threshold values are non-negative.
+
+`Length.InternalValue` is the stored physical value. `Length.DisplayUnit`
+records its presentation unit and is excluded from physical equality.
+`LengthUnit` derives from `MeasurementUnit`, which carries shared name and symbol
+metadata. This does not introduce area/volume value types or unit catalogs.
 
 For each stock bar, let:
 
@@ -84,9 +90,10 @@ strict JSON; explanatory comments belong in code/documentation, not JSON exports
 }
 ```
 
-In this illustration, lengths use the configuration's declared units. Exact
-field names and the complete versioned schema are settled before implementation.
-The intended policy names and default are already agreed.
+In this illustration, lengths use the configuration's declared units. The
+intended policy names and default are already agreed; for the approved portable
+settings JSON v1 file contract and golden examples (`#21` / `TA-020`), see
+[Portable settings JSON contract (v1)](portable-settings-contract.md).
 
 An illustrative declaration captures the requested explanatory comment:
 
@@ -181,5 +188,7 @@ Evaluate preview geometry from explicitly labeled sample demand without invoking
 the optimizer or creating a job/usage record. Browser code renders the evaluation
 and must not become a second cutting-rule authority.
 
-Persist effective settings and versioned results. PDFs read those saved values;
+In hosted mode, persist effective settings and versioned results. PDFs read those saved values;
 changing a default or preview must not reinterpret a historical job.
+Standalone WASM instead prints the validated in-memory plan with its effective
+settings and termination reason. Never derive cut-sheet accounting from preview samples.

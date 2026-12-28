@@ -1,0 +1,39 @@
+﻿@using Microsoft.AspNetCore.Http
+
+<Router AppAssembly="typeof(Program).Assembly" NotFoundPage="typeof(Pages.NotFound)">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
+        @if (IsEnhancedNavigation)
+        {
+            <FocusOnNavigate RouteData="routeData" Selector="h1" />
+        }
+    </Found>
+</Router>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private bool IsEnhancedNavigation
+    {
+        get
+        {
+            var acceptHeaders = HttpContext?.Request.Headers.Accept;
+            if (acceptHeaders is null || acceptHeaders.Value.Count == 0)
+            {
+                return false;
+            }
+
+            foreach (var header in acceptHeaders.Value)
+            {
+                if (header is not null
+                    && header.Contains("blazor-enhanced-nav=on", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+}

@@ -1,0 +1,66 @@
+﻿@inherits LayoutComponentBase
+@using Microsoft.AspNetCore.Diagnostics
+@using Microsoft.AspNetCore.Http
+
+<AppShell BrandPrefix="SaveIt"
+          BrandName="1D Cutting Optimizer"
+          HomeHref="/"
+          HeaderAriaLabel="SaveIt 1D Cutting Optimizer"
+          SkipLinkHref="@ResolveSkipLinkHref()">
+    <NavigationContent>
+        <ul class="cds--header__menu-bar">
+            <li>
+                <a class="cds--header__menu-item" href="/jobs">Jobs</a>
+            </li>
+            <li>
+                <a class="cds--header__menu-item" href="/jobs/new">Submit job</a>
+            </li>
+            <li>
+                <a class="cds--header__menu-item" href="/settings">Settings</a>
+            </li>
+        </ul>
+    </NavigationContent>
+    <ChildContent>
+        @Body
+    </ChildContent>
+</AppShell>
+
+<div id="blazor-error-ui" role="alert" data-nosnippet>
+    <span class="blazor-error-message">An unhandled error has occurred.</span>
+    <a href="." class="reload cds--link">Reload</a>
+    <button type="button" class="dismiss" aria-label="Dismiss error notification">
+        <CarbonIcon Name="CarbonIcon.CarbonIconName.Close" Size="16" />
+    </button>
+</div>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private static string FormatSkipLinkHref(string originalPath, string? queryString)
+    {
+        return $"{new PathString(originalPath).ToUriComponent()}{queryString}#main-content";
+    }
+
+    private string? ResolveSkipLinkHref()
+    {
+        var reExecute = HttpContext?.Features.Get<IStatusCodeReExecuteFeature>();
+        if (reExecute is not null)
+        {
+            return FormatSkipLinkHref(
+                $"{reExecute.OriginalPathBase}{reExecute.OriginalPath}",
+                reExecute.OriginalQueryString);
+        }
+
+        var exceptionFeature = HttpContext?.Features.Get<IExceptionHandlerPathFeature>();
+        if (exceptionFeature is not null)
+        {
+            var originalPath = $"{HttpContext!.Request.PathBase}{exceptionFeature.Path}";
+            return FormatSkipLinkHref(
+                originalPath,
+                HttpContext.Request.QueryString.ToUriComponent());
+        }
+
+        return null;
+    }
+}

@@ -1,0 +1,80 @@
+<button type="@Type"
+        class="@BuildCssClass()"
+        disabled="@Disabled"
+        @onclick="HandleClickAsync"
+        @attributes="AdditionalAttributes">
+    @ChildContent
+</button>
+
+@code {
+    public enum CarbonButtonKind
+    {
+        Primary,
+        Secondary,
+        Tertiary,
+        Ghost,
+        Danger
+    }
+
+    public enum CarbonButtonSize
+    {
+        Small,
+        Medium,
+        Large
+    }
+
+    [Parameter]
+    public CarbonButtonKind Kind { get; set; } = CarbonButtonKind.Primary;
+
+    [Parameter]
+    public CarbonButtonSize Size { get; set; } = CarbonButtonSize.Medium;
+
+    [Parameter]
+    public string Type { get; set; } = "button";
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public EventCallback<MouseEventArgs> OnClick { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)]
+    public IReadOnlyDictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private async Task HandleClickAsync(MouseEventArgs args)
+    {
+        if (Disabled)
+        {
+            return;
+        }
+
+        if (OnClick.HasDelegate)
+        {
+            await OnClick.InvokeAsync(args);
+        }
+    }
+
+    private string BuildCssClass()
+    {
+        var kindClass = Kind switch
+        {
+            CarbonButtonKind.Secondary => "cds--btn--secondary",
+            CarbonButtonKind.Tertiary => "cds--btn--tertiary",
+            CarbonButtonKind.Ghost => "cds--btn--ghost",
+            CarbonButtonKind.Danger => "cds--btn--danger",
+            _ => "cds--btn--primary"
+        };
+
+        var sizeClass = Size switch
+        {
+            CarbonButtonSize.Small => "cds--btn--sm cds--layout--size-sm",
+            CarbonButtonSize.Large => "cds--btn--lg cds--layout--size-lg",
+            _ => "cds--btn--md cds--layout--size-md"
+        };
+
+        return $"cds--btn {kindClass} {sizeClass}";
+    }
+}

@@ -1,6 +1,7 @@
 # Architecture decisions and revised roadmap
 
-Initially agreed on 2026-10-26; amended through the plan review on 2026-10-27.
+Initially agreed on 2026-10-26. Read with the [Phase 1 baseline](phase-1-implementation-plan.md#approved-product-and-technical-baseline)
+and [decision evidence](ticket-assumptions-register.md).
 
 This document updates the initial project brief. It records agreed requirements,
 not implemented functionality. Where the initial brief conflicts with these
@@ -27,9 +28,12 @@ Phase 1 is an internal, single-owner application, not a public service. It inclu
   live 1D preview on the configuration settings screen.
 - Domain-invariant tests, hand-worked examples, and integration tests.
 
-The baseline stack remains C# / .NET 10, Clean Architecture and DDD, EF Core,
-SQLite for local development, PostgreSQL for production, and a dedicated Blazor
-Web project. All optimization executes on the server.
+The baseline stack is C# / .NET 10, Clean Architecture and DDD, EF Core,
+PostgreSQL 18 for local development, tests, production, and CI, and a dedicated
+Blazor Web project. PostgreSQL 18 is the only supported database; older
+SQLite/dual-provider requirements are superseded. Hosted optimization executes on
+the server. The separate TA-040 static edition runs the same heuristic locally
+with cooperative yields, no backend, persistence, jobs or usage records.
 
 ## 2. The 1D problem contract
 
@@ -38,8 +42,9 @@ Web project. All optimization executes on the server.
 | Stock supply | One standard stock length per job, with unlimited supply. |
 | Future supply models | Support adding multiple stock lengths and limited quantities through SOLID boundaries, without implementing those models in Phase 1. |
 | Material compatibility | One material/profile group per job. Incompatible materials or profiles cannot share stock. |
-| Length representation | Scaled integers at 0.01 mm resolution: 100 internal units equal 1 mm. |
-| Input precision | Inputs declare their units. Reject unsupported precision explicitly instead of silently rounding. |
+| Length representation | Checked `Int64` stored values: 1,600 internal values equal 1 mm (0.000625 mm per value), with an inclusive individual-value range through 10 km. |
+| Length display units | `LengthUnit` provides millimeter, centimeter, and meter presentations and derives from shared `MeasurementUnit` metadata. Display units do not affect physical equality; area/volume quantity models and unit catalogs are not part of this scope. |
+| Input precision | Inputs declare mm/cm/m units. Accept exact on-grid decimal values up to the unit-specific digit limits; reject unsupported precision explicitly instead of silently rounding. |
 | Kerf input | Configurable blade width per job, allowing zero. |
 | Kerf accounting | User-selectable actual-cut accounting or conservative kerf-per-piece accounting. |
 | Actual-cut boundary policy | Configurable `RequireFullKerf` or `AllowPartialKerfAtStockEnd`, defaulting to `RequireFullKerf`. Applies only to actual-cut accounting. |
@@ -150,8 +155,10 @@ validation errors or deterministic solver failures.
 Worker claims must survive process failure through durable ownership/lease
 records. A stale attempt must not be able to commit after ownership passes to
 another attempt; validate the current claim/fencing token when committing.
-Provider-specific claiming and renewal primitives remain an implementation-design
-task, not permission to rely on an in-memory queue as the source of truth.
+Use one Web/worker replica, one active solver, durable compare-and-swap claims,
+increasing fences, 30-second leases renewed every 5 seconds and 1-second worker
+polling. Allow at most three attempts with 1s then 5s retry delays. Host shutdown
+is infrastructure interruption, not user cancellation. SQL predicates remain open.
 
 Every attempt claim, including a retry, must atomically honor accepted
 cancellation and valid ownership. The computation-start transaction must also
@@ -165,7 +172,8 @@ Support cancellation and distinguish it from failure and timeout. A durably
 accepted cancellation takes precedence over success until the terminal result
 transaction commits. Check cancellation and current attempt ownership atomically
 with that terminal write. Once the terminal transaction commits, a later
-cancellation cannot rewrite the outcome.
+cancellation cannot rewrite the outcome. Between cancellation and timeout, the
+first durably recorded interruption wins, not the first local signal.
 
 After timeout or cancellation, retain a validated result if it satisfies the
 entire demand, but preserve the interrupted terminal status and do not claim
@@ -219,15 +227,15 @@ initial brief's `finally`-only telemetry sketch is not sufficient for the chosen
 durability requirements.
 
 Phase 1 uses a trusted internal owner, not client-controlled billing attribution.
-Metering units, pricing, retention, and any additional customer-charging policy
-still require detailed design before real customer charging.
+Keep jobs, results, usage and attempts without automatic deletion in Phase 1.
+Customer charging and its metering and retention policies are outside Phase 1.
 
 The illustrative settings preview does not invoke the optimizer or submit an
 optimization job and does not create job-usage eligibility.
 
 ## 7. Architecture and project boundaries
 
-Retain the original six production projects and two test projects.
+Retain the eight production projects and three test projects.
 
 | Project | Responsibility |
 | --- | --- |
@@ -236,9 +244,12 @@ Retain the original six production projects and two test projects.
 | CuttingOptimizer.Persistence | EF Core, database mappings, provider-specific migrations, and persistence implementations. |
 | CuttingOptimizer.Infrastructure | External adapters, configuration serialization, PDF rendering, and operational diagnostics. |
 | CuttingOptimizer.Web | Minimal internal UI, API entry points, worker hosting, and composition root. |
+| CuttingOptimizer.Ui | Shared Carbon shell, controls, assets, settings and preview. |
+| CuttingOptimizer.Web.Wasm | Browser-only composition and print. Compile the strict portable settings adapter from its single Infrastructure source without referencing that assembly. |
 | CuttingOptimizer.Shared | External contracts only. Not a general-purpose domain or infrastructure utility project. |
 | CuttingOptimizer.UnitTests | Domain invariants, heuristic behavior, and hand-worked examples. |
 | CuttingOptimizer.IntegrationTests | API, job lifecycle, persistence, and cross-component behavior. |
+| CuttingOptimizer.ArchitectureTests | Project-graph, compiled layer-dependency, and system-design boundary enforcement. |
 
 Use a small common optimizer interface with dimension-specific input/result
 models. Implement only 1D initially; do not construct a universal geometry model
@@ -247,6 +258,16 @@ or speculative 2D/3D implementations.
 Application depends on Domain. Concrete adapters implement the interfaces needed
 by Application. Web composes them. Shared external DTOs must not force domain
 logic to depend on transport or serialization details.
+
+The [TA-003 matrix](../AGENTS.md#product-scope-and-stack) specifies **direct
+project references**, not an exact list of references emitted by the compiler.
+Unused references may be absent from a binary. Web can use Domain types through
+Application without adding a direct project reference. JSON handling belongs
+outside Domain and Application; Shared may use JSON attributes on external DTOs.
+
+Keep approved boundaries, their [executable checks](development.md#architecture-tests)
+and the relevant specifications synchronized in the same change. A gap in
+automated coverage does not suspend a rule.
 
 Future stock-supply policies, solver strategies, serializers, and report
 renderers should extend these boundaries without rewriting core use cases.
@@ -266,21 +287,14 @@ effect. It is an illustration of cutting rules, not an optimization result.
 
 ## 8. Persistence
 
-Use SQLite for local development and fast tests. Use PostgreSQL in production
-and for PostgreSQL-backed integration tests in CI.
-
-Select the database provider explicitly through server configuration, not a
-development-environment boolean. Maintain provider-specific migrations and
-exercise their application in integration coverage.
-
-SQLite-only coverage does not establish PostgreSQL compatibility. Job claiming,
-concurrency, recovery, and atomic result/usage persistence must also work with
-the production provider.
+Use PostgreSQL 18 for local development, tests, production, and CI. Keep its
+migrations in `CuttingOptimizer.Persistence` and exercise their application in
+integration coverage. Do not add a second database provider or provider-
+selection branch.
 
 EF Core supports [atomic database transactions](https://learn.microsoft.com/en-us/ef/core/saving/transactions),
 but a transaction does not make optimizer invocation atomic with the start
-record. Account for [SQLite provider limitations](https://learn.microsoft.com/en-us/ef/core/providers/sqlite/limitations),
-including the absence of database-generated concurrency tokens.
+record.
 
 ## 9. PDF cut sheets
 
@@ -297,9 +311,8 @@ The API, UI, and reports may expose terminal outcomes and retained interrupted
 plans only after their atomic finalization commits. Preserve interrupted status;
 do not render a cancelled/timed-out plan as a successfully completed job.
 
-Keep rendering behind a reporting interface. Select the C# PDF library during
-implementation after reviewing license eligibility and deployment requirements;
-no library has been selected yet.
+Render vector PDFs behind a reporting interface with SkiaSharp. Verify the
+exact package licenses, bundled Linux assets and licensed font coverage.
 
 ## 10. Verification
 
@@ -323,15 +336,15 @@ Coverage must address:
 - Idempotency, single-job eligibility across attempts, the crash immediately
   after durable start but before invocation, and atomic state/attempt/usage/plan
   finalization for every terminal outcome, including persistence/crash failures.
-- SQLite and PostgreSQL behavior and migrations.
+- PostgreSQL 18 behavior and migrations.
 - PDF generation from saved results without rerunning optimization.
 - Carbon-aligned settings UI, per-setting preview feedback, keyboard access,
   text alternatives, invalid states, and preview/job separation.
 
 Heuristic tests must distinguish feasibility requirements from quality
 expectations; they must not imply a universal optimality guarantee.
-Cancellation-versus-timeout precedence remains an open design decision; obtain
-approval before assigning expected outcomes to that race.
+Test both durable interruption orders and preserve the committed winner even
+when a raw solver result differs.
 
 ## 11. Revised roadmap and authentication plan
 
@@ -344,14 +357,16 @@ approval before assigning expected outcomes to that race.
 
 ### Phase 1 dependency-ordered acceptance gates
 
-These gates sequence the agreed scope; they do not remove features from Phase 1.
+These gates describe acceptance evidence, not a global serial ticket queue.
+Use the [approved execution groups](phase-1-implementation-plan.md#parallel-execution-and-collision-control)
+and direct blockers to schedule work.
 Settle each gate's outstanding design contracts before implementing that gate.
 
 | Gate | Deliverable | Acceptance evidence |
 | --- | --- | --- |
 | 1. Domain contracts and examples | Dimension-specific models, exact unit conversion, kerf policies, trims, remnants, objectives, and effective-settings contract. | Hand-worked cases in the logic specification agree with invariant tests; invalid precision, overflow, and incompatible settings are rejected. |
 | 2. Deterministic heuristic | Replaceable 1D optimizer, fixed ordering/tie-breaks, bounded search, and truthful result metadata. | Entire demand is fulfilled for feasible results; objective examples behave as specified; completed plans reproduce for identical inputs/settings/version/budget. |
-| 3. Durable jobs and usage | Persisted jobs/results/settings, attempts, claims/leases, fenced commits, eligibility, recovery, and cancellation/deadline finalization. | SQLite and PostgreSQL migrations apply; integration cases cover cancellation/start ordering, cancellation blocking retries, crashes, duplicate starts, stale workers, and atomic state/attempt/usage/plan finalization for every terminal outcome. |
+| 3. Durable jobs and usage | Persisted jobs/results/settings, attempts, claims/leases, fenced commits, eligibility, recovery, and cancellation/deadline finalization. | PostgreSQL 18 migrations apply; integration cases cover cancellation/start ordering, cancellation blocking retries, crashes, duplicate starts, stale workers, and atomic state/attempt/usage/plan finalization for every terminal outcome. |
 | 4. Background-job API | Durable submission, idempotency, polling, result retrieval, and cancellation contracts. | API coverage proves durable acceptance, conflicting-key rejection, cancellation before/after start, cancellation-versus-success ordering, and visibility of terminal outcomes/retained plans only after finalization commits. |
 | 5. Portable configuration | Versioned JSON import/export behind the application boundary and validated effective settings. | Round trips preserve settings; invalid versions, incompatible policies, and server-ceiling violations fail explicitly; historical snapshots do not change. |
 | 6. Internal UI and saved-result reports | Carbon-based Blazor workflow, live settings preview, and PDF cut sheets. | Each setting has indicative feedback; preview evaluation creates no optimization job; PDFs use saved settings/results without invoking the optimizer; accessibility and interrupted-result labeling are covered. |
@@ -371,23 +386,29 @@ authentication technology and flows remain to be selected in Phase 2.
 
 ## 12. Details intentionally left for implementation design
 
-The walkthrough settled architecture and scope, not every operational default.
-The following remain explicit implementation-design tasks, to be resolved before
-their dependent acceptance gate:
+> **Status (`2026-12-28`):** All Phase 1 scoped design decisions listed below
+> are now settled, implemented, and accepted (`#37` / `TA-035`, `QD-052`). See
+> the [Ticket assumptions register](ticket-assumptions-register.md) for each
+> approved contract, the [Phase 1 acceptance matrix](phase-1-acceptance-matrix.md)
+> for verification evidence, and the [Phase 1 handoff](phase-1-handoff.md) for
+> approved post-Phase 1 residual limitations.
 
-- Exact heuristic, normalization, deterministic search budget, and tie-breaking
-  rules for each objective.
-- Supported input unit names, request/result schemas, numeric ranges, and error
-  contracts.
-- Numeric size/time/concurrency limits, retry budgets, polling defaults, and the
-  separate validation/finalization budget, informed by benchmarks and capacity.
-- Durable worker claiming, lease renewal, fencing, crash reconciliation, and
-  detailed cancellation-versus-timeout precedence.
-- Precise metering units, audit evidence schema, and audit retention. The official
-  usage-eligibility start boundary is already settled in section 6.
-- Configuration schema/version migration policy and PDF library selection.
-- Blazor-compatible Carbon integration and the smallest complete internal UI
-  workflow, following the agreed preview specification.
+The original walkthrough settled architecture and scope, not every operational
+default. The items below are retained as historical traceability of the
+implementation-design tasks resolved before Phase 1 acceptance:
+
+- TA-010/012/013/016: remaining API envelopes, paging, keys, errors, lifecycle
+  evidence, storage layout and transaction predicates.
+- TA-017/018: coverage and expiry of the separate 5-second validation/finalization
+  budget and infrastructure recovery mechanics, not the retry schedule.
+- P1-19 and TA-021: separate portable file schema, migration and UI transfer.
+- TA-023/024/026/027/029/030: preview geometry, Carbon presentation, browser
+  polling, font/layout verification and report bounds.
+
+TA-009 (counting, move order, checkpoints and version within the approved
+two-seed relocation/split heuristic) was resolved on 2026-12-22. See its
+[contract and approval evidence](ticket-assumptions-register.md#ta-009-contract-and-approval-evidence)
+and the [configured limits](limits-and-business-impact.md).
 
 These are not permission to silently change the agreed behaviors. Bring back
 material behavioral or scope tradeoffs for a decision.

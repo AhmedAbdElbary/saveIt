@@ -26,3 +26,11 @@ artifacts/
 *.trx
 coverage/
 coverage.*
+
+# Node / UI asset tooling (lockfile remains committed)
+node_modules/
+
+# Local deployment environment and secret files
+.env
+!.env.example
+secrets/

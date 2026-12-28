@@ -1,0 +1,103 @@
+.saveit-demand-root {
+    min-width: 0;
+}
+
+.saveit-demand-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    min-width: 0;
+}
+
+.saveit-demand-fieldset {
+    border: 0;
+    border-top: 1px solid var(--cds-border-subtle, #e0e0e0);
+    margin: 0;
+    padding: 1rem 0 0;
+    min-width: 0;
+}
+
+.saveit-demand-legend {
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--cds-text-primary, #161616);
+    padding: 0 0.5rem 0 0;
+    margin-bottom: 0.75rem;
+}
+
+.saveit-demand-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+}
+
+.saveit-demand-summary-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+    margin-bottom: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--cds-border-subtle, #e0e0e0);
+    background-color: var(--cds-layer-01, #f4f4f4);
+    font-size: 0.875rem;
+    color: var(--cds-text-primary, #161616);
+}
+
+.saveit-demand-empty-hint {
+    margin: 0 0 0.75rem;
+    font-size: 0.875rem;
+    color: var(--cds-text-secondary, #525252);
+}
+
+.saveit-demand-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.saveit-demand-row {
+    border: 1px solid var(--cds-border-subtle, #e0e0e0);
+    background-color: var(--cds-background, #ffffff);
+    padding: 0.75rem;
+    min-width: 0;
+}
+
+.saveit-demand-row-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+
+.saveit-demand-row-label {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--cds-text-primary, #161616);
+}
+
+.saveit-demand-row-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+}
+
+.saveit-demand-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+@media (min-width: 42rem) {
+    .saveit-demand-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .saveit-demand-row-fields {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}

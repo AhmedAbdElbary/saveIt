@@ -1,0 +1,71 @@
+name: GitHub Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - develop
+      - main
+  pull_request:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: pages-verify-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.403
+      - name: Restore locked dependencies
+        run: dotnet restore CuttingOptimizer.sln --locked-mode
+      - name: Build integration tests
+        run: dotnet build tests/CuttingOptimizer.IntegrationTests/CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-restore
+      - name: Install Playwright Chromium and OS dependencies
+        shell: pwsh
+        run: ./tests/CuttingOptimizer.IntegrationTests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+      - name: Publish and verify Release bundles at /saveIt/ and / in Chromium
+        run: dotnet test tests/CuttingOptimizer.IntegrationTests/CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~WasmStaticPublishSmokeTests&Category=Browser" --verbosity normal
+
+  deploy-pages:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'))
+    needs: build-and-verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 10.0.403
+      - name: Restore locked dependencies
+        run: dotnet restore CuttingOptimizer.sln --locked-mode
+      - name: Publish standalone Blazor WebAssembly bundle for /saveIt/
+        run: dotnet publish src/CuttingOptimizer.Web.Wasm/CuttingOptimizer.Web.Wasm.csproj --configuration Release --no-restore -p:WasmBaseHref=/saveIt/ --output publish/pages
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: publish/pages/wwwroot
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

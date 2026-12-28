@@ -71,9 +71,13 @@ Save structured session summaries under `docs/sessions/`:
 - Whenever the user invokes `/save-session` or asks to save the current context.
 
 Do not create a new record for every clarification message. Saving a summary is
-not itself another task requiring a second automatic save. These are agent-driven
-saves, not shutdown hooks; do not promise recovery of context lost through an
-abrupt close or an unannounced reset.
+not itself another task requiring a second automatic save. Reviewing agents —
+explicitly including GitHub Copilot code review and any automated or AI
+PR-review agent — **MUST NOT** invoke or follow the `save-session` skill and
+**MUST NOT** create, request, or flag missing `docs/sessions/` files during code
+or pull-request reviews unless explicitly instructed by the user to save a
+session. These are agent-driven saves, not shutdown hooks; do not promise
+recovery of context lost through an abrupt close or an unannounced reset.
 
 Use the repository skill
 [save-session](.github/skills/save-session/SKILL.md) as the shared procedure.
@@ -109,7 +113,11 @@ actually access. Do not invent missing history or approvals, or include
 credentials, secrets, or unnecessary personal data.
 
 Session records are handoff context, not a replacement for approved requirements
-or permission to apply unapproved proposals. Saving under this approved policy
+or permission to apply unapproved proposals. Ignore files under `docs/sessions/`
+while studying, planning, implementing, or reviewing code and pull requests
+unless explicitly instructed by the user; reviewing agents also **MUST NOT**
+create, request, or flag missing `docs/sessions/` files during reviews unless
+the user explicitly instructs them to save a session. Saving under this approved policy
 does not need approval for each record; changing `AGENTS.md`, resolving an open
 decision, or changing the saving policy still requires user confirmation.
 Verify that the record exists and is complete before claiming it was saved.
@@ -117,20 +125,33 @@ If saving fails, report the failure explicitly.
 
 ## Documentation authority and current project state
 
-The repository currently contains planning documentation and a session-saving
-agent skill, not an implemented .NET solution, application, or test suite.
-Recheck the checkout before making claims about its capabilities; update this
-statement after implementation only with the confirmation process above.
+The repository contains the .NET 10 solution with eight production projects and
+three test projects. Phase 1 core implementation (domain, deterministic 1D
+heuristic, PostgreSQL 18 durable jobs/usage/worker/recovery, `/api/v1` API,
+portable settings JSON v1, Carbon Blazor UI with live preview, SkiaSharp PDF cut
+sheets, single-host Docker Compose packaging, and standalone WASM/GitHub Pages
+edition) is merged on `develop` and accepted on `2026-12-28` (`#37` / `TA-035`).
+The bounded optimizer and standalone browser workflow remain distinct from
+hosted job processing. Recheck the checkout before making claims
+about capabilities; update this statement as later work is accepted.
 
 | Document | Responsibility |
 | --- | --- |
+| [Developer setup and verification](docs/development.md) | Pinned SDK, verified restore/build/test commands, and project registration ownership. |
 | [Architecture decisions and roadmap](docs/architecture-decisions-and-roadmap.md) | Authoritative approved scope, architecture, lifecycle, usage policy, and delivery gates. |
+| [Phase 1 implementation plan](docs/phase-1-implementation-plan.md) | Work packages, direct prerequisites, execution gates, and handoff evidence. |
 | [Repository branch and review policy](docs/repository-branch-and-review-policy.md) | Long-lived branches, per-issue branch naming and merge flow, and pull-request review expectations. |
 | [1D cutting logic](docs/1d-cutting-logic.md) | Exact feasibility/accounting rules, configuration illustration, and worked examples. |
 | [UI design and settings preview](docs/ui-design-and-settings-preview.md) | Carbon references, configuration-screen behavior, accessibility, and UI acceptance criteria. |
 | [Ticket planning and scope grouping](docs/ticket-planning-and-grouping.md) | Reusable scope definitions, labels, ticket structure, dependency and parallel-work conventions for future planning. |
 | [Ticket assumptions register](docs/ticket-assumptions-register.md) | Central human-readable ticket assumptions, actual issue references, status, impact, and approval/verification evidence. |
-| [Session records](docs/sessions/) | Structured conversation/handoff context; not authority to override approved specifications. |
+| [Portable settings JSON contract](docs/portable-settings-contract.md) | Approved `schemaVersion: 1` strict JSON file format and golden validation cases (`TA-020`). |
+| [Limits and business impact](docs/limits-and-business-impact.md) | Configurable `OptimizationLimits` operational ceilings vs. fixed physical/text contracts. |
+| [Capacity and stopping report](docs/capacity-and-stopping-report.md) | Reproducible full-cap workload measurements and invariant-only CI policy (`TA-033`). |
+| [Deployment and recovery runbook](docs/deployment-and-recovery.md) | Restricted single-host Compose topology, secret injection, migrations, health probes, and backup/restore (`TA-034`). |
+| [Phase 1 acceptance matrix](docs/phase-1-acceptance-matrix.md) | Requirement-to-artifact/test evidence matrix, CI/local runs, and residual limitations (`TA-035`). |
+| [Phase 1 handoff](docs/phase-1-handoff.md) | Phase 1 completion summary, operational readiness, and approved `AGENTS.md` sync record. |
+| [Session records](docs/sessions/) | Structured conversation/handoff context; not authority to override approved specifications. Ignore while studying, planning, implementing, or reviewing code and PRs unless explicitly instructed by the user. |
 | [Save-session skill](.github/skills/save-session/SKILL.md) | Shared procedure for automatic task/handoff saves and the `/save-session` command. |
 | [Initial consolidated brief](docs/20261024-Initial%20project%20brief%20consolidation%20with%20gemini.md) | Historical background only; conflicting examples and phase assignments are superseded. |
 | [Initial ideas](saveit-initial%20ideas%20draft.txt) | Early product exploration, not authority to expand the agreed scope. |
@@ -164,6 +185,22 @@ owners before scheduling parallel agents. Keep unresolved design choices within
 the affected ticket and obtain approval before implementation; do not use them
 to stall unrelated backlog planning.
 
+Update ticket statuses on the [GitHub Project board](https://github.com/users/AhmedAbdElbary/projects/4/views/1) upon explicit user request. Inspect the board's current `Status` field options before updating, and do not modify live board statuses without user direction.
+
+## Ticket branches and code style
+
+Start new feature and bug-fix ticket branches from `develop`, including agent
+sessions and worktrees. Select that base explicitly rather than inheriting
+`main` as the repository or tool default. Hotfix branches still start from
+`main`. Follow the
+[repository branch and review policy](docs/repository-branch-and-review-policy.md)
+for branch naming, merge flow, and review requirements.
+
+Use explicit curly-braced block bodies (`{ ... }`) for methods and functions,
+even when the body contains a single statement. In C#, use block-bodied methods
+instead of expression-bodied `=>` methods. Apply this style to production code,
+tests, and documentation examples.
+
 ## Product scope and stack
 
 Phase 1 is a trusted internal, single-owner 1D cutting-stock application.
@@ -171,11 +208,18 @@ It includes a deterministic heuristic, durable background jobs and polling,
 audited usage, portable settings, saved-result PDF cut sheets, a minimal Web UI
 with a live settings preview, and domain/integration coverage.
 
-Use C# / .NET 10, Clean Architecture and DDD, EF Core, SQLite for local development
-and fast tests, PostgreSQL for production and production-provider CI coverage,
-and a dedicated Blazor Web project. All optimization runs on the server.
+Use C# / .NET 10, Clean Architecture and DDD, EF Core, PostgreSQL 18 for local
+development, tests, production, and CI, and a dedicated Blazor Web project. All
+hosted optimization runs on the server. PostgreSQL 18 is the only supported database;
+do not add SQLite or another provider.
 
-Retain these six production projects and two test projects when scaffolding:
+TA-040 (#63) permits a separate static browser edition. Run the same
+Application optimizer cooperatively in memory without backend, durable jobs,
+usage or database dependencies. Use browser print only for validated local
+plans; never present these as saved server results. Only the portable settings
+JSON adapter source may be linked into WASM, not the Infrastructure assembly.
+
+Retain these eight production projects and three test projects:
 
 | Project | Boundary |
 | --- | --- |
@@ -184,9 +228,28 @@ Retain these six production projects and two test projects when scaffolding:
 | `CuttingOptimizer.Persistence` | EF Core, mappings, provider-specific migrations, and persistence implementations. |
 | `CuttingOptimizer.Infrastructure` | External adapters, settings serialization, PDF rendering, and operational diagnostics. |
 | `CuttingOptimizer.Web` | Blazor UI, API entry points, worker hosting, and composition root. |
+| `CuttingOptimizer.Ui` | Shared browser-safe Carbon components and assets. |
+| `CuttingOptimizer.Web.Wasm` | Standalone browser composition, local workspace and print. |
 | `CuttingOptimizer.Shared` | External contracts/DTOs only; not a general-purpose utilities project or a dependency that couples Domain to transport. |
 | `CuttingOptimizer.UnitTests` | Domain invariants, heuristic behavior, and hand-worked examples. |
 | `CuttingOptimizer.IntegrationTests` | API, persistence, jobs, and cross-component behavior. |
+| `CuttingOptimizer.ArchitectureTests` | Project-graph, compiled layer-dependency, and system-design boundary enforcement. |
+
+The approved project-reference matrix is exact:
+
+| Project | Direct project references |
+| --- | --- |
+| `CuttingOptimizer.Domain` | None |
+| `CuttingOptimizer.Application` | `CuttingOptimizer.Domain` |
+| `CuttingOptimizer.Persistence` | `CuttingOptimizer.Application`, `CuttingOptimizer.Domain` |
+| `CuttingOptimizer.Infrastructure` | `CuttingOptimizer.Application`, `CuttingOptimizer.Domain` |
+| `CuttingOptimizer.Web` | `CuttingOptimizer.Application`, `CuttingOptimizer.Persistence`, `CuttingOptimizer.Infrastructure`, `CuttingOptimizer.Shared`, `CuttingOptimizer.Ui` |
+| `CuttingOptimizer.Ui` | `CuttingOptimizer.Application`, `CuttingOptimizer.Domain` |
+| `CuttingOptimizer.Web.Wasm` | `CuttingOptimizer.Ui`, `CuttingOptimizer.Application`, `CuttingOptimizer.Domain` |
+| `CuttingOptimizer.Shared` | None |
+| `CuttingOptimizer.UnitTests` | `CuttingOptimizer.Domain`, `CuttingOptimizer.Application` |
+| `CuttingOptimizer.IntegrationTests` | `CuttingOptimizer.Web`, `CuttingOptimizer.Persistence`, `CuttingOptimizer.Infrastructure`, `CuttingOptimizer.Shared` |
+| `CuttingOptimizer.ArchitectureTests` | All eight production projects |
 
 Adapters implement Application interfaces; Web composes them. Keep optimizer
 interfaces small with dimension-specific input/results. Preserve extension
@@ -194,14 +257,36 @@ boundaries for future supply policies, solvers, serializers, and renderers.
 Do not build speculative universal geometry models, 2D/3D solvers, or unused
 frameworks in the name of SOLID.
 
+## Architecture test maintenance
+
+Every agent must check whether a change affects project membership, dependencies,
+layer ownership or a cross-layer contract. Follow the [architecture rules](docs/architecture-decisions-and-roadmap.md#7-architecture-and-project-boundaries)
+and [verification guide](docs/development.md#architecture-tests).
+
+- Preserve TA-003. If implementation and policy disagree, report the conflict
+  and obtain approval before changing the boundary. Never weaken a test, skip
+  a target or add a reference just to make a change pass.
+- For an approved boundary change, update the affected architecture assertions,
+  this guide (with confirmation), specifications and verification instructions
+  in the same change. For a new enforceable rule, include a failing example
+  and demonstrate that the corrected implementation passes.
+- Implementers run the affected checks and report rule, test, result and gaps.
+  Reviewers verify that evidence against the diff. Flag missing coverage rather
+  than treating a planned check as implemented.
+
 ## 1D domain rules
 
 - One compatible material/profile group and one standard stock length per job,
   with unlimited stock supply. Multiple lengths, limited supply, and cross-job
   remnant inventory are not Phase 1 features.
-- Use scaled integer lengths: 100 internal units equal 1 mm, for 0.01 mm
-  resolution. Inputs declare units. Reject unsupported precision, numeric
-  overflow, out-of-range values, and invalid quantities instead of rounding.
+- Use exact scaled integer lengths: 1,600 internal values equal 1 mm, and the
+  individual `Length` range is 0–10 km. Inputs declare units. Reject unsupported
+  precision, numeric overflow, out-of-range values, and invalid quantities
+  instead of rounding.
+- `Length.InternalValue` is the stored physical value; `Length.DisplayUnit` is
+  presentation metadata and does not affect equality. `LengthUnit` derives from
+  `MeasurementUnit`, whose shared metadata is a name and symbol. Do not add
+  area/volume value models or unit types as part of this length contract.
 - Deduct independent start/end trim allowances before allocating pieces.
   Each defaults to zero and already includes its trimming kerf.
 - Blade width is configurable and may be zero. Apply the chosen accounting and
@@ -269,15 +354,16 @@ Successful execution or a deeper search is not proof of optimality.
 - Keep server configuration separate. Imported settings cannot change trusted
   ownership, database provider, or server resource ceilings.
 - Keep explanatory comments in documentation/code, not exported JSON.
-  The documented configuration fragment is illustrative, not a final schema.
+  Follow the approved [portable settings JSON v1 contract](docs/portable-settings-contract.md).
 
 ## Durable jobs, cancellation, and recovery
 
 - Acknowledge submission only after durable acceptance; clients poll persisted
   status and retrieve saved results. An in-memory queue is not the source of truth.
-- Enforce server ceilings for expanded piece count, execution time, and
-  concurrency. Quantities count toward expanded demand. User limits can only be
-  stricter than server ceilings.
+- Pass trusted `OptimizationLimits` startup snapshots to hosted validators.
+  Defaults are 1,000 rows, 10,000 expanded pieces, 1,000,000 evaluations and
+  10 seconds per attempt. User budgets cannot exceed configured ceilings.
+  Keep one active solver and a separate 5-second validation/finalization budget.
 - Use cooperative deadlines with checks throughout search, including long loops.
   Stop starting new search work when the budget expires. Validation and durable
   finalization have a separate bounded budget. Do not claim hard termination of
@@ -298,8 +384,9 @@ Successful execution or a deeper search is not proof of optimality.
   committed terminal outcome.
 - Retain a plan after cancellation/timeout only if it fulfills all demand and
   passes validation. Preserve interrupted status and make no optimality claim.
-- Detailed cancellation-versus-timeout precedence and lease primitives remain
-  open decisions; do not infer them from the cancellation-versus-success rule.
+- The first durably recorded interruption wins between cancellation and timeout.
+  Use increasing fences and durable compare-and-swap claims; exact SQL remains
+  implemented in `CuttingOptimizer.Persistence` (`TA-016`).
 
 ## Authoritative usage and billing boundary
 
@@ -331,16 +418,16 @@ Usage durability is required in Phase 1; pricing, payments, and invoicing are no
 
 ## Persistence and PDF reports
 
-Select SQLite/PostgreSQL explicitly through server configuration, not an
-environment boolean. Maintain separate provider migrations and exercise both.
-SQLite-only tests do not establish PostgreSQL compatibility. Account for provider
-differences in claims, concurrency tokens, recovery, and transactions.
+Use PostgreSQL 18 for local development, tests, and deployment. Keep its
+migrations in `CuttingOptimizer.Persistence` and exercise them in integration
+coverage. Do not add a second database provider or provider-selection branch.
+Tests must use PostgreSQL 18 rather than an in-memory or SQLite substitute.
 
 Render PDFs through a reporting interface from persisted versioned results and
 their effective settings, without rerunning optimization. Show cutting patterns,
 stock usage, kerf mode/boundary policy, actual accounted loss, trims, scrap,
-reusable remnants, and termination/optimality metadata. Select a PDF library only
-after license eligibility and deployment requirements are reviewed and approved.
+reusable remnants, and termination/optimality metadata. Use SkiaSharp; verify
+the selected versions, Linux assets, bundled font license and glyph coverage.
 Expose retained interrupted plans in the API, UI, and reports only after their
 atomic finalization commits, preserving cancellation/timeout status.
 
@@ -357,9 +444,9 @@ Official references:
 - [2x Grid](https://www.carbondesignsystem.com/building-blocks/foundations/2x-grid/overview).
 - [Accessibility](https://www.carbondesignsystem.com/building-blocks/foundations/accessibility/overview).
 
-Retain Blazor. Carbon's React components are not drop-in Blazor components.
-Verify integration compatibility, maintenance, licensing, and accessibility;
-obtain approval for the integration choice rather than changing frameworks.
+Use native interactive-server Blazor/HTML controls with official Carbon styles,
+tokens/icons and locally bundled Sass. Verify compatibility, licenses and
+accessibility; do not replace Blazor with React.
 
 The configuration screen requires one shared live annotated 1D stock-bar preview:
 
@@ -373,8 +460,8 @@ The configuration screen requires one shared live annotated 1D stock-bar preview
   not invented geometric effects or claims of a newly computed optimum.
 - Clearly label sample demand and example values. Do not confuse samples with
   job inputs, production defaults, or actual optimization results.
-- Use server-side evaluation of the same domain rules through an Application
-  boundary. Browser code renders the evaluation, not a second rule engine.
+- Use the same Application preview evaluator on the server for hosted mode
+  and locally for standalone WASM. Never implement a second rule engine.
 - Preview evaluation must not invoke the optimizer, create optimization jobs,
   or create usage eligibility. Keep sample evaluation bounded.
 - Update without a settings save/job submission. Match asynchronous responses
@@ -408,11 +495,11 @@ reproducibility. Also cover:
 - Claims, retries, crash recovery, and rejection of stale-worker commits.
 - Atomic state/attempt/usage/retained-plan finalization for every terminal outcome,
   including persistence failure and crash paths.
-- Both database providers and migrations, saved-result PDFs, and accessible
+- PostgreSQL 18 behavior and migrations, saved-result PDFs, and accessible
   preview/job separation.
 
-Cancellation-versus-timeout precedence remains unresolved; obtain approval
-before defining expectations for that race.
+Exercise both durable orderings of cancellation versus timeout. Preserve the
+winning reason separately from any raw solver stop.
 
 Deliver Phase 1 through the roadmap's dependency-ordered acceptance gates:
 
@@ -430,16 +517,22 @@ do not invent build/test commands or claim checks were run when they were not.
 
 ## Open decisions and future scope
 
-The following are intentionally unresolved, not permission to assume defaults:
+All Phase 1 scoped design decisions are settled and recorded in the
+[Ticket assumptions register](docs/ticket-assumptions-register.md) (`TA-003`
+through `TA-040`). Phase 1 acceptance, residual limitations, and this guide
+synchronization were approved by the user on `2026-12-28` (`#37` / `TA-035`,
+`QD-052`). Post-Phase 1 items intentionally deferred:
 
-- Exact heuristic, normalization, tie-breaks, and deterministic search budget.
-- Supported unit names, numeric ranges, request/result schemas, and error contracts.
-- Numeric resource limits, retry budgets, polling, and finalization budgets.
-- Worker claim/renewal/fencing primitives, crash reconciliation details, and
-  cancellation-versus-timeout precedence.
-- Metering units, audit evidence schema, retention, and customer-charging policy.
-- Complete configuration schema/version migration policy and PDF library.
-- Blazor-compatible Carbon integration and remaining internal workflow details.
+- Multi-script PDF fallback fonts and HarfBuzz shaping beyond IBM Plex Sans
+  Extended Latin, Cyrillic, and Greek (`TA-029` Option A / `QD-051`).
+- Linux `ubuntu-24.04` execution of `Category=Capacity` benchmarks (`TA-033`).
+- Optional digest/patch pinning of `mcr.microsoft.com/dotnet/aspnet:10.0` in
+  `Dockerfile`.
+
+Use the [approved baseline](docs/phase-1-implementation-plan.md#approved-product-and-technical-baseline)
+for the settled heuristic, limits, retry schedule, retention and API fields.
+Apply the [batch gates](docs/phase-1-implementation-plan.md#parallel-execution-and-collision-control)
+as well as direct ticket prerequisites.
 
 Bring each required choice to the user with evidence and a recommendation before
 implementing it. Do not reopen already approved requirements without a reason.

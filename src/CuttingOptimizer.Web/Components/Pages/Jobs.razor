@@ -1,0 +1,245 @@
+@page "/jobs"
+@rendermode InteractiveServer
+@using System.Globalization
+@using CuttingOptimizer.Application.Jobs
+@using CuttingOptimizer.Shared.Contracts.V1
+@using CuttingOptimizer.Web.Contracts.V1
+@using Microsoft.Extensions.DependencyInjection
+@inject IServiceScopeFactory ScopeFactory
+
+<PageTitle>Jobs — SaveIt</PageTitle>
+
+<div class="saveit-jobs-page" data-jobs-page="true" data-interactive="@(_isInteractive ? "true" : "false")">
+    <div class="cds--row">
+        <div class="cds--col-lg-16 cds--col-md-8 cds--col-sm-4">
+            <div class="saveit-jobs-header">
+                <div>
+                    <h1 class="saveit-page-heading">Jobs</h1>
+                    <p class="saveit-page-lead">
+                        Bounded read-only view of persisted optimization jobs (@ApiContractConstants.DefaultPageSize per page).
+                        All timestamps are displayed in UTC.
+                    </p>
+                </div>
+                <div class="saveit-jobs-actions">
+                    <CarbonButton Kind="CarbonButton.CarbonButtonKind.Secondary"
+                                  Size="CarbonButton.CarbonButtonSize.Small"
+                                  Disabled="@_isLoading"
+                                  OnClick="RefreshCurrentPageAsync"
+                                  data-jobs-refresh="true">
+                        Refresh list
+                    </CarbonButton>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="cds--row">
+        <div class="cds--col-lg-16 cds--col-md-8 cds--col-sm-4">
+            @if (_persistenceUnavailable)
+            {
+                <div data-persistence-unavailable="true">
+                    <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                              Title="503 Persistence unavailable"
+                                              Subtitle="PostgreSQL persistence is not configured on this host. Configure ConnectionStrings:CuttingOptimizer to view persisted jobs." />
+                </div>
+            }
+            else if (!string.IsNullOrWhiteSpace(_loadError))
+            {
+                <div data-jobs-error="true">
+                    <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                              Title="Unable to load jobs"
+                                              Subtitle="@_loadError" />
+                </div>
+            }
+            else if (_page is null)
+            {
+                <p class="saveit-jobs-state" role="status">Loading jobs...</p>
+            }
+            else if (_page.Items.Count == 0)
+            {
+                <div class="saveit-jobs-empty" data-jobs-empty="true">
+                    <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Info"
+                                              Title="No jobs found"
+                                              Subtitle="No optimization jobs are currently persisted on this page." />
+                </div>
+            }
+            else
+            {
+                <div class="saveit-jobs-toolbar">
+                    <span class="saveit-jobs-page-info" data-jobs-page-info="true" aria-live="polite">
+                        Page @(_cursorHistory.Count + 1) &middot; Showing @_page.Items.Count job(s)
+                    </span>
+                    <nav class="saveit-jobs-pagination" aria-label="Jobs pagination">
+                        <CarbonButton Kind="CarbonButton.CarbonButtonKind.Secondary"
+                                      Size="CarbonButton.CarbonButtonSize.Small"
+                                      Disabled="@(_isLoading || _cursorHistory.Count == 0)"
+                                      OnClick="GoToPreviousPageAsync"
+                                      data-jobs-prev="true">
+                            Previous
+                        </CarbonButton>
+                        <CarbonButton Kind="CarbonButton.CarbonButtonKind.Secondary"
+                                      Size="CarbonButton.CarbonButtonSize.Small"
+                                      Disabled="@(_isLoading || !_page.HasMore || _nextCursor is null)"
+                                      OnClick="GoToNextPageAsync"
+                                      data-jobs-next="true">
+                            Next
+                        </CarbonButton>
+                    </nav>
+                </div>
+
+                <div class="saveit-table-scroll" tabindex="0" role="region" aria-label="Persisted jobs table">
+                    <table class="saveit-jobs-table" data-jobs-table="true">
+                        <caption class="cds--visually-hidden">Persisted optimization jobs list</caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Job</th>
+                                <th scope="col">Status</th>
+                                <th scope="col">Material</th>
+                                <th scope="col">Profile</th>
+                                <th scope="col">Pieces</th>
+                                <th scope="col">Termination / Failure</th>
+                                <th scope="col">Attempts</th>
+                                <th scope="col">Retained plan</th>
+                                <th scope="col">Created</th>
+                                <th scope="col">Updated</th>
+                                <th scope="col">Completed</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in _page.Items)
+                            {
+                                <tr data-job-row-id="@item.JobId.ToString("D")"
+                                    data-job-row-status="@item.Status">
+                                    <td class="saveit-nowrap">
+                                        <a class="cds--link saveit-job-link"
+                                           href="@($"/jobs/{item.JobId:D}")"
+                                           data-job-link="@item.JobId.ToString("D")">
+                                            @item.JobId.ToString("D")
+                                        </a>
+                                    </td>
+                                    <td class="saveit-nowrap">
+                                        <span class="saveit-status-badge @JobDisplayFormatting.ResolveStatusCssClass(item.Status)">
+                                            <CarbonIcon Name="@JobDisplayFormatting.ResolveStatusIcon(item.Status)" Size="16" />
+                                            <span>@JobDisplayFormatting.FormatStatusDisplay(item.Status, item.HasRetainedPlan)</span>
+                                        </span>
+                                    </td>
+                                    <td>@item.Material</td>
+                                    <td>@item.Profile</td>
+                                    <td>@item.ExpandedPieceCount.ToString("N0", CultureInfo.InvariantCulture)</td>
+                                    <td>@FormatOutcomeReason(item)</td>
+                                    <td>@item.AttemptCount</td>
+                                    <td>@(item.HasRetainedPlan ? "Yes" : "No")</td>
+                                    <td class="saveit-nowrap">@JobDisplayFormatting.FormatUtc(item.CreatedAtUtc)</td>
+                                    <td class="saveit-nowrap">@JobDisplayFormatting.FormatUtc(item.UpdatedAtUtc)</td>
+                                    <td class="saveit-nowrap">@JobDisplayFormatting.FormatOptionalUtc(item.CompletedAtUtc)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private readonly Stack<JobListCursor?> _cursorHistory = new();
+    private JobListCursor? _currentCursor;
+    private JobListCursor? _nextCursor;
+    private JobListResponse? _page;
+    private bool _persistenceUnavailable;
+    private string? _loadError;
+    private bool _isLoading;
+    private bool _isInteractive;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadPageAsync(_currentCursor);
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && !_isInteractive)
+        {
+            _isInteractive = true;
+            StateHasChanged();
+        }
+    }
+
+    private static string FormatOutcomeReason(JobSummaryResponse item)
+    {
+        if (!string.IsNullOrWhiteSpace(item.FailureReason))
+        {
+            return !string.IsNullOrWhiteSpace(item.TerminationReason)
+                ? $"{item.TerminationReason} ({item.FailureReason})"
+                : item.FailureReason;
+        }
+
+        return JobDisplayFormatting.FormatOrNone(item.TerminationReason);
+    }
+
+    private async Task RefreshCurrentPageAsync()
+    {
+        await LoadPageAsync(_currentCursor);
+    }
+
+    private async Task GoToNextPageAsync()
+    {
+        if (_nextCursor is null || _page is null || !_page.HasMore)
+        {
+            return;
+        }
+
+        _cursorHistory.Push(_currentCursor);
+        _currentCursor = _nextCursor;
+        await LoadPageAsync(_currentCursor);
+    }
+
+    private async Task GoToPreviousPageAsync()
+    {
+        if (_cursorHistory.Count == 0)
+        {
+            return;
+        }
+
+        _currentCursor = _cursorHistory.Pop();
+        await LoadPageAsync(_currentCursor);
+    }
+
+    private async Task LoadPageAsync(JobListCursor? cursor)
+    {
+        _isLoading = true;
+        _persistenceUnavailable = false;
+        _loadError = null;
+
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var queryPort = scope.ServiceProvider.GetService<IJobQueryPort>();
+            if (queryPort is null)
+            {
+                _persistenceUnavailable = true;
+                _page = null;
+                _nextCursor = null;
+                return;
+            }
+
+            var page = await queryPort.ListJobsAsync(
+                new JobListQuery(ApiContractConstants.DefaultPageSize, cursor),
+                CancellationToken.None);
+
+            _page = JobResponseMapper.MapList(page, ApiContractConstants.DefaultPageSize);
+            _nextCursor = page.HasMore ? page.NextCursor : null;
+        }
+        catch (Exception)
+        {
+            _loadError = "Failed to query persisted jobs. Retry using Refresh list.";
+            _page = null;
+            _nextCursor = null;
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+}

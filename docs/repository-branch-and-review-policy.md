@@ -25,6 +25,12 @@ Use a short slug of no more than four hyphen-separated words. For example:
 feature/40-repo-setup-branch-policy
 ```
 
+Select `develop` explicitly as the base for new feature and bug-fix ticket
+branches, including agent sessions and worktrees. Do not inherit `main` merely
+because it is the repository or tool default. Setting a pull request's target
+to `develop` does not establish the work branch's base. Hotfixes retain the
+`main`-base exception described below.
+
 ### Feature and bug-fix flow
 
 1. Create a `feature/...` or `bug/...` branch from `develop`.
@@ -47,6 +53,11 @@ feature/40-repo-setup-branch-policy
   not approve their own pull request.
 - Request Copilot review as additional, non-blocking feedback. Copilot review
   does not replace the required human approval.
+- Agents and reviewers (including Copilot review) must ignore files under
+  `docs/sessions/` while studying or reviewing code and pull requests unless
+  explicitly instructed by the user. Reviewing agents (including Copilot code
+  review and PR-review agent runs) must also skip recording a session summary
+  under `docs/sessions/` unless explicitly requested by the user.
 
 This document describes the intended review policy. GitHub settings or rulesets
 must be configured and verified separately to enforce it; the presence of this

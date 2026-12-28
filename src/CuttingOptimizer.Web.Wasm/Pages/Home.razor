@@ -1,0 +1,155 @@
+@page "/"
+@page "/optimize"
+@using CuttingOptimizer.Application.Configuration
+@using CuttingOptimizer.Application.Preview
+@implements IDisposable
+@inject ServerLimits Limits
+@inject PreviewEvaluator Evaluator
+@inject IPortableSettingsSerializer Serializer
+@inject BoundedLocalSearchOptimizer Optimizer
+
+<PageTitle>SaveIt — Local Browser Mode</PageTitle>
+<h1 class="saveit-page-heading">SaveIt 1D Cutting Optimizer</h1>
+<div class="workspace">
+    <p class="saveit-page-lead">Configure stock and cuts, then enter your own demand below the illustrative preview.</p>
+    <a href="#demand-heading" @onclick:preventDefault @onclick="FocusDemandAsync">Skip to demand</a>
+    <fieldset disabled="@(_run is not null)">
+        <legend class="cds--visually-hidden">Local cutting inputs</legend>
+        <div class="cds--row">
+            <div class="cds--col-lg-8 cds--col-md-8 cds--col-sm-4">
+                <SettingsForm Draft="_draft" BrowserMode="true" OnDraftChanged="SettingsChanged">
+                    <ActionsContent>
+                        <SettingsFileActions Draft="_draft" Serializer="Serializer"
+                                             ImportingChanged="SetImporting" />
+                    </ActionsContent>
+                </SettingsForm>
+            </div>
+            <div class="cds--col-lg-8 cds--col-md-8 cds--col-sm-4">
+                <SettingsPreviewPanel Coordinator="_preview" BrowserMode="true" />
+            </div>
+        </div>
+        <h2 id="demand-heading" tabindex="-1" @ref="_demandHeading">Demand</h2>
+        <DemandEditor @ref="_editor" Limits="Limits.Demand" Changed="ClearResult" />
+    </fieldset>
+    <div class="field-row">
+        <CarbonButton id="run-optimizer" Disabled="@(_run is not null || _importing || !_draft.IsValid)"
+                      OnClick="RunAsync">Optimize locally</CarbonButton>
+        @if (_run is not null)
+        {
+            <CarbonButton id="cancel-optimizer" Kind="CarbonButton.CarbonButtonKind.Secondary"
+                          Disabled="_run.IsCancellationRequested" OnClick="Cancel">Cancel</CarbonButton>
+        }
+    </div>
+    <p role="status">@Status</p>
+</div>
+@if (_result is { } result)
+{
+    <section id="optimization-result" aria-label="Local optimization result">
+        <h2>Local result: @result.SolverTerminationReason</h2>
+        <p>@result.AlgorithmName @result.AlgorithmVersion · @result.EvaluationsUsed / @result.WorkBudget evaluations ·
+            OptimalityProven = @result.OptimalityProven.ToString().ToLowerInvariant()</p>
+        @foreach (var error in result.Errors)
+        {
+            <p role="alert">@error.Field: @error.Reason</p>
+        }
+        @if (result.SelectedPlan is { } plan)
+        {
+            <CutSheet @key="plan" Plan="plan" />
+        }
+        else
+        {
+            <p>No validated plan is available.</p>
+        }
+    </section>
+}
+
+@code {
+    private SettingsDraftController _draft = default!;
+    private SettingsPreviewCoordinator _preview = default!;
+    private DemandEditor _editor = default!;
+    private ElementReference _demandHeading;
+    private CancellationTokenSource? _run;
+    private CuttingOptimizationResult? _result;
+    private bool _importing;
+
+    private string Status
+    {
+        get
+        {
+            if (_run is not null)
+            {
+                return _run.IsCancellationRequested ? "Cancelling…" : "Optimizing in this browser…";
+            }
+
+            if (_result is not null)
+            {
+                return $"Search stopped: {_result.SolverTerminationReason}.";
+            }
+
+            return _draft.IsValid ? string.Empty : "Complete the settings to enable optimization.";
+        }
+    }
+
+    public void Dispose()
+    {
+        Cancel();
+        _preview.Dispose();
+    }
+
+    protected override void OnInitialized()
+    {
+        _draft = new SettingsDraftController(Limits);
+        _preview = new SettingsPreviewCoordinator(_draft, Evaluator);
+    }
+
+    private async Task FocusDemandAsync()
+    {
+        await _demandHeading.FocusAsync();
+    }
+
+    private void SetImporting(bool importing)
+    {
+        _importing = importing;
+    }
+
+    private void ClearResult()
+    {
+        _result = null;
+    }
+
+    private void SettingsChanged()
+    {
+        ClearResult();
+        _editor.ClearFitErrors();
+    }
+
+    private void Cancel()
+    {
+        _run?.Cancel();
+    }
+
+    private async Task RunAsync()
+    {
+        if (_run is not null || _importing || _draft.ValidatedDraft is not { } draft)
+        {
+            return;
+        }
+
+        ClearResult();
+        if (_editor.Validate(draft.Settings) is not { } problem)
+        {
+            return;
+        }
+
+        using var run = new CancellationTokenSource();
+        _run = run;
+        try
+        {
+            _result = await Optimizer.OptimizeAsync(problem, draft.EffectiveLimits, run.Token);
+        }
+        finally
+        {
+            _run = null;
+        }
+    }
+}

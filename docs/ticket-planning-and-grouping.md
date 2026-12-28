@@ -5,6 +5,23 @@ GitHub issues in this repository. It applies to future phases as well as Phase 1
 It defines planning structure, not permission to change product requirements,
 publish local drafts, or implement an unapproved design.
 
+## Implementation conventions
+
+Start new feature and bug-fix ticket branches from `develop`, selecting the
+base explicitly even when a repository or tool defaults to `main`. This also
+applies to agent sessions and worktrees. Hotfix branches still start from `main`.
+Follow the [repository branch and review policy](repository-branch-and-review-policy.md)
+for naming, merge flow, and review requirements.
+
+Use explicit curly-braced block bodies for methods and functions, not
+expression-bodied shorthand. Apply the [agent guide's code style](../AGENTS.md#ticket-branches-and-code-style)
+to production code, tests, and documentation examples.
+
+Ignore files under `docs/sessions/` while studying, planning, implementing, or
+reviewing code and pull requests unless explicitly instructed by the user
+(while keeping the session-saving write policy in
+[AGENTS.md](../AGENTS.md#save-conversation-and-handoff-context) intact).
+
 ## Scope taxonomy
 
 Group tickets by the capability or surface being changed, not by their position
@@ -125,6 +142,10 @@ chat's hidden context. Every work ticket must contain:
   State `Assumptions: None identified` only after checking.
 - Bounded execution chunks and focused verification, not an instruction to
   build an entire subsystem in one context.
+- For changes to dependencies, layer ownership or cross-layer contracts, name
+  the affected architecture rule, its test and any coverage gap. Include the
+  [synchronization requirements](../AGENTS.md#architecture-test-maintenance)
+  in scope and acceptance criteria.
 - Objective acceptance criteria, including relevant negative/failure cases.
 - Reviewer considerations covering actual risks, invariants, compatibility,
   failure behavior, and evidence expected from the implementing agent.
@@ -179,6 +200,7 @@ Parallel work / shared-file collisions: <specific guidance>
 
 ## Verification
 <Existing/approved tooling and required checks; do not invent results or commands.>
+<For boundary changes, map each rule to its architecture check and documentation update.>
 
 ## Reviewer considerations
 <Specific correctness risks, invariants, compatibility and failure-path checks.>
@@ -193,6 +215,8 @@ Before creating or declaring a backlog executable:
 
 - Check existing issues and repository templates; avoid duplicated deliverables.
 - Confirm each acceptance criterion can be tested at that ticket's stage.
+- For boundary changes, compare the approved rule with [current coverage](development.md#architecture-tests).
+  Require evidence for affected checks and reject unexplained test exclusions.
 - Check hidden dependencies, not just the declared graph: models, ports,
   transport plumbing, fixtures, and shared UI state must have owners.
 - Ensure deferred decisions block only the work that truly needs them.

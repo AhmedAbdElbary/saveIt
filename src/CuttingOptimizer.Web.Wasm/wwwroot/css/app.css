@@ -1,0 +1,107 @@
+.local-mode-banner {
+    background-color: #edf5ff;
+    border-left: 4px solid #0f62fe;
+    padding: 0.75rem 1rem;
+    margin-bottom: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.workspace fieldset {
+    min-width: 0;
+    border: 0;
+    margin-top: 1rem;
+}
+
+.field-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: flex-start;
+    margin-block: 1rem;
+}
+
+.field-row .cds--form-item {
+    flex: 1 1 12rem;
+}
+
+#demand-heading, #optimization-result, #cut-sheet article {
+    border-top: 1px solid var(--cds-border-subtle-01, #c6c6c6);
+    margin-top: 2rem;
+    padding-top: 1rem;
+    scroll-margin-top: 4rem;
+}
+
+#optimization-result {
+    overflow-wrap: anywhere;
+}
+
+#optimization-result p, #cut-sheet ol {
+    margin-block: .75rem;
+}
+
+#cut-sheet ol {
+    list-style: decimal inside;
+}
+
+#blazor-error-ui {
+    background: #fff1f1;
+    border-top: 2px solid #da1e28;
+    bottom: 0;
+    box-sizing: border-box;
+    display: none;
+    left: 0;
+    padding: 0.6rem 1.25rem;
+    position: fixed;
+    width: 100%;
+    z-index: 1000;
+}
+
+#blazor-error-ui .dismiss {
+    background: none;
+    border: 0;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    padding: 0.25rem 0.5rem;
+    position: absolute;
+    right: 0.75rem;
+    top: 0.35rem;
+}
+
+.sheet-print {
+    display: none;
+}
+
+@media print {
+    .sheet-print {
+        display: block;
+    }
+
+    .sheet-print pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: 9pt/1.4 monospace;
+    }
+
+    .sheet-pages, .sheet-print ~ article,
+    .cds--header, .cds--skip-to-content, .workspace, #print-sheet,
+    #blazor-error-ui {
+        display: none;
+    }
+
+    .cds--content, .saveit-content-grid {
+        max-width: none;
+        margin: 0;
+        padding: 0;
+    }
+
+    #cut-sheet article, #cut-sheet li {
+        break-inside: avoid;
+    }
+
+    #cut-sheet h3 {
+        break-after: avoid;
+    }
+}

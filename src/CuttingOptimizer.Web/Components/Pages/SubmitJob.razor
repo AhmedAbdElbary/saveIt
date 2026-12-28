@@ -1,0 +1,663 @@
+@page "/jobs/new"
+@rendermode InteractiveServer
+@using CuttingOptimizer.Application.Configuration
+@using CuttingOptimizer.Application.Execution
+@using CuttingOptimizer.Application.Jobs
+@using CuttingOptimizer.Application.Settings
+@using CuttingOptimizer.Shared.Contracts.V1
+@using CuttingOptimizer.Ui.Components.Settings
+@using CuttingOptimizer.Web.Jobs
+@implements IAsyncDisposable
+@inject ServerLimits ServerLimits
+@inject IPortableSettingsSerializer PortableSettingsSerializer
+@inject JobControlService JobControlService
+@inject IServiceProvider ServiceProvider
+
+<PageTitle>Submit job — SaveIt</PageTitle>
+
+<div class="saveit-submit-page"
+     data-submit-job-page="true"
+     data-interactive="@(_isInteractive ? "true" : "false")">
+    <div class="cds--row">
+        <div class="cds--col-lg-16 cds--col-md-8 cds--col-sm-4">
+            <h1 class="saveit-page-heading">Submit optimization job</h1>
+            <p class="saveit-page-lead">
+                Configure 1D cutting settings, enter manual demand rows, and submit a durable server-side job.
+                Ownership is enforced by the server and cannot be overridden from the browser.
+            </p>
+        </div>
+    </div>
+
+    @if (_settingsDraft is not null && _demandDraft is not null && _controlState is not null)
+    {
+        var controlSnapshot = _controlState.Current;
+        <div class="cds--row saveit-submit-grid">
+            <div class="cds--col-lg-10 cds--col-md-8 cds--col-sm-4 saveit-submit-main">
+                <section class="saveit-submit-section" aria-label="Cutting settings">
+                    <h2 class="saveit-submit-section-heading">1. Cutting settings</h2>
+                    <fieldset class="saveit-locked-fieldset" disabled="@controlSnapshot.IsEditingLocked">
+                        <legend class="cds--visually-hidden">Cutting settings fields</legend>
+                        <SettingsForm Draft="_settingsDraft"
+                                      OnDraftChanged="HandleSettingsDraftChangedAsync">
+                            <ActionsContent>
+                                <SettingsFileActions Draft="_settingsDraft"
+                                                     Serializer="PortableSettingsSerializer"
+                                                     ImportingChanged="HandleSettingsImportingChanged" />
+                            </ActionsContent>
+                        </SettingsForm>
+                    </fieldset>
+                </section>
+
+                <section class="saveit-submit-section" aria-label="Manual demand">
+                    <h2 class="saveit-submit-section-heading">2. Manual demand</h2>
+                    <ManualDemandForm Draft="_demandDraft"
+                                      Disabled="@controlSnapshot.IsEditingLocked"
+                                      ShowAllErrors="@_showAllErrors"
+                                      OnEdited="HandleDemandEdited" />
+                </section>
+            </div>
+
+            <div class="cds--col-lg-6 cds--col-md-8 cds--col-sm-4 saveit-submit-sidebar">
+                <JobStatusControlPanel State="controlSnapshot"
+                                       ValidationErrors="_lastValidationErrors"
+                                       IsSubmitting="_isSubmitting"
+                                       IsImportingSettings="_isImportingSettings"
+                                       IsRefreshing="_isRefreshing"
+                                       IsCancelling="_isCancelling"
+                                       HasPendingTimeout="_hasPendingTimeout"
+                                       PendingInterruptionRecordedAtUtc="_pendingInterruptionRecordedAtUtc"
+                                       OnSubmit="HandleSubmitAsync"
+                                       OnRetrySameKey="HandleSubmitAsync"
+                                       OnAbandonUncertain="HandleAbandonUncertain"
+                                       OnStartNewSubmission="HandleStartNewSubmission"
+                                       OnRefreshStatus="HandleRefreshStatusAsync"
+                                       OnCancel="HandleCancelAsync" />
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private readonly CancellationTokenSource _lifetimeCts = new();
+    private SettingsDraftController? _settingsDraft;
+    private ManualDemandDraft? _demandDraft;
+    private JobSubmissionControlState? _controlState;
+    private TimeProvider _timeProvider = TimeProvider.System;
+    private IReadOnlyList<ApiFieldError>? _lastValidationErrors;
+    private SubmitJobRequest? _lockedSubmitRequest;
+    private string? _lockedIdempotencyKey;
+    private CancellationTokenSource? _pollLoopCts;
+    private Task? _pollLoopTask;
+    private bool _hasPendingTimeout;
+    private DateTime? _pendingInterruptionRecordedAtUtc;
+    private bool _showAllErrors;
+    private bool _isImportingSettings;
+    private bool _isSubmitting;
+    private bool _isResetting;
+    private bool _isRefreshing;
+    private bool _isCancelling;
+    private long _inFlightCancelGeneration;
+    private bool _isInteractive;
+    private bool _disposed;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
+        try
+        {
+            await _lifetimeCts.CancelAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        await StopPollLoopAsync();
+
+        _lockedSubmitRequest = null;
+        _lockedIdempotencyKey = null;
+
+        if (_controlState is not null)
+        {
+            _controlState.StateChanged -= HandleControlStateChanged;
+            _controlState.Dispose();
+        }
+
+        _lifetimeCts.Dispose();
+    }
+
+    protected override void OnInitialized()
+    {
+        _timeProvider = ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
+        _settingsDraft = new SettingsDraftController(ServerLimits);
+        _demandDraft = new ManualDemandDraft(ServerLimits, _settingsDraft.ValidatedDraft);
+        _controlState = new JobSubmissionControlState(_timeProvider);
+        _controlState.StateChanged += HandleControlStateChanged;
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && !_isInteractive)
+        {
+            _isInteractive = true;
+            StateHasChanged();
+        }
+    }
+
+    private void HandleControlStateChanged(JobSubmissionControlSnapshot snapshot)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            _ = InvokeAsync(StateHasChanged);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private Task HandleSettingsDraftChangedAsync(SettingsDraftSnapshot snapshot)
+    {
+        if (_disposed || _demandDraft is null || _controlState is null || _controlState.IsEditingLocked)
+        {
+            return Task.CompletedTask;
+        }
+
+        _demandDraft.SetSettingsDraft(snapshot.ValidatedDraft);
+        _lastValidationErrors = null;
+        _controlState.NotifyInputEdited();
+        return Task.CompletedTask;
+    }
+
+    private void HandleSettingsImportingChanged(bool isImporting)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _isImportingSettings = isImporting;
+        StateHasChanged();
+    }
+
+    private void HandleDemandEdited()
+    {
+        if (_disposed || _controlState is null || _controlState.IsEditingLocked)
+        {
+            return;
+        }
+
+        _lastValidationErrors = null;
+        _controlState.NotifyInputEdited();
+    }
+
+    private async Task HandleSubmitAsync()
+    {
+        if (_disposed || _isSubmitting || _isImportingSettings || _settingsDraft is null || _demandDraft is null || _controlState is null)
+        {
+            return;
+        }
+
+        if (_controlState.Current.SubmissionPhase is not (SubmissionPhase.Idle
+            or SubmissionPhase.ValidationRejected
+            or SubmissionPhase.SubmissionOutcomeUncertain))
+        {
+            return;
+        }
+
+        var previousPhase = _controlState.Current.SubmissionPhase;
+        _showAllErrors = true;
+        _isSubmitting = true;
+        _lastValidationErrors = null;
+
+        long submitToken = 0;
+        try
+        {
+            var idempotencyKey = _controlState.BeginSubmit(out submitToken);
+            JobControlSubmitResult result;
+
+            if (previousPhase == SubmissionPhase.SubmissionOutcomeUncertain
+                && _lockedSubmitRequest is not null
+                && string.Equals(_lockedIdempotencyKey, idempotencyKey, StringComparison.Ordinal))
+            {
+                // Replay the immutable payload captured on the initial attempt so queued browser events
+                // that mutated SettingsForm before fieldset disabling rendered can never cause a 409 conflict.
+                result = await JobControlService.SubmitAsync(
+                    _lockedSubmitRequest,
+                    idempotencyKey,
+                    _lifetimeCts.Token);
+            }
+            else
+            {
+                var settingsSnapshot = _settingsDraft.Current;
+                _demandDraft.SetSettingsDraft(settingsSnapshot.ValidatedDraft);
+                var demandSnapshot = _demandDraft.Current;
+                var capturedRequest = JobControlService.TryBuildSubmitRequest(demandSnapshot, settingsSnapshot);
+                if (capturedRequest is not null)
+                {
+                    _lockedSubmitRequest = capturedRequest;
+                    _lockedIdempotencyKey = idempotencyKey;
+                    result = await JobControlService.SubmitAsync(
+                        capturedRequest,
+                        idempotencyKey,
+                        _lifetimeCts.Token);
+                }
+                else
+                {
+                    _lockedSubmitRequest = null;
+                    _lockedIdempotencyKey = null;
+                    result = await JobControlService.SubmitAsync(
+                        demandSnapshot,
+                        settingsSnapshot,
+                        idempotencyKey,
+                        _lifetimeCts.Token);
+                }
+            }
+
+            if (_disposed || submitToken != _controlState.CurrentSubmitAttemptToken)
+            {
+                return;
+            }
+
+            switch (result.Kind)
+            {
+                case JobControlSubmitKind.Accepted:
+                case JobControlSubmitKind.Replay:
+                    ObserveInterruption(result.Snapshot);
+                    _controlState.RecordSubmitAccepted(
+                        result.Snapshot!,
+                        submitToken,
+                        isReplay: result.Kind == JobControlSubmitKind.Replay);
+                    if (_controlState.Current.PollingStatus == PollingStatus.Active)
+                    {
+                        await StartOrRestartPollLoopAsync();
+                    }
+
+                    break;
+
+                case JobControlSubmitKind.ValidationRejected:
+                    _lockedSubmitRequest = null;
+                    _lockedIdempotencyKey = null;
+                    _lastValidationErrors = result.Problem?.Errors;
+                    _controlState.RecordSubmitValidationRejected(submitToken, result.ErrorMessage);
+                    break;
+
+                case JobControlSubmitKind.Conflict:
+                    _controlState.RecordSubmitConflict(submitToken, result.ErrorMessage);
+                    break;
+
+                case JobControlSubmitKind.Uncertain:
+                    _controlState.RecordSubmitUncertain(submitToken, result.ErrorMessage, result.StatusCode);
+                    break;
+            }
+        }
+        catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested || _disposed)
+        {
+        }
+        finally
+        {
+            _isSubmitting = false;
+            if (!_disposed)
+            {
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task HandleAbandonUncertain()
+    {
+        if (_disposed || _isSubmitting || _isResetting || _isImportingSettings || _controlState is null)
+        {
+            return;
+        }
+
+        if (_controlState.Current.SubmissionPhase != SubmissionPhase.SubmissionOutcomeUncertain)
+        {
+            return;
+        }
+
+        _isResetting = true;
+        try
+        {
+            // Reset state before awaiting poll shutdown so overlapping clicks cannot re-enter in the old phase.
+            ClearObservedInterruption();
+            _lastValidationErrors = null;
+            _lockedSubmitRequest = null;
+            _lockedIdempotencyKey = null;
+            _isRefreshing = false;
+            _isCancelling = false;
+            _inFlightCancelGeneration = 0;
+            _controlState.AbandonUncertainAttemptAndResetKey();
+            await StopPollLoopAsync();
+        }
+        finally
+        {
+            _isResetting = false;
+        }
+    }
+
+    private async Task HandleStartNewSubmission()
+    {
+        if (_disposed || _isSubmitting || _isResetting || _isImportingSettings || _controlState is null)
+        {
+            return;
+        }
+
+        if (_controlState.Current.SubmissionPhase is not (SubmissionPhase.Accepted or SubmissionPhase.Conflict))
+        {
+            return;
+        }
+
+        _isResetting = true;
+        try
+        {
+            // Reset state before awaiting poll shutdown so overlapping clicks cannot throw InvalidOperationException.
+            ClearObservedInterruption();
+            _lastValidationErrors = null;
+            _lockedSubmitRequest = null;
+            _lockedIdempotencyKey = null;
+            _showAllErrors = false;
+            _isRefreshing = false;
+            _isCancelling = false;
+            _inFlightCancelGeneration = 0;
+            _controlState.StartNewSubmission();
+            await StopPollLoopAsync();
+        }
+        finally
+        {
+            _isResetting = false;
+        }
+    }
+
+    private async Task HandleRefreshStatusAsync()
+    {
+        if (_disposed || _isRefreshing || _controlState is null)
+        {
+            return;
+        }
+
+        if (!_controlState.TriggerManualRefresh())
+        {
+            return;
+        }
+
+        await StartOrRestartPollLoopAsync();
+    }
+
+    private async Task HandleCancelAsync()
+    {
+        if (_disposed || _isCancelling || _controlState is null)
+        {
+            return;
+        }
+
+        if (_controlState.Current.ActiveJobId is not { } jobId)
+        {
+            return;
+        }
+
+        if (!_controlState.BeginCancelRequest(out var cancelToken))
+        {
+            return;
+        }
+
+        var expectedGeneration = _controlState.CurrentTrackingGeneration;
+        _isCancelling = true;
+        _inFlightCancelGeneration = expectedGeneration;
+        try
+        {
+            var result = await JobControlService.RequestCancellationAsync(jobId, _lifetimeCts.Token);
+            if (_disposed || _controlState.CurrentTrackingGeneration != expectedGeneration)
+            {
+                return;
+            }
+
+            if (result.Kind == JobControlCancelKind.Accepted)
+            {
+                ObserveInterruption(result.Snapshot);
+                _controlState.RecordCancelAccepted(cancelToken, result.Snapshot);
+            }
+            else
+            {
+                ObserveInterruption(result.Snapshot);
+                _controlState.RecordCancelFailed(cancelToken, result.ErrorMessage, result.Snapshot);
+            }
+
+            if (_controlState.Current.PollingStatus == PollingStatus.Stopped)
+            {
+                await StopPollLoopAsync();
+            }
+        }
+        catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested || _disposed)
+        {
+        }
+        finally
+        {
+            if (_inFlightCancelGeneration == expectedGeneration)
+            {
+                _isCancelling = false;
+                _inFlightCancelGeneration = 0;
+            }
+
+            if (!_disposed)
+            {
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task StartOrRestartPollLoopAsync()
+    {
+        await StopPollLoopAsync();
+
+        if (_disposed || _controlState is null || _controlState.Current.PollingStatus != PollingStatus.Active)
+        {
+            return;
+        }
+
+        _pollLoopCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        var loopToken = _pollLoopCts.Token;
+        _pollLoopTask = RunPollLoopAsync(loopToken);
+    }
+
+    private async Task StopPollLoopAsync()
+    {
+        var cts = _pollLoopCts;
+        var task = _pollLoopTask;
+        _pollLoopCts = null;
+        _pollLoopTask = null;
+
+        if (cts is not null)
+        {
+            try
+            {
+                await cts.CancelAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        if (task is not null)
+        {
+            try
+            {
+                await task;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        cts?.Dispose();
+    }
+
+    private async Task RunPollLoopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested && !_disposed && _controlState is not null)
+            {
+                var pollingStatus = PollingStatus.Stopped;
+                var delay = TimeSpan.Zero;
+                var jobId = Guid.Empty;
+                long pollToken = 0;
+                var shouldDispatch = false;
+
+                await InvokeAsync(() =>
+                {
+                    if (_disposed || _controlState is null)
+                    {
+                        return;
+                    }
+
+                    var current = _controlState.Current;
+                    pollingStatus = current.PollingStatus;
+                    delay = current.NextPollDelay ?? TimeSpan.Zero;
+                    jobId = current.ActiveJobId ?? Guid.Empty;
+                });
+
+                if (pollingStatus != PollingStatus.Active || jobId == Guid.Empty)
+                {
+                    break;
+                }
+
+                if (delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(delay, _timeProvider, cancellationToken);
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+
+                pollToken = 0;
+                jobId = Guid.Empty;
+                long expectedGeneration = 0;
+                await InvokeAsync(() =>
+                {
+                    if (_disposed || cancellationToken.IsCancellationRequested || _controlState is null)
+                    {
+                        return;
+                    }
+
+                    if (_controlState.TryBeginPollDispatch(out pollToken) && _controlState.Current.ActiveJobId is { } id)
+                    {
+                        jobId = id;
+                        expectedGeneration = _controlState.CurrentTrackingGeneration;
+                        shouldDispatch = true;
+                        _isRefreshing = true;
+                        StateHasChanged();
+                    }
+                });
+
+                if (!shouldDispatch || cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                JobControlPollResult pollResult;
+                try
+                {
+                    pollResult = await JobControlService.PollStatusAsync(jobId, cancellationToken);
+                }
+                finally
+                {
+                    if (!_disposed)
+                    {
+                        try
+                        {
+                            await InvokeAsync(() =>
+                            {
+                                if (!_disposed && _controlState is not null && _controlState.CurrentTrackingGeneration == expectedGeneration)
+                                {
+                                    _isRefreshing = false;
+                                    StateHasChanged();
+                                }
+                            });
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                        }
+                        catch (InvalidOperationException)
+                        {
+                        }
+                    }
+                }
+
+                if (cancellationToken.IsCancellationRequested || _disposed)
+                {
+                    break;
+                }
+
+                var continuePolling = false;
+                await InvokeAsync(() =>
+                {
+                    if (_disposed || cancellationToken.IsCancellationRequested || _controlState is null || _controlState.CurrentTrackingGeneration != expectedGeneration)
+                    {
+                        return;
+                    }
+
+                    switch (pollResult.Kind)
+                    {
+                        case JobControlPollKind.Succeeded:
+                            ObserveInterruption(pollResult.Snapshot);
+                            _controlState.RecordPollSucceeded(pollResult.Snapshot!, pollToken);
+                            break;
+
+                        case JobControlPollKind.TransientFailure:
+                            _controlState.RecordPollTransientFailure(pollToken, pollResult.ErrorMessage, pollResult.StatusCode);
+                            break;
+
+                        case JobControlPollKind.NonRetryableClientError:
+                            _controlState.RecordPollNonRetryableError(
+                                pollResult.StatusCode ?? StatusCodes.Status404NotFound,
+                                pollToken,
+                                pollResult.ErrorMessage);
+                            break;
+                    }
+
+                    continuePolling = _controlState.Current.PollingStatus == PollingStatus.Active;
+                });
+
+                if (!continuePolling)
+                {
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _disposed)
+        {
+        }
+    }
+
+    private void ObserveInterruption(JobStatusSnapshot? snapshot)
+    {
+        if (snapshot?.PendingInterruption is { } interruption)
+        {
+            _hasPendingTimeout = interruption.Kind == JobInterruptionKind.Timeout;
+            _pendingInterruptionRecordedAtUtc = interruption.RecordedAtUtc;
+        }
+        else if (snapshot is not null && snapshot.Status is JobStatus.Succeeded or JobStatus.Failed or JobStatus.Cancelled or JobStatus.TimedOut)
+        {
+            _hasPendingTimeout = false;
+            _pendingInterruptionRecordedAtUtc = null;
+        }
+    }
+
+    private void ClearObservedInterruption()
+    {
+        _hasPendingTimeout = false;
+        _pendingInterruptionRecordedAtUtc = null;
+    }
+}

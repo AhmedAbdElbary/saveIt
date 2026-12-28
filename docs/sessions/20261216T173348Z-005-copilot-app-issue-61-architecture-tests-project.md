@@ -1,0 +1,9 @@
+# Issue 61 dedicated ArchitectureTests project
+
+## User prompts
+
+> User correction: “I wanted a separate project /tests/CuttingOptimizer.ArchitectureTests that holds the tests that ensures that agents and developers are following the intended project archtecture and system design”. User explicitly approved “Approve six production references and synchronize the ticket and guidance”. Supersedes #61's original two-test-project/no-project-or-lockfile-change constraint. I am updating the live ticket. Continue implementation in your same worktree. Add tests\CuttingOptimizer.ArchitectureTests to CuttingOptimizer.sln as the ninth project, same central pins/test SDK/xUnit as UnitTests, generated lockfile, direct references to all six production projects, none to tests and no reverse dependencies. No other graph changes. MOVE all 3 existing ProjectReferenceBoundaryTests and 4 new compiled checks into this project with matching namespaces; no duplicates. Update exact matrix for all nine; keep six targets and reject product references to any test assembly. Ensure standalone project builds and tests all six from clean state, normal locked solution CI discovers it; retest after move incl. negative control, report results. The user approved updating AGENTS.md, TA-003 (preserve historical decision evidence, supersede QD-033 test count only), roadmap, Phase 1 plan, developer guide, ticket planning and Copilot instructions for this layout. Include prior guidance edits, current commands, system-design boundary ownership and maintenance in the dedicated suite. No unrelated changes. Keep compatible with #38. I handle GitHub changes; no PR/push/commit. When ready for my review stage ONLY intended #61 files (excluding session files for review), run git write-tree and send me that exact tree SHA for local read-only review via shared git, plus concise evidence and any limitations. Preserve work and wait.
+
+## Agent questions and user answers
+
+None

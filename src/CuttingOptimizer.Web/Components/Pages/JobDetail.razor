@@ -1,0 +1,303 @@
+@page "/jobs/{JobIdRaw}"
+@rendermode InteractiveServer
+@using CuttingOptimizer.Application.Jobs
+@using CuttingOptimizer.Application.Reporting
+@using CuttingOptimizer.Shared.Contracts.V1
+@using CuttingOptimizer.Web.Contracts.V1
+@using Microsoft.Extensions.DependencyInjection
+@inject IServiceScopeFactory ScopeFactory
+
+<PageTitle>Job detail — SaveIt</PageTitle>
+
+<div class="saveit-job-detail-page"
+     data-job-detail-page="true"
+     data-interactive="@(_isInteractive ? "true" : "false")">
+    <div class="cds--row">
+        <div class="cds--col-lg-16 cds--col-md-8 cds--col-sm-4">
+            <div class="saveit-job-detail-header">
+                <div class="saveit-job-detail-title-group">
+                    <a class="cds--link saveit-back-link" href="/jobs">Back to jobs</a>
+                    <h1 class="saveit-page-heading">Job details</h1>
+                    <p class="saveit-page-lead saveit-job-id-lead">
+                        Identifier: <span class="saveit-mono">@JobIdRaw</span>
+                    </p>
+                </div>
+                <div class="saveit-job-detail-actions">
+                    <CarbonButton Kind="CarbonButton.CarbonButtonKind.Secondary"
+                                  Size="CarbonButton.CarbonButtonSize.Small"
+                                  Disabled="@(_isLoading || _invalidJobId)"
+                                  OnClick="LoadJobAsync"
+                                  data-refresh-status="true">
+                        Refresh status
+                    </CarbonButton>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="cds--row">
+        <div class="cds--col-lg-16 cds--col-md-8 cds--col-sm-4">
+            <div class="saveit-job-detail-stack">
+                @if (_persistenceUnavailable)
+                {
+                    <div data-persistence-unavailable="true">
+                        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                                  Title="503 Persistence unavailable"
+                                                  Subtitle="PostgreSQL persistence is not configured on this host. Configure ConnectionStrings:CuttingOptimizer to inspect persisted jobs." />
+                    </div>
+                }
+                else if (_invalidJobId)
+                {
+                    <div data-invalid-job-id="true">
+                        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                                  Title="Invalid job ID"
+                                                  Subtitle="The supplied job identifier must be a non-empty UUID in standard hyphenated format." />
+                    </div>
+                }
+                else if (_notFound)
+                {
+                    <div data-job-not-found="true">
+                        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Warning"
+                                                  Title="Job not found"
+                                                  Subtitle="No persisted optimization job exists with the requested identifier." />
+                    </div>
+                }
+                else if (!string.IsNullOrWhiteSpace(_loadError))
+                {
+                    <div data-job-load-error="true">
+                        <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                                  Title="Unable to load job"
+                                                  Subtitle="@_loadError" />
+                    </div>
+                }
+                else if (_status is null)
+                {
+                    <p class="saveit-loading-text" role="status">Loading job details...</p>
+                }
+                else
+                {
+                    <JobPdfDownloadButton JobId="_status.JobId"
+                                          HasRetainedPlan="_status.HasRetainedPlan" />
+
+                    <JobStatusSummary Status="_status"
+                                      Result="_result"
+                                      Usage="_usage" />
+
+                    @if (_result is not null && _report is not null)
+                    {
+                        <JobResultView Result="_result"
+                                       Report="_report" />
+                    }
+                    else if (!string.IsNullOrWhiteSpace(_resultError))
+                    {
+                        <div data-result-error="true">
+                            <CarbonInlineNotification Kind="CarbonInlineNotification.CarbonNotificationKind.Error"
+                                                      Title="Unable to render saved cutting plan"
+                                                      Subtitle="@_resultError" />
+                        </div>
+                    }
+
+                    @if (_usage is not null)
+                    {
+                        <JobUsageAuditView Usage="_usage" />
+                    }
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private const int MaxSnapshotAttempts = 3;
+
+    private string? _loadedJobIdRaw;
+    private long _loadRevision;
+    private bool _invalidJobId;
+    private bool _notFound;
+    private bool _persistenceUnavailable;
+    private string? _loadError;
+    private string? _resultError;
+    private bool _isLoading;
+    private bool _isInteractive;
+
+    private JobStatusResponse? _status;
+    private JobResultResponse? _result;
+    private CutSheetReportModel? _report;
+    private JobUsageAuditResponse? _usage;
+
+    [Parameter]
+    public string JobIdRaw { get; set; } = string.Empty;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (string.Equals(_loadedJobIdRaw, JobIdRaw, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _loadedJobIdRaw = JobIdRaw;
+        await LoadJobAsync();
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && !_isInteractive)
+        {
+            _isInteractive = true;
+            StateHasChanged();
+        }
+    }
+
+    private static bool AreStatusAndUsageCoherent(JobStatusSnapshot status, JobUsageAudit usage)
+    {
+        return status.Status == usage.Status
+            && status.CompletedAtUtc == usage.CompletedAtUtc
+            && status.CommittedTerminationReason == usage.CommittedTerminationReason
+            && status.RawSolverTerminationReason == usage.RawSolverTerminationReason
+            && status.FailureReason == usage.FailureReason
+            && status.IsUsageEligible == usage.IsUsageEligible
+            && status.AttemptCount == usage.Attempts.Count;
+    }
+
+    private static bool IsResultCoherent(JobStatusSnapshot status, CommittedJobResultReadOutcome outcome)
+    {
+        if (outcome.Availability != CommittedJobResultAvailability.Available || outcome.Result is null)
+        {
+            return false;
+        }
+
+        return outcome.Result.Status == status.Status
+            && outcome.Result.CommittedTerminationReason == status.CommittedTerminationReason
+            && outcome.Result.CommittedAtUtc == status.CompletedAtUtc;
+    }
+
+    private async Task LoadJobAsync()
+    {
+        var requestedJobIdRaw = JobIdRaw;
+        var loadRevision = ++_loadRevision;
+
+        _isLoading = true;
+        _invalidJobId = false;
+        _notFound = false;
+        _persistenceUnavailable = false;
+        _loadError = null;
+        _resultError = null;
+        _status = null;
+        _result = null;
+        _report = null;
+        _usage = null;
+
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var queryPort = scope.ServiceProvider.GetService<IJobQueryPort>();
+            if (loadRevision != _loadRevision)
+            {
+                return;
+            }
+
+            if (queryPort is null)
+            {
+                _persistenceUnavailable = true;
+                return;
+            }
+
+            if (!Guid.TryParseExact(requestedJobIdRaw, "D", out var parsedJobId) || parsedJobId == Guid.Empty)
+            {
+                _invalidJobId = true;
+                return;
+            }
+
+            for (var attempt = 0; attempt < MaxSnapshotAttempts; attempt++)
+            {
+                var snapshot = await queryPort.GetStatusAsync(parsedJobId, CancellationToken.None);
+                if (loadRevision != _loadRevision)
+                {
+                    return;
+                }
+
+                if (snapshot is null)
+                {
+                    _notFound = true;
+                    return;
+                }
+
+                var usageAudit = await queryPort.GetUsageAuditAsync(parsedJobId, CancellationToken.None);
+                if (loadRevision != _loadRevision)
+                {
+                    return;
+                }
+
+                if (usageAudit is null || !AreStatusAndUsageCoherent(snapshot, usageAudit))
+                {
+                    continue;
+                }
+
+                var status = JobResponseMapper.MapStatus(snapshot);
+                var usage = JobResponseMapper.MapUsageAudit(usageAudit);
+                JobResultResponse? result = null;
+                CutSheetReportModel? report = null;
+                string? resultError = null;
+
+                if (snapshot.HasRetainedPlan && JobDisplayFormatting.IsTerminalStatus(status.Status))
+                {
+                    var outcome = await queryPort.GetCommittedResultAsync(parsedJobId, CancellationToken.None);
+                    if (loadRevision != _loadRevision)
+                    {
+                        return;
+                    }
+
+                    if (!IsResultCoherent(snapshot, outcome))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        var mapped = JobResponseMapper.MapResult(outcome);
+                        if (mapped.Body is not null)
+                        {
+                            report = CutSheetReportModel.FromCommittedResult(outcome.Result!);
+                            result = mapped.Body;
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        resultError = "The committed cutting plan snapshot failed validation and cannot be rendered.";
+                    }
+                }
+
+                if (loadRevision != _loadRevision)
+                {
+                    return;
+                }
+
+                _status = status;
+                _usage = usage;
+                _result = result;
+                _report = report;
+                _resultError = resultError;
+                return;
+            }
+
+            if (loadRevision == _loadRevision)
+            {
+                _loadError = "Job state changed while loading status, usage, and result snapshots. Use Refresh status to retry.";
+            }
+        }
+        catch (Exception)
+        {
+            if (loadRevision == _loadRevision)
+            {
+                _loadError = "Failed to query persisted job details. Retry using Refresh status.";
+            }
+        }
+        finally
+        {
+            if (loadRevision == _loadRevision)
+            {
+                _isLoading = false;
+            }
+        }
+    }
+}
