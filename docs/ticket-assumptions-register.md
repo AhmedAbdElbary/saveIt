@@ -464,8 +464,14 @@ other affected ticket: [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/iss
   4. **GitHub Pages publish workflow:** `.github/workflows/pages.yml` using
      pinned `.NET SDK 10.0.403`, `--locked-mode` restore, Release publish with
      `<base href="/saveIt/" />` transform, `404.html` SPA fallback, and
-     `.nojekyll`, with live `deploy-pages` gated on `workflow_dispatch` (while
-     `AhmedAbdElbary/saveIt` currently has `private: true` and `has_pages: false`).
+     `.nojekyll`, originally gated on `workflow_dispatch` while
+     `AhmedAbdElbary/saveIt` had `private: true` and `has_pages: false`.
+     Updated under [P1-40 / #101](https://github.com/AhmedAbdElbary/saveIt/issues/101)
+     (2026-12-28): the repository is now public (`private: false`) with
+     `has_pages: true`, GitHub Pages `build_type` is switched from `legacy` to
+     `workflow`, the `github-pages` environment deployment branch policy permits
+     both `develop` and `main`, and `deploy-pages` runs automatically on push
+     to `develop`/`main` as well as `workflow_dispatch`.
 - Phase A vs Phase B follow-through: Phase A scaffolds `CuttingOptimizer.Ui`,
   `CuttingOptimizer.Web.Wasm`, updated `CuttingOptimizer.ArchitectureTests`,
   static-bundle verification tests, and `.github/workflows/pages.yml` against
@@ -701,7 +707,7 @@ Approval/verification statuses remain unchanged by issue creation.
 | TA-037 | [P1-36 / #39](https://github.com/AhmedAbdElbary/saveIt/issues/39); [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12), [P1-17 / #19](https://github.com/AhmedAbdElbary/saveIt/issues/19), [P1-28 / #33](https://github.com/AhmedAbdElbary/saveIt/issues/33) | Read/query services exist merely because schema and mutation adapters were implemented. | Invalid assumption | P1-09 defines the query ports and P1-36 implements them; HTTP mapping consumes accepted adapters rather than inventing missing services. |
 | TA-038 | [Phase 1 tracker / #2](https://github.com/AhmedAbdElbary/saveIt/issues/2); all execution groups in the [published batch plan](https://github.com/AhmedAbdElbary/saveIt/issues/2#issuecomment-6445110153) | Assigning batch labels makes unfinished prerequisite work available or removes real integration dependencies. | Invalid assumption | The user approved 8 shared-foundation tickets, two parallel batches of 13 and 8, and 7 final-integration tickets, preserving existing criteria/blockers. Verify the live graph and real foundation artifacts before handoff; do not infer implementation completion from labels or issue closure. |
 | TA-039 | [P1-08 / #11](https://github.com/AhmedAbdElbary/saveIt/issues/11), [P1-09 / #12](https://github.com/AhmedAbdElbary/saveIt/issues/12); [P1-10 / #14](https://github.com/AhmedAbdElbary/saveIt/issues/14), [P1-13 / #17](https://github.com/AhmedAbdElbary/saveIt/issues/17) | Attempt IDs across a logical job's full retry history must be uniquely enforced rather than assumed unique by callers. | Approved | User approved per-job `AttemptId` uniqueness on 2026-12-16 at 12:49 UTC and `TransitionFailureReason.DuplicateAttemptId` precedence at 12:50 UTC. See [TA-039 contract and approval evidence](#ta-039-contract-and-approval-evidence). Flagged for persistence enforcement in #14 and #17. |
-| TA-040 | [P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63); [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3) | Adding a standalone GitHub Pages Blazor WebAssembly static edition requires expanding `TA-003` and settling client-side execution budget/yielding, browser-local cut-sheet export/print, and GitHub Pages visibility/workflow permissions. | Approved | User approved additive scope & post-integration Phase 1 placement and all four `TA-040` implementation choices on 2026-12-16 at 18:12 UTC (`#63` does not block Batch 1, Batch 2, or `#37`). See [TA-040 contract and approval evidence](#ta-040-contract-and-approval-evidence). |
+| TA-040 | [P1-38 / #63](https://github.com/AhmedAbdElbary/saveIt/issues/63); [P1-01 / #3](https://github.com/AhmedAbdElbary/saveIt/issues/3), [P1-40 / #101](https://github.com/AhmedAbdElbary/saveIt/issues/101) | Adding a standalone GitHub Pages Blazor WebAssembly static edition requires expanding `TA-003` and settling client-side execution budget/yielding, browser-local cut-sheet export/print, and GitHub Pages visibility/workflow permissions. | Approved | User approved additive scope & post-integration Phase 1 placement and all four `TA-040` implementation choices on 2026-12-16 at 18:12 UTC (`#63` does not block Batch 1, Batch 2, or `#37`). Updated under [#101](https://github.com/AhmedAbdElbary/saveIt/issues/101) (2026-12-28): repo is public (`has_pages: true`), Pages `build_type` switched from `legacy` to `workflow`, `github-pages` environment branch policy allows both `develop` and `main`, and `pages.yml` deploys on push to `develop`/`main` plus `workflow_dispatch`. See [TA-040 contract and approval evidence](#ta-040-contract-and-approval-evidence). |
 
 ### Execution-group approval and evidence
 

@@ -38,7 +38,7 @@ jobs:
         run: dotnet test tests/CuttingOptimizer.IntegrationTests/CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~WasmStaticPublishSmokeTests&Category=Browser" --verbosity normal
 
   deploy-pages:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'))
     needs: build-and-verify
     runs-on: ubuntu-24.04
     permissions:
