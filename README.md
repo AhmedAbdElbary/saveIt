@@ -127,6 +127,86 @@ flowchart TB
   [Phase 1 acceptance matrix](docs/phase-1-acceptance-matrix.md), and
   [Phase 1 handoff](docs/phase-1-handoff.md).
 
+### Hosted job execution flow
+
+The end-to-end hosted request, optimization, durable PostgreSQL persistence, and PDF cut-sheet flow ([interactive diagram on GitDiagram](https://gitdiagram.com/ahmedabdelbary/saveit)):
+
+```mermaid
+flowchart TD
+
+subgraph group_job_submission["Job submission"]
+  node_http_endpoints["HTTP endpoints<br/>[Http]"]
+  node_job_request_mapper["Job request mapper"]
+  node_job_control_service["Job control service"]
+end
+
+subgraph group_optimization["Optimization"]
+  node_job_application["Job application"]
+  node_job_attempt_executor["Job attempt executor"]
+  node_bounded_local_search["Bounded local search"]
+  node_deterministic_seed_optimizer["Deterministic seed optimizer"]
+  node_cutting_rules["Cutting rules<br/>[Cutting]"]
+  node_validation_rules["Validation rules<br/>[Validation]"]
+end
+
+subgraph group_durable_jobs["Durable jobs"]
+  node_durable_job_worker["Durable job worker"]
+  node_postgresql_job_storage[("PostgreSQL job storage<br/>[Jobs]")]
+  node_snapshot_serializer["Snapshot serializer"]
+end
+
+subgraph group_cut_sheets["Cut sheets"]
+  node_cut_sheet_report_model["Cut sheet report model"]
+  node_skia_pdf_renderer["Skia PDF renderer"]
+end
+
+node_planner(("Planner"))
+
+node_planner -->|"submits cutting job"| node_http_endpoints
+node_http_endpoints -->|"maps request"| node_job_request_mapper
+node_http_endpoints -->|"renders PDF"| node_skia_pdf_renderer
+node_job_control_service -->|"fingerprints request"| node_job_request_mapper
+node_job_control_service -->|"coordinates job"| node_job_application
+node_durable_job_worker -->|"executes attempt"| node_job_attempt_executor
+node_durable_job_worker -->|"loads job"| node_job_application
+node_job_attempt_executor -->|"commits job start"| node_job_application
+node_job_attempt_executor -->|"calculates cuts"| node_cutting_rules
+node_bounded_local_search -->|"seeds search"| node_deterministic_seed_optimizer
+node_bounded_local_search -->|"optimizes cuts"| node_cutting_rules
+node_deterministic_seed_optimizer -->|"builds cutting plan"| node_cutting_rules
+node_job_application -->|"validates"| node_validation_rules
+node_postgresql_job_storage -->|"serializes snapshots"| node_snapshot_serializer
+node_skia_pdf_renderer -->|"lays out report"| node_cut_sheet_report_model
+
+click node_http_endpoints "https://github.com/ahmedabdelbary/saveit/tree/develop/src/CuttingOptimizer.Web/Http"
+click node_job_request_mapper "https://github.com/ahmedabdelbary/saveit/blob/develop/src/CuttingOptimizer.Web/Contracts/V1/JobRequestMapper.cs"
+click node_job_control_service "https://github.com/ahmedabdelbary/saveit/blob/develop/src/CuttingOptimizer.Web/Jobs/JobControlService.cs"
+click node_job_application "https://github.com/ahmedabdelbary/saveit/blob/develop/src/CuttingOptimizer.Application/Jobs/JobSubmissionControlState.cs"
+click node_job_attempt_executor "https://github.com/ahmedabdelbary/saveit/blob/develop/src/CuttingOptimizer.Application/Jobs/JobAttemptExecutor.cs"
+click node_bounded_local_search "https://github.com/ahmedabdelbary/saveit/blob/develop/src/CuttingOptimizer.Application/Optimization/BoundedLocalSearchOptimizer.cs"
+click node_deterministic_seed_optimizer "https://github.com/ahmedabdelbary/saveit/blob/develop/src/CuttingOptimizer.Application/Optimization/DeterministicSeedOptimizer.cs"
+click node_cutting_rules "https://github.com/ahmedabdelbary/saveit/tree/develop/src/CuttingOptimizer.Domain/Cutting"
+click node_validation_rules "https://github.com/ahmedabdelbary/saveit/tree/develop/src/CuttingOptimizer.Domain/Validation"
+click node_durable_job_worker "https://github.com/ahmedabdelbary/saveit/blob/develop/src/CuttingOptimizer.Web/Workers/DurableJobWorker.cs"
+click node_postgresql_job_storage "https://github.com/ahmedabdelbary/saveit/tree/develop/src/CuttingOptimizer.Persistence/Jobs"
+click node_snapshot_serializer "https://github.com/ahmedabdelbary/saveit/blob/develop/src/CuttingOptimizer.Persistence/Serialization/SnapshotJsonSerializer.cs"
+click node_cut_sheet_report_model "https://github.com/ahmedabdelbary/saveit/blob/develop/src/CuttingOptimizer.Application/Reporting/CutSheetReportModel.cs"
+click node_skia_pdf_renderer "https://github.com/ahmedabdelbary/saveit/blob/develop/src/CuttingOptimizer.Infrastructure/Reporting/SkiaCutSheetPdfRenderer.cs"
+
+classDef toneNeutral fill:#f8fafc,stroke:#334155,stroke-width:1.5px,color:#0f172a
+classDef toneBlue fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#172554
+classDef toneAmber fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,color:#78350f
+classDef toneMint fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d
+classDef toneRose fill:#ffe4e6,stroke:#e11d48,stroke-width:1.5px,color:#881337
+classDef toneIndigo fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px,color:#312e81
+classDef toneTeal fill:#ccfbf1,stroke:#0f766e,stroke-width:1.5px,color:#134e4a
+class node_http_endpoints,node_job_request_mapper,node_job_control_service toneBlue
+class node_job_application,node_job_attempt_executor,node_bounded_local_search,node_deterministic_seed_optimizer,node_cutting_rules,node_validation_rules toneAmber
+class node_durable_job_worker,node_postgresql_job_storage,node_snapshot_serializer toneMint
+class node_cut_sheet_report_model,node_skia_pdf_renderer toneRose
+class node_planner toneIndigo
+```
+
 ## Technical specifications
 
 | Area | Contract |
