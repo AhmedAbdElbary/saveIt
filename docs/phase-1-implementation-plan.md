@@ -1,5 +1,13 @@
 # Phase 1 implementation plan and agent work packages
 
+> **Status (`2026-12-28`):** **Phase 1 complete and accepted.** All Phase 1
+> work packages (`P1-00`–`P1-36`, `#61`, `#63`, `#86`, `#101`, and acceptance
+> `#37` / `TA-035`) are implemented, merged on `develop` (`a5783df`), and
+> accepted by the user. See the [Phase 1 acceptance matrix](phase-1-acceptance-matrix.md)
+> and [Phase 1 handoff](phase-1-handoff.md) for verified evidence and approved
+> residual limitations. The planning baseline and package descriptions below are
+> preserved as historical record.
+
 Planning baseline: 2026-10-27, updated through the 2026-12-15 readiness review.
 Start with [execution gates](#parallel-execution-and-collision-control).
 
@@ -1042,22 +1050,26 @@ budget expiry (TA-017), and preview DTO conventions (TA-023).
 
 ## Visual roadmap by execution track
 
-Updated against `develop` (`0baa45b`):
+Updated against `develop` (`a5783df`, `2026-12-28`, superseding the historical
+`0baa45b` pre-integration snapshot):
 
-- **Completed & merged:** All 8 Shared Foundation tickets (`#3, #8, #6, #9, #4, #12, #11, #38`), `#61` (`ArchitectureTests`), **all 8/8 Batch 2 tickets** (`#21, #23, #27, #32, #22, #26, #25, #36`), **8/13 Batch 1 tickets** (`#10, #5, #13, #14, #18, #17, #39, #20`), and additive `#63` (Phase A + Phase B WASM).
-- **Remaining open (13 tickets):** 5 Batch 1 backend tickets (`#16, #15, #19, #24, #35`), 7 core Final Integration tickets (`#31, #33, #30, #29, #34, #28, #37`), and 1 additive Batch 2 follow-up closure ticket (`#86 / P1-39`).
+- **Completed & merged:** All 37 core Phase 1 work packages (`P1-00`–`P1-36`),
+  `#61` (`ArchitectureTests`), additive `#63` (Phase A + Phase B WASM), `#101`
+  (GitHub Pages workflow deploy fix), `#86` (Batch 2 closure), and acceptance
+  `#37` (`TA-035`, `PR #104`).
+- **Remaining open:** None. All tracks below are complete and accepted. See
+  [Phase 1 acceptance matrix](phase-1-acceptance-matrix.md) and
+  [Phase 1 handoff](phase-1-handoff.md).
 
 **Legend:**
 - **Blue/gray nodes (`done`):** Merged & closed on `develop`.
-- **Green nodes (`ready`):** Unblocked next entry points (`#16` in Batch 1; `#86` additive Batch 2 follow-up closure).
-- **Default / dotted:** Downstream work waiting on prerequisites (`solid` = blocking edge; `dotted` = additive non-blocking path).
+- **Edges:** `solid` = blocking edge; `dotted` = additive non-blocking path.
 
-### Track 1 — Batch 1: Solver, PostgreSQL, Jobs & APIs (8/13 Merged, 5 Open)
+### Track 1 — Batch 1: Solver, PostgreSQL, Jobs & APIs (13/13 Merged)
 
 ```mermaid
 flowchart LR
     classDef done fill:#e8eaed,stroke:#5f6368,color:#3c4043
-    classDef ready fill:#e6f4ea,stroke:#1e8e3e,color:#0d652d
 
     I10["#10 / P1-06: Solver seeds (Merged)"]:::done --> I5["#5 / P1-07: Bounded heuristic (Merged)"]:::done
     I13["#13 / P1-11: PG fixtures (Merged)"]:::done --> I14["#14 / P1-10: PG schema & migrations (Merged)"]:::done
@@ -1066,18 +1078,18 @@ flowchart LR
     I14 --> I39["#39 / P1-36: Read queries (Merged)"]:::done
     I14 --> I20["#20 / P1-14: Interruption & finalization (Merged)"]:::done
     I17 --> I20
-    I5 --> I16["#16 / P1-15: Hosted worker (Ready)"]:::ready
+    I5 --> I16["#16 / P1-15: Hosted worker (PR #88)"]:::done
     I18 --> I16
     I17 --> I16
     I20 --> I16
-    I16 --> I15["#15 / P1-16: Crash & retries"]
-    I18 --> I19["#19 / P1-17: Job APIs"]
+    I16 --> I15["#15 / P1-16: Crash & retries (PR #89)"]:::done
+    I18 --> I19["#19 / P1-17: Job APIs (PR #90)"]:::done
     I16 --> I19
     I39 --> I19
-    I19 --> I24["#24 / P1-18: Cancel API & races"]
+    I19 --> I24["#24 / P1-18: Cancel API & races (PR #91)"]:::done
     I20 --> I24
     I15 --> I24
-    I15 --> I35["#35 / P1-30: Crash/race tests"]
+    I15 --> I35["#35 / P1-30: Crash/race tests (PR #92)"]:::done
     I24 --> I35
 ```
 
@@ -1096,36 +1108,36 @@ flowchart LR
     I32["#32 / P1-27: SkiaSharp PDF renderer (PR #73)"]:::done
 ```
 
-### Track 3 — Final Integration (7 Core + Additive `#86`) & Completed `#63`
+### Track 3 — Final Integration (7/7 Core + Additive `#86`, `#63`, `#101` Merged)
 
 ```mermaid
 flowchart LR
     classDef done fill:#e8eaed,stroke:#5f6368,color:#3c4043
-    classDef ready fill:#e6f4ea,stroke:#1e8e3e,color:#0d652d
 
-    B1["Batch 1 — incomplete (8/13 merged; 5 open)"]
+    B1["Batch 1 accepted (13/13 merged)"]:::done
     B2["Batch 2 accepted (8/8 merged)"]:::done
 
-    B1 --> I33["#33 / P1-28: Saved-result PDF API"]
+    B1 --> I33["#33 / P1-28: Saved-result PDF API (PR #94)"]:::done
     B2 --> I33
-    B1 --> I31["#31 / P1-25: Job-control UI"]
+    B1 --> I31["#31 / P1-25: Job-control UI (PR #93 & #99)"]:::done
     B2 --> I31
-    B1 --> I30["#30 / P1-32: Docker/Compose ops"]
+    B1 --> I30["#30 / P1-32: Docker/Compose ops (PR #95)"]:::done
     B2 --> I30
 
-    I33 --> I29["#29 / P1-26: Result/usage & PDF UI"]
-    I33 --> I34["#34 / P1-31: Capacity & budgets"]
-    I31 --> I28["#28 / P1-29: Playwright E2E & a11y"]
+    I33 --> I29["#29 / P1-26: Result/usage & PDF UI (PR #97 & #98)"]:::done
+    I33 --> I34["#34 / P1-31: Capacity & budgets (PR #96)"]:::done
+    I31 --> I28["#28 / P1-29: Playwright E2E & a11y (PR #100)"]:::done
     I29 --> I28
     I33 --> I28
 
-    I28 --> I37["#37 / P1-33: Phase 1 acceptance gate"]
+    I28 --> I37["#37 / P1-33: Phase 1 acceptance gate (PR #104)"]:::done
     I34 --> I37
     I30 --> I37
 
-    B2 --> I86["#86 / P1-39: Close Batch 2 limitations & doc drift (Ready)"]:::ready
+    B2 --> I86["#86 / P1-39: Close Batch 2 limitations & doc drift (PR #103)"]:::done
     I86 --> I37
-    B2 -.-> I63["#63 / P1-38: GitHub Pages WASM (Merged PR #65 & #83)"]:::done
+    B2 -.-> I63["#63 / P1-38: GitHub Pages WASM (PR #65 & #83)"]:::done
+    I63 -.-> I101["#101 / P1-40: Pages workflow deploy fix (PR #102)"]:::done
 ```
 
 ## GitHub index
