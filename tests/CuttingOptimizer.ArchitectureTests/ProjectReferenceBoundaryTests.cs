@@ -103,8 +103,7 @@ public class ProjectReferenceBoundaryTests
             var projectPath = FindProjectFile(root, projectName);
             var projectDirectory = Path.GetDirectoryName(projectPath)
                 ?? throw new InvalidOperationException($"Project directory not found for {projectName}.");
-            var actualReferences = XDocument
-                .Load(projectPath)
+            var actualReferences = LoadProjectDocument(projectPath)
                 .Descendants()
                 .Where(element => element.Name.LocalName == "ProjectReference")
                 .Select(element => (string?)element.Attribute("Include")
@@ -137,7 +136,7 @@ public class ProjectReferenceBoundaryTests
             var projectPath = FindProjectFile(root, projectName);
             var projectDirectory = Path.GetDirectoryName(projectPath)
                 ?? throw new InvalidOperationException($"Project directory not found for {projectName}.");
-            var project = XDocument.Load(projectPath).Root
+            var project = LoadProjectDocument(projectPath).Root
                 ?? throw new InvalidOperationException($"Project file is empty: {projectPath}.");
             var sdk = project.Attribute("Sdk")?.Value;
             var directExternalReferences = project
@@ -195,7 +194,7 @@ public class ProjectReferenceBoundaryTests
             var projectPath = FindProjectFile(root, projectName);
             var projectDirectory = Path.GetDirectoryName(projectPath)
                 ?? throw new InvalidOperationException($"Project directory not found for {projectName}.");
-            var project = XDocument.Load(projectPath).Root
+            var project = LoadProjectDocument(projectPath).Root
                 ?? throw new InvalidOperationException($"Project file is empty: {projectPath}.");
 
             var declaredPackages = project
@@ -269,8 +268,8 @@ public class ProjectReferenceBoundaryTests
     public void Browser_projects_share_only_the_approved_portable_adapter_source()
     {
         var root = FindRepositoryRoot();
-        var wasm = XDocument.Load(FindProjectFile(root, "CuttingOptimizer.Web.Wasm"));
-        var ui = XDocument.Load(FindProjectFile(root, "CuttingOptimizer.Ui"));
+        var wasm = LoadProjectDocument(FindProjectFile(root, "CuttingOptimizer.Web.Wasm"));
+        var ui = LoadProjectDocument(FindProjectFile(root, "CuttingOptimizer.Ui"));
         Assert.Empty(UnexpectedBrowserSources(ui));
         Assert.Empty(UnexpectedBrowserSources(wasm, "../CuttingOptimizer.Infrastructure/Configuration/PortableSettingsJsonSerializer.cs"));
 
@@ -278,6 +277,12 @@ public class ProjectReferenceBoundaryTests
             new XAttribute("Include", @"..\CuttingOptimizer.Infrastructure\Reporting\*.cs"))));
         Assert.Equal(["../CuttingOptimizer.Infrastructure/Reporting/*.cs"],
             UnexpectedBrowserSources(wasm, "../CuttingOptimizer.Infrastructure/Configuration/PortableSettingsJsonSerializer.cs"));
+    }
+
+    private static XDocument LoadProjectDocument(string projectPath)
+    {
+        using var stream = File.OpenRead(projectPath);
+        return XDocument.Load(stream);
     }
 
     private static string[] UnexpectedBrowserSources(XDocument project, string? allowed = null)

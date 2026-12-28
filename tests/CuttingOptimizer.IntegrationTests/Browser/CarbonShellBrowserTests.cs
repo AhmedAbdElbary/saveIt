@@ -45,9 +45,87 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
             """);
         Assert.Contains(loadedFonts, static family => family.Contains("IBM Plex Sans", StringComparison.OrdinalIgnoreCase));
 
-        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: false);
+        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: true);
         await AssertNoAxeViolationsAsync(page, "Web host /");
         tracker.AssertClean();
+    }
+
+    [Fact]
+    public async Task Web_enhanced_navigation_focuses_page_heading_across_routes()
+    {
+        await using var context = await _fixture.Browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 800 }
+        });
+        var page = await context.NewPageAsync();
+        var tracker = AttachRequestAndErrorTracking(page, _fixture.WebBaseUrl);
+
+        var response = await page.GotoAsync($"{_fixture.WebBaseUrl}/", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.NetworkIdle
+        });
+
+        Assert.NotNull(response);
+        Assert.Equal(200, response.Status);
+
+        // Initial load keeps focus on document.body so Tab reaches the skip link first.
+        await page.Keyboard.PressAsync("Tab");
+        Assert.Contains(
+            "cds--skip-to-content",
+            await page.EvaluateAsync<string>("() => document.activeElement?.className ?? ''"),
+            StringComparison.Ordinal);
+
+        await page.EvaluateAsync("""
+            () => {
+                window.__focusedHeadings = [];
+                document.addEventListener('focusin', (e) => {
+                    if (e.target?.tagName === 'H1') {
+                        window.__focusedHeadings.push((e.target.textContent ?? '').trim());
+                    }
+                });
+            }
+            """);
+
+        foreach (var (href, expectedHeading) in new[]
+        {
+            ("/settings", "Cutting settings"),
+            ("/jobs/new", "Submit optimization job"),
+            ("/jobs", "Jobs")
+        })
+        {
+            await page.Locator($"nav.cds--header__nav a[href='{href}']").ClickAsync();
+            await page.WaitForURLAsync($"**{href}", new PageWaitForURLOptions { Timeout = 5000 });
+            await page.WaitForFunctionAsync(
+                "expected => document.querySelector('blazor-focus-on-navigate')?.getAttribute('selector') === 'h1' && (window.__focusedHeadings ?? []).some(h => h.includes(expected))",
+                expectedHeading,
+                new PageWaitForFunctionOptions { Timeout = 5000 });
+        }
+
+        // Wait for interactive circuit startup to settle so any console/asset errors are captured before leaving.
+        await page.WaitForLoadStateAsync(LoadState.NetworkIdle);
+        tracker.AssertClean();
+
+        // Verify enhanced navigation back to / from /not-found focuses the home <h1> and keeps focus there (static SSR).
+        await using var notFoundContext = await _fixture.Browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1280, Height = 800 }
+        });
+        var notFoundPage = await notFoundContext.NewPageAsync();
+        var notFoundTracker = AttachRequestAndErrorTracking(notFoundPage, _fixture.WebBaseUrl, allowedDocumentStatus: 404);
+        var notFoundResponse = await notFoundPage.GotoAsync($"{_fixture.WebBaseUrl}/definitely-missing-page", new PageGotoOptions
+        {
+            WaitUntil = WaitUntilState.NetworkIdle
+        });
+        Assert.NotNull(notFoundResponse);
+        Assert.Equal(404, notFoundResponse.Status);
+
+        await notFoundPage.Locator("a[href='/']").First.ClickAsync();
+        await notFoundPage.WaitForFunctionAsync(
+            "() => document.querySelector('blazor-focus-on-navigate')?.getAttribute('selector') === 'h1' && document.activeElement?.tagName === 'H1' && (document.activeElement.textContent ?? '').includes('SaveIt 1D Cutting Optimizer')",
+            null,
+            new PageWaitForFunctionOptions { Timeout = 5000 });
+
+        notFoundTracker.AssertClean();
     }
 
     [Fact]
@@ -103,7 +181,7 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
         Assert.Equal(1, await page.Locator("h1").CountAsync());
         Assert.Contains("Page not found", await page.Locator("h1").InnerTextAsync(), StringComparison.Ordinal);
 
-        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: false);
+        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: true);
         await AssertNoAxeViolationsAsync(page, "Web host /not-found");
         tracker.AssertClean();
     }
@@ -134,7 +212,7 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
         Assert.Equal(pageOrigin, resolvedUri.GetLeftPart(UriPartial.Authority));
         Assert.Equal("#main-content", resolvedUri.Fragment);
 
-        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: false);
+        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: true);
         tracker.AssertClean();
     }
 
@@ -169,7 +247,7 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
             string.Equals(expectedHref, actualHref, StringComparison.Ordinal),
             $"Expected skip-link href '{expectedHref}' for {caseLabel}, got '{actualHref}'.");
 
-        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: false);
+        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: true);
         tracker.AssertClean();
     }
 
@@ -200,7 +278,7 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
         Assert.Equal(pageOrigin, resolvedUri.GetLeftPart(UriPartial.Authority));
         Assert.Equal("#main-content", resolvedUri.Fragment);
 
-        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: false);
+        await AssertSkipLinkActivationAsync(page, requireFirstTabStop: true);
         tracker.AssertClean();
     }
 
@@ -590,8 +668,6 @@ public sealed class CarbonShellBrowserTests : IClassFixture<KestrelWebHostFixtur
         }
         else
         {
-            // CuttingOptimizer.Web uses Blazor's template <FocusOnNavigate Selector="h1" /> in Routes.razor,
-            // which sets the browser's initial sequential focus starting point to <h1>.
             await skipLink.FocusAsync();
         }
 
