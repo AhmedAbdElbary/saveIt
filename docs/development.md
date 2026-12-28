@@ -792,3 +792,24 @@ passed on the first run; `FullStackBrowserHostFixture` starts a second
 PostgreSQL 18 container concurrently with `PostgreSqlCollection`, which can
 briefly contend on memory-constrained local Docker Desktop hosts (4.81 GB RAM).
 Hosted Linux `ubuntu-24.04` CI verification runs on the pull request.
+
+## Phase 1 integrated acceptance verification (P1-33 / #37)
+
+See [phase-1-acceptance-matrix.md](phase-1-acceptance-matrix.md) for full
+requirement-to-PR/commit/test traceability and
+[phase-1-handoff.md](phase-1-handoff.md) for the operational readiness summary,
+residual limitations, and proposed `AGENTS.md` synchronization diff (awaiting
+explicit user confirmation).
+
+### Verification on `c7bd80d` (`origin/develop`, 2026-12-28)
+
+| Environment / Command | Result |
+| --- | --- |
+| Hosted `ubuntu-24.04` `CI` ([run 52291065241](https://github.com/AhmedAbdElbary/saveIt/actions/runs/52291065241)) — `build-and-test` | **success**: Build 0W/0E; `ArchitectureTests` **10/10**; `UnitTests` (`Category!=Capacity`) **544/544**; `IntegrationTests` (`Category!=Browser&Category!=Capacity`, PG 18) **340/340** |
+| Hosted `ubuntu-24.04` `CI` ([run 52291065241](https://github.com/AhmedAbdElbary/saveIt/actions/runs/52291065241)) — `browser-and-a11y` | **success**: deterministic Carbon asset build; Build 0W/0E; `Category=Browser` (PG 18 + Playwright + axe-core WCAG 2.1 A/AA) **83/83** |
+| Hosted `ubuntu-24.04` `GitHub Pages` ([run 52291065204](https://github.com/AhmedAbdElbary/saveIt/actions/runs/52291065204)) | **success**: `build-and-verify` + `deploy-pages` |
+| Local Windows (`10.0.403`) — `npm.cmd --prefix src/CuttingOptimizer.Ui ci && npm.cmd --prefix src/CuttingOptimizer.Ui run build:assets && git diff --exit-code --ignore-cr-at-eol -- src/CuttingOptimizer.Ui/wwwroot` | Exit `0` (only Windows `core.autocrlf` LF-vs-CRLF notices; `wwwroot` restored cleanly) |
+| Local Windows (`10.0.403`) — `dotnet restore CuttingOptimizer.sln --locked-mode && dotnet build CuttingOptimizer.sln --configuration Release --no-restore` | Exit `0`, `0` warnings, `0` errors |
+| Local Windows (`10.0.403`, Docker `29.9.3`) — `dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --filter "Category!=Browser&Category!=Capacity"` | **PASS**: `ArchitectureTests` **10/10** (`1 s`), `UnitTests` **544/544** (`954 ms`), `IntegrationTests` (PG 18) **340/340** (`1m 44s`) |
+| Local Windows (`10.0.403`, Docker `29.9.3`) — `dotnet test tests/CuttingOptimizer.IntegrationTests/CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "Category=Browser"` | **PASS**: **83/83** passed (`2m 3s`), `0` failed, `0` skipped |
+| Local Windows (`Docker 29.9.3`) — `docker compose -p saveit-accept-p133` full rebuild, double `--migrate`, health, HTTP/preview/job/replay/409/PDF(`PdfPig`)/cancel/restart, `pg_dump`/`pg_restore` parity, `down -v` | **PASS** (`2026-12-28T12:18:36Z–12:20:12Z`; `127.0.0.1:18080`, `0` PG host ports, `1` replica, `IBMPlexSans` PDF `193,299` B, parity `job_attempts=1 \| job_results=1 \| job_usage_records=1 \| jobs=2`) |
