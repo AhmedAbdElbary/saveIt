@@ -14,7 +14,7 @@ bar and separates recoverable material from waste.
 | | Standalone browser | Hosted application |
 |---|---|---|
 | Runtime | Blazor WebAssembly, static files | ASP.NET Core, interactive server-side Blazor |
-| Available today | Settings, live preview, demand entry, local optimization, cancellation and printable cut sheets ([live on GitHub Pages](https://ahmedabdelbary.github.io/saveIt/)) | Settings & live preview (`/settings`), `/api/v1/preview`, durable background jobs (`/jobs/new`, `/jobs`, `/jobs/{id}`, `/api/v1/jobs`), saved-result SkiaSharp PDF cut sheets (`/report.pdf`), usage tracking (`/usage`), cancellation, and single-host Docker Compose deployment |
+| Available today | Settings, live preview, demand entry, local optimization, cancellation and printable cut sheets ([live on GitHub Pages](https://ahmedabdelbary.github.io/saveIt/)) | Settings & live preview (`/settings`), `/api/v1/preview`, durable background jobs (`/jobs/new`, `/jobs`, `/jobs/{id}`, `/api/v1/jobs`), saved-result SkiaSharp PDF cut sheets (`/api/v1/jobs/{id}/report.pdf`), usage tracking (`/api/v1/jobs/{id}/usage`), cancellation (`/api/v1/jobs/{id}/cancel`), and single-host Docker Compose deployment |
 | Data lifetime | In memory until reload. Export settings or print results to keep them. | PostgreSQL 18 durable job persistence, attempt leases, crash recovery, and immutable historical result/settings snapshots |
 | Intended use | Run a complete calculation without an application server or database | Trusted internal deployment, not a public multi-user service |
 
