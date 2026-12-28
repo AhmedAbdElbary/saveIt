@@ -193,6 +193,8 @@ public sealed class FullStackBrowserHostFixture : IAsyncLifetime
 
     internal sealed class RealKestrelFactory : WebApplicationFactory<Program>
     {
+        private static readonly object SecretFileEnvLock = new();
+
         private readonly string? _connectionString;
         private readonly bool _enableWorker;
         private readonly IReadOnlyDictionary<string, string?>? _configOverrides;
@@ -252,15 +254,25 @@ public sealed class FullStackBrowserHostFixture : IAsyncLifetime
                     settings["ConnectionStrings:CuttingOptimizer"] = string.Empty;
                 }
 
+                var hasSecretFileOverride = false;
                 if (_configOverrides is not null)
                 {
                     foreach (var pair in _configOverrides)
                     {
                         settings[pair.Key] = pair.Value;
+                        if (string.Equals(pair.Key, "CO_CONNECTION_STRING_FILE", StringComparison.OrdinalIgnoreCase))
+                        {
+                            hasSecretFileOverride = true;
+                        }
                     }
                 }
 
                 config.AddInMemoryCollection(settings);
+
+                if (!hasSecretFileOverride)
+                {
+                    config.Add(new ClearKeyConfigurationSource("CO_CONNECTION_STRING_FILE"));
+                }
             });
 
             builder.ConfigureServices(services =>
@@ -282,18 +294,73 @@ public sealed class FullStackBrowserHostFixture : IAsyncLifetime
 
         protected override IHost CreateHost(IHostBuilder builder)
         {
-            var testHost = builder.Build();
-            builder.ConfigureWebHost(webHostBuilder =>
-            {
-                webHostBuilder.UseKestrel(options =>
-                {
-                    options.Listen(IPAddress.Loopback, 0);
-                });
-            });
+            var hasSecretFileOverride = _configOverrides?.Keys.Any(
+                static key => string.Equals(key, "CO_CONNECTION_STRING_FILE", StringComparison.OrdinalIgnoreCase)) == true;
 
-            _kestrelHost = builder.Build();
-            _kestrelHost.Start();
-            return testHost;
+            if (!hasSecretFileOverride)
+            {
+                // Clear inherited secret-file config in host configuration before Program resolves the connection string.
+                builder.ConfigureHostConfiguration(config =>
+                {
+                    config.Add(new ClearKeyConfigurationSource("CO_CONNECTION_STRING_FILE"));
+                });
+            }
+
+            IHost? testHost = null;
+            IHost? kestrelHost = null;
+            try
+            {
+                if (hasSecretFileOverride)
+                {
+                    testHost = builder.Build();
+                    builder.ConfigureWebHost(webHostBuilder =>
+                    {
+                        webHostBuilder.UseKestrel(options =>
+                        {
+                            options.Listen(IPAddress.Loopback, 0);
+                        });
+                    });
+
+                    kestrelHost = builder.Build();
+                }
+                else
+                {
+                    // WebApplication.CreateBuilder re-adds process environment variables before ConfigureAppConfiguration runs,
+                    // so temporarily clear CO_CONNECTION_STRING_FILE while Program executes top-level startup.
+                    lock (SecretFileEnvLock)
+                    {
+                        var previousSecretFile = Environment.GetEnvironmentVariable("CO_CONNECTION_STRING_FILE");
+                        Environment.SetEnvironmentVariable("CO_CONNECTION_STRING_FILE", null);
+                        try
+                        {
+                            testHost = builder.Build();
+                            builder.ConfigureWebHost(webHostBuilder =>
+                            {
+                                webHostBuilder.UseKestrel(options =>
+                                {
+                                    options.Listen(IPAddress.Loopback, 0);
+                                });
+                            });
+
+                            kestrelHost = builder.Build();
+                        }
+                        finally
+                        {
+                            Environment.SetEnvironmentVariable("CO_CONNECTION_STRING_FILE", previousSecretFile);
+                        }
+                    }
+                }
+
+                kestrelHost.Start();
+                _kestrelHost = kestrelHost;
+                return testHost;
+            }
+            catch
+            {
+                kestrelHost?.Dispose();
+                testHost?.Dispose();
+                throw;
+            }
         }
 
         protected override void Dispose(bool disposing)
@@ -304,6 +371,43 @@ public sealed class FullStackBrowserHostFixture : IAsyncLifetime
             }
 
             base.Dispose(disposing);
+        }
+    }
+
+    private sealed class ClearKeyConfigurationSource : IConfigurationSource
+    {
+        private readonly string _key;
+
+        public ClearKeyConfigurationSource(string key)
+        {
+            _key = key;
+        }
+
+        public IConfigurationProvider Build(IConfigurationBuilder builder)
+        {
+            return new ClearKeyConfigurationProvider(_key);
+        }
+    }
+
+    private sealed class ClearKeyConfigurationProvider : ConfigurationProvider
+    {
+        private readonly string _key;
+
+        public ClearKeyConfigurationProvider(string key)
+        {
+            _key = key;
+        }
+
+        public override bool TryGet(string key, out string? value)
+        {
+            if (string.Equals(key, _key, StringComparison.OrdinalIgnoreCase))
+            {
+                value = null;
+                return true;
+            }
+
+            value = null;
+            return false;
         }
     }
 }
