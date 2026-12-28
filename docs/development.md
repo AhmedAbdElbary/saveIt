@@ -57,7 +57,18 @@ enforce the following rules. The normal solution test run includes both suites.
 `System.Reflection.Metadata`; it does not inspect type/member-level IL or
 dynamic runtime reflection.
 
-### Architecture test verification (#61, 2026-12-16, Windows, SDK 10.0.403)
+### Current architecture test suite (10 checks across 11 projects)
+
+Since `#63` (adding `CuttingOptimizer.Ui`, `CuttingOptimizer.Web.Wasm`, and
+browser boundary rules) and `#86` (stream-based `.csproj` loading in
+`ProjectReferenceBoundaryTests` for paths containing `#`), the suite enforces
+all **10 checks across 11 projects (8 production + 3 test)** listed in the rule
+table above.
+
+### Historical architecture test verification (#61, 2026-12-16, Windows, SDK 10.0.403)
+
+At `#61` (prior to `#63`), the solution contained 6 production / 9 total
+projects and 7 architecture checks:
 
 | Command | Result |
 | --- | --- |
@@ -66,7 +77,7 @@ dynamic runtime reflection.
 | `dotnet build CuttingOptimizer.sln --configuration Release --no-restore --verbosity minimal` | Succeeded, 0 warnings, 0 errors |
 | `dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --logger "console;verbosity=minimal"` | 7 architecture tests, 273 unit tests, and 48 integration tests passed; 0 failed or skipped |
 
-Linux/hosted CI runs were not executed locally in this environment.
+Linux/hosted CI runs were not executed locally in that environment.
 
 When changing a [boundary](architecture-decisions-and-roadmap.md#7-architecture-and-project-boundaries),
 follow [the agent policy](../AGENTS.md#architecture-test-maintenance). Update
@@ -593,9 +604,20 @@ temporary `subst R:` drive mapping (because the worktree directory name contains
 | `dotnet test tests/CuttingOptimizer.ArchitectureTests/CuttingOptimizer.ArchitectureTests.csproj --configuration Release --no-build --no-restore --verbosity normal` | 9 passed, 0 failed, 0 skipped |
 | `dotnet test CuttingOptimizer.sln --configuration Release --no-build --no-restore --verbosity minimal` | 9 architecture, 278 unit, and 80 integration tests passed; 0 failed or skipped |
 
-**Linux verification gap:** Local Windows execution does not verify Linux
-`libSkiaSharp.so` native-asset loading or font-free rendering; `ubuntu-24.04`
-CI on the PR remains required to complete `TA-004` and `TA-029` verification.
+**Linux CI verification and script boundary (`#86` / `TA-029` Option A, 2026-12-28):**
+Hosted `ubuntu-24.04` Linux CI verified `libSkiaSharp.so` native-asset loading
+and font-free semantic PDF rendering in [PR #73](https://github.com/AhmedAbdElbary/saveIt/pull/73)
+([run 51061297355](https://github.com/AhmedAbdElbary/saveIt/actions/runs/51061297355)),
+[PR #94](https://github.com/AhmedAbdElbary/saveIt/pull/94)
+([run 52033843549](https://github.com/AhmedAbdElbary/saveIt/actions/runs/52033843549)),
+and [PR #100](https://github.com/AhmedAbdElbary/saveIt/pull/100)
+([run 52266460083](https://github.com/AhmedAbdElbary/saveIt/actions/runs/52266460083)).
+Phase 1 accepts the bundled IBM Plex Sans Regular + Bold (SIL OFL-1.1) script
+boundary covering Extended Latin, Cyrillic, and Greek, failing explicitly with
+`CutSheetRenderingException` (`500 report_rendering_failed`) on uncovered
+Unicode code points (e.g., CJK `U+92FC`). Multi-script fallback fonts and
+HarfBuzz shaping remain deferred post-Phase 1; see
+[TA-029 contract and approval evidence](ticket-assumptions-register.md#ta-029-contract-and-approval-evidence).
 
 ## Carbon assets and Blazor shell (P1-22 / #23)
 
@@ -623,9 +645,11 @@ Local Carbon Design System assets are owned by `src/CuttingOptimizer.Ui`:
   `CuttingOptimizer.Web.Wasm/*`, and `.github/workflows/pages.yml` unchanged.
 - `AppShell` marks its skip link with `data-enhance-nav="false"` so Blazor
   enhanced navigation does not intercept `#main-content` fragment activation.
-  Note: `CuttingOptimizer.Web/Components/Routes.razor` retains Blazor's template
-  `<FocusOnNavigate Selector="h1" />`, which moves initial sequential focus
-  starting point to `<h1>` on first load.
+  `CuttingOptimizer.Web/Components/Routes.razor` renders
+  `<FocusOnNavigate RouteData="routeData" Selector="h1" />` only on enhanced
+  navigation requests (`Accept` containing `blazor-enhanced-nav=on`), so initial
+  full-page loads keep `.cds--skip-to-content` as the first `Tab` stop while
+  client-side route transitions continue to move focus to `<h1>` (`#86`).
 
 Browser and automated accessibility tests live in
 `tests/CuttingOptimizer.IntegrationTests/Browser/` with
@@ -670,8 +694,26 @@ without modifying any out-of-scope files.
 | `dotnet test Q:\tests\CuttingOptimizer.IntegrationTests\CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "Category!=Browser" --verbosity minimal` | 73 passed, 0 failed, 0 skipped (includes `CarbonAssetIntegrityTests`, `WebHostSmokeTests`, `WasmStaticPublishSmokeTests`) |
 | `dotnet test Q:\tests\CuttingOptimizer.IntegrationTests\CuttingOptimizer.IntegrationTests.csproj --configuration Release --no-build --no-restore --filter "Category=Browser" --verbosity normal` | 4 passed, 0 failed, 0 skipped (after `playwright.ps1 install chromium` v1260 and `data-enhance-nav="false"` skip-link fix) |
 
-Hosted Linux CI (`build-and-test`, `browser-and-a11y`, and `pages.yml`) was not
-executed locally and awaits pull-request publication.
+Hosted `ubuntu-24.04` Linux CI (`build-and-test` + `browser-and-a11y`) passed
+on [PR #70](https://github.com/AhmedAbdElbary/saveIt/pull/70)
+([run 51135780150](https://github.com/AhmedAbdElbary/saveIt/actions/runs/51135780150))
+and [PR #100](https://github.com/AhmedAbdElbary/saveIt/pull/100)
+([run 52266460083](https://github.com/AhmedAbdElbary/saveIt/actions/runs/52266460083)).
+
+## Batch 2 configuration and settings UI verification index (#22, #26, #25, #36)
+
+| Ticket / PR | Primary test suites | Verified `ubuntu-24.04` `develop` CI run |
+| --- | --- | --- |
+| [P1-20 / #22](https://github.com/AhmedAbdElbary/saveIt/issues/22) — [PR #75](https://github.com/AhmedAbdElbary/saveIt/pull/75) (`858fca6`) | `PortableSettingsJsonSerializerTests`, `PortableSettingsValidationTests` | [run 51303916392](https://github.com/AhmedAbdElbary/saveIt/actions/runs/51303916392) (`success`) |
+| [P1-23 / #26](https://github.com/AhmedAbdElbary/saveIt/issues/26) — [PR #77](https://github.com/AhmedAbdElbary/saveIt/pull/77) (`515f8a6`) | `SettingsDraftControllerTests`, `SettingsFormBrowserTests` | [run 51307753851](https://github.com/AhmedAbdElbary/saveIt/actions/runs/51307753851) (`success`) |
+| [P1-24 / #25](https://github.com/AhmedAbdElbary/saveIt/issues/25) — [PR #82](https://github.com/AhmedAbdElbary/saveIt/pull/82) (`1c5eded`) | `SettingsPreviewCoordinatorTests`, `SettingsPreviewBrowserTests` | [run 51329308187](https://github.com/AhmedAbdElbary/saveIt/actions/runs/51329308187) (`success`) |
+| [P1-34 / #36](https://github.com/AhmedAbdElbary/saveIt/issues/36) — [PR #81](https://github.com/AhmedAbdElbary/saveIt/pull/81) (`802f7fd`) | `SettingsFileDraftIntegrationTests`, `SettingsFileActionsBrowserTests` | [run 51335049406](https://github.com/AhmedAbdElbary/saveIt/actions/runs/51335049406) (`success`) |
+
+See [portable-settings-contract.md](portable-settings-contract.md) for the
+`TA-020` JSON v1 schema and golden cases, and
+[TA-021](ticket-assumptions-register.md#ta-021-contract-and-approval-evidence) /
+[TA-026](ticket-assumptions-register.md#assumptions-and-scoped-choice-index)
+for the approved transport and live-preview decisions.
 
 ## Capacity and stopping-budget measurements (P1-31 / #34)
 
