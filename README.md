@@ -26,7 +26,7 @@ blade loss and scrap.
 |---|---|---|
 | **Run** | Blazor WebAssembly on GitHub Pages | ASP.NET Core and Blazor Server via Docker Compose |
 | **Plan** | Live preview and cancellable local search | Live preview and cancellable background jobs |
-| **Keep** | In memory until reload; export settings to keep them | PostgreSQL 18 saves settings, results and usage across restarts |
+| **Keep** | In memory until reload; export settings to keep them | PostgreSQL 18 saves each job's effective settings, results and usage across restarts |
 | **Print** | Browser print or save as PDF | SkiaSharp PDF from a saved result |
 | **Access** | No installation, server or database required | Trusted internal use only, not a public multi-user service |
 
